@@ -1,0 +1,41 @@
+import {useEffect,useRef,useState} from "react";
+import {api} from "../api";
+type Device={id:string;name:string;createdAt:string;lastSeen:string|null};
+type Status={enabled:boolean;localUrl:string|null;phoneUrl:string|null;privateNetwork:boolean;pairExpiresAt:string|null;devices:Device[]};
+type Pair={code:string;expiresAt:string};
+const panel={padding:16,display:"grid",gap:12,minWidth:0} as const;
+export default function MobileBridge({onImport}:{onImport:()=>void}){
+ const [status,setStatus]=useState<Status|null>(null),[origin,setOrigin]=useState(""),[pair,setPair]=useState<Pair|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[backup,setBackup]=useState<File|null>(null);
+ const lock=useRef(false);
+ async function refresh(){const s=await api.get<Status>("/api/mobile-bridge/status");setStatus(s);if(!s.pairExpiresAt)setPair(null);}
+ useEffect(()=>{void refresh().catch(()=>setMessage("Ponte indisponível"));const timer=window.setInterval(()=>{if(!lock.current)void refresh().catch(()=>{});},5000);return()=>clearInterval(timer);},[]);
+ async function act(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMessage("");try{await fn();}catch(e){setMessage(e instanceof Error?e.message:"Não foi possível concluir");}finally{lock.current=false;setBusy(false);}}
+ const call=(action:string,data:Record<string,unknown>={})=>api.post<Status>("/api/mobile-bridge/"+action,{...data,confirmed:true});
+ async function importBackup(){
+  if(!backup)return;
+  if(backup.size>45*1024*1024)throw Error("Arquivo muito grande");
+  const b=JSON.parse(await backup.text());
+  if(b?.format!=="planb-mobile-pending-v1"||!Array.isArray(b.rows)||b.rows.length>50)throw Error("Arquivo de pendências inválido");
+  let saved=0,failed=0;
+  for(const row of b.rows){if(row?.state!=="pending"||!row.payload||row.payload.captureId!==row.id){failed++;continue;}try{await api.post("/api/quick-capture",row.payload);saved++;}catch{failed++;}}
+  setMessage(saved+" capturas confirmadas (incluindo duplicatas); "+failed+" não importadas. Preserve o arquivo original até conferir.");onImport();
+ }
+ return <section className="panel" style={panel}>
+ <h2>Ponte celular</h2><strong>{status?.enabled?"Ponte ativa — somente envio":status?"Ponte desligada":"Verificando…"}</strong>
+ <p className="small muted">O telefone usa uma página separada, com fila offline. O servidor recebe somente novas capturas autorizadas; não expõe arquivos, conversas, AutoControl ou outras APIs do PC. Sessões e códigos terminam quando a ponte fecha.</p>
+ {!status?.enabled?<><label>URL privada Tailscale (opcional para teste local)<input className="input" style={{width:"100%"}} value={origin} onChange={e=>setOrigin(e.target.value)} placeholder="https://seu-pc.sua-rede.ts.net"/></label><button className="btn btn-accent" disabled={busy||!status} onClick={()=>void act(async()=>{setStatus(await call("start",{origin:origin.trim()}));setPair(null);})}>{origin.trim()?"Ativar ponte privada":"Ativar teste no próprio PC"}</button></>:<>
+ <p className="small">Endereço: <a href={status.phoneUrl??"#"} target="_blank" rel="noreferrer">{status.phoneUrl}</a></p>
+ {status.privateNetwork&&<p className="small muted">Configure o Tailscale Serve para HTTPS privado apontando apenas para 127.0.0.1:4190. A configuração do serviço externo não é automática; não use Funnel nem encaminhe a porta principal 4187.</p>}
+ <button className="btn btn-accent" disabled={busy} onClick={()=>void act(async()=>{setPair(await api.post<Pair>("/api/mobile-bridge/pair",{confirmed:true}));})}>Gerar código de pareamento</button>
+ {pair&&<div className="panel" style={panel}><label>Código válido por 10 minutos<input className="input" readOnly value={pair.code} style={{width:"100%"}}/></label><button className="chip" onClick={()=>void act(async()=>{await navigator.clipboard.writeText(pair.code);setMessage("Código copiado.");})}>Copiar código</button><span className="small muted">Não compartilhe o código. Expira em {new Date(pair.expiresAt).toLocaleTimeString("pt-BR")} ou após o primeiro vínculo.</span></div>}
+ <h3>Dispositivos vinculados ({status.devices.length})</h3>
+ {status.devices.map(d=><div key={d.id} style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}><span>{d.name} · {d.lastSeen?"Último envio "+new Date(d.lastSeen).toLocaleString("pt-BR"):"Sem envios"}</span><button className="chip" disabled={busy} onClick={()=>void act(async()=>{setStatus(await call("revoke",{id:d.id}));})}>Revogar</button></div>)}
+ <button className="btn" disabled={busy} onClick={()=>void act(async()=>{setStatus(await call("stop"));setPair(null);})}>Desligar ponte e revogar sessões</button>
+ </>}
+ <h3>Recuperar pendências exportadas</h3>
+ <p className="small muted">Se o telefone estiver sem conexão, transfira manualmente seu JSON de pendências por um meio privado. A importação local é idempotente e mantém o arquivo original intacto.</p>
+ <input type="file" className="input" accept=".json,application/json" disabled={busy} onChange={e=>setBackup(e.target.files?.[0]??null)}/>
+ <button className="btn" disabled={busy||!backup} onClick={()=>void act(importBackup)}>Importar pendências selecionadas</button>
+ {message&&<p role="status">{message}</p>}
+ </section>;
+}

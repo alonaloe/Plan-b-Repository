@@ -1,0 +1,97 @@
+// Dedicated upload-only bridge. Never proxy the Desktop API or serve user records.
+import {createServer} from "node:http";
+import {randomBytes,createHash,randomUUID,timingSafeEqual} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+import {saveCapture} from "./quick-capture.mjs";
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+const hash=s=>createHash("sha256").update(s).digest("hex");
+const token=()=>randomBytes(32).toString("base64url");
+const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const equalHash=(a,b)=>same(hash(a),b);
+const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",webmanifest:"application/manifest+json",png:"image/png"};
+const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
+export function validateMobileOrigin(raw){
+ if(raw==="")return null;
+ if(typeof raw!=="string"||raw.length>250)fail(400,"Informe a URL HTTPS privada do Tailscale");
+ let u;try{u=new URL(raw);}catch{fail(400,"URL inválida");}
+ if(u.protocol!=="https:"||!u.hostname.endsWith(".ts.net")||u.port||u.username||u.password||u.pathname!=="/"||u.search||u.hash)fail(400,"Use somente a origem HTTPS privada .ts.net, sem caminho");
+ return u.origin;
+}
+async function body(req,max){
+ if(!String(req.headers["content-type"]).toLowerCase().startsWith("application/json"))fail(415,"JSON obrigatório");
+ const declared=Number(req.headers["content-length"]);if(Number.isFinite(declared)&&declared>max)fail(413,"Pedido muito grande");
+ let n=0;const parts=[];for await(const c of req){n+=c.length;if(n>max)fail(413,"Pedido muito grande");parts.push(c);}
+ try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
+}
+function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
+ let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
+ const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen})=>({id,name,createdAt,lastSeen}))});
+ function issue(){
+  if(!localOrigin)fail(409,"Inicie a ponte primeiro");
+  if(devices.size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
+  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000};failures=[];
+  return {code,expiresAt:new Date(pair.until).toISOString()};
+ }
+ function revoke(id){if(typeof id!=="string"||!devices.delete(id))fail(404,"Dispositivo não encontrado");return status();}
+ function auth(req){
+  const h=req.headers.authorization;if(typeof h!=="string"||!/^Bearer [A-Za-z0-9_-]{43}$/.test(h))fail(401,"Pareie novamente");
+  const secret=h.slice(7),device=[...devices.values()].find(d=>equalHash(secret,d.hash));
+  if(!device)fail(401,"Sessão expirada ou revogada. Pareie novamente.");
+  return device;
+ }
+ async function handle(req,res){
+  try{
+   res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("X-Frame-Options","DENY");res.setHeader("Referrer-Policy","no-referrer");
+   res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+   res.setHeader("Permissions-Policy","microphone=(self), camera=(), geolocation=()");
+   if(!localOrigin||![new URL(localOrigin).host,externalOrigin&&new URL(externalOrigin).host].includes(req.headers.host))fail(403,"Host não autorizado");
+   const u=new URL(req.url,localOrigin);if(u.search||u.origin!==localOrigin)fail(404,"Rota inválida");
+   if(req.headers["sec-fetch-site"]==="cross-site")fail(403,"Origem não autorizada");
+   if(req.method==="GET"&&Object.hasOwn(files,u.pathname)){
+    const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
+    res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
+   }
+   if(req.method!=="POST"||!["/pair","/capture"].includes(u.pathname))fail(404,"Somente captura móvel");
+   if(![localOrigin,externalOrigin].filter(Boolean).includes(req.headers.origin))fail(403,"Origem não autorizada");
+   if(u.pathname==="/pair"){
+    const now=clock();failures=failures.filter(t=>t>now-60000);if(failures.length>=8)fail(429,"Aguarde um minuto");
+    if(inflight>=3)fail(429,"Tente novamente");inflight++;
+    try{
+     const b=await body(req,2048);
+     // Code consumption is synchronous; concurrent requests cannot reuse it.
+     if(!pair||pair.until<=clock()||typeof b?.code!=="string"||!(/^[A-Za-z0-9_-]{22}$/).test(b.code)||!equalHash(b.code,pair.hash)){failures.push(clock());fail(401,"Código inválido ou vencido");}
+     if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||devices.size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
+     pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
+     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,requests:[]});
+     return json(res,{token:key,instance:store.meta("instance"),deviceId:id},201);
+    }finally{inflight--;}
+   }
+   const device=auth(req),now=clock();device.requests=device.requests.filter(t=>t>now-60000);
+   if(device.requests.length>=30||inflight>=3)fail(429,"Aguarde antes de reenviar");
+   device.requests.push(now);inflight++;
+   try{
+    const b=await body(req,8*1024*1024);
+    if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
+    const r=saveCapture(store,b);device.lastSeen=new Date(clock()).toISOString();
+    return json(res,{captureId:b.captureId.toLowerCase(),instance:store.meta("instance"),saved:true,duplicate:r.duplicate},r.duplicate?200:201);
+   }finally{inflight--;}
+  }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Ponte indisponível"},e.status??500);else res.end();}
+ }
+ async function start(rawOrigin){
+  if(server||starting)fail(409,"Ponte já iniciada");
+  externalOrigin=validateMobileOrigin(rawOrigin);
+  server=createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:8192},handle);
+  starting=new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);});
+  try{await starting;localOrigin="http://127.0.0.1:"+server.address().port;return status();}
+  catch{server=null;externalOrigin=null;fail(503,"Porta da ponte indisponível");}finally{starting=null;}
+ }
+ async function stop(){
+  if(starting)try{await starting;}catch{}
+  const current=server;server=null;localOrigin=null;externalOrigin=null;pair=null;devices.clear();failures=[];
+  if(current){await new Promise(resolve=>{current.close(resolve);current.closeAllConnections();});}
+  return status();
+ }
+ return {start,stop,status,issue,revoke};
+}

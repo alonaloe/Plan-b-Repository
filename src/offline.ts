@@ -43,31 +43,77 @@ async function refreshCount() {
 }
 refreshCount();
 
-let tempSeq = 0;
-export const newTempId = () => -(Date.now() % 1e9) - ++tempSeq;
+/** IDs temporários negativos e seguros para JavaScript, inclusive entre reinícios. */
+export function newTempId() {
+  const n = crypto.getRandomValues(new Uint32Array(2));
+  return -(1 + (n[0] & 0xfffff) * 0x100000000 + n[1]);
+}
 
-/** Base da coleção: "/api/cards/12" → "/api/cards". */
-const baseOf = (path: string) => path.split("?")[0].replace(/\/-?\d+(\/.*)?$/, "");
+const cleanPath = (path: string) => path.split("?")[0];
+const baseOf = (path: string) => cleanPath(path).replace(/\/-?\d+(\/.*)?$/, "");
+const rowPath = /^\/api\/panels\/(-?\d+)\/rows$/;
+const rowItem = /^\/api\/rows\/(-?\d+)$/;
 
-/** Aplica a alteração nas listas guardadas, para a tela já mostrar o resultado sem internet. */
+function cardMatches(key: string, card: any) {
+  const q = new URLSearchParams(key.split("?")[1] ?? "");
+  if (q.has("space") && Number(q.get("space")) !== card.spaceId) return false;
+  if (q.has("type") && !q.get("type")!.split(",").includes(card.type)) return false;
+  const search = q.get("q")?.toLowerCase();
+  return !search || [card.title, card.body, JSON.stringify(card.data)].some(s => String(s ?? "").toLowerCase().includes(search));
+}
+
+/** Mantém as cópias locais dos módulos coerentes enquanto a fila aguarda. */
 async function patchCaches(method: string, path: string, obj: any) {
   const base = baseOf(path);
-  const idm = path.split("?")[0].match(/\/(-?\d+)$/);
+  const clean = cleanPath(path);
+  const idm = clean.match(/\/(-?\d+)$/);
   const targetId = idm ? Number(idm[1]) : obj?.id;
-  for (const k of await cacheKeys()) {
-    const key = String(k);
-    if (key.split("?")[0] !== base) continue;
+  const keys = (await cacheKeys()).map(String);
+  const panelId = rowPath.exec(clean)?.[1];
+  const isRow = rowItem.test(clean);
+  const isCard = base === "/api/cards";
+  const detailKey = isCard && targetId ? "/api/cards/" + targetId : null;
+  const oldDetail = detailKey ? await cacheGet<any>(detailKey) : undefined;
+
+  if (method === "POST") {
+    if (isCard && detailKey) await cachePut(detailKey, { ...obj, attachments: [], links: [] });
+    if (base === "/api/spaces" && obj?.id) {
+      await cachePut("/api/cards?space=" + obj.id, []);
+      await cachePut("/api/links?space=" + obj.id, []);
+    }
+    if (base === "/api/panels" && !panelId && obj?.id) await cachePut("/api/panels/" + obj.id + "/rows", []);
+  } else if (method === "PATCH" && detailKey && oldDetail) {
+    await cachePut(detailKey, { ...oldDetail, ...obj });
+  } else if (method === "DELETE" && detailKey) {
+    await tx("cache", "readwrite", store => store.delete(detailKey));
+  }
+  for (const key of keys) {
+    const keyBase = cleanPath(key);
+    if (panelId ? key !== "/api/panels/" + panelId + "/rows" :
+        isRow ? !rowPath.test(keyBase) : keyBase !== base) continue;
     const data = await cacheGet<any>(key);
     if (!Array.isArray(data)) continue;
-    const q = new URLSearchParams(key.split("?")[1] ?? "");
     let next = data;
     if (method === "POST") {
-      if (q.get("space") && obj?.spaceId && Number(q.get("space")) !== Number(obj.spaceId)) continue;
+      if (isCard && !cardMatches(key, obj)) continue;
+      const space = new URLSearchParams(key.split("?")[1] ?? "").get("space");
+      if (base === "/api/links" && space) {
+        const cards = await cacheGet<any[]>("/api/cards?space=" + space);
+        if (!cards?.some(c => c.id === obj.fromId || c.id === obj.toId)) continue;
+      }
       next = [obj, ...data];
-    } else if (method === "PATCH") next = data.map((x) => (x?.id === targetId ? { ...x, ...obj } : x));
-    else if (method === "DELETE") next = data.filter((x) => x?.id !== targetId);
+    } else if (method === "PATCH") {
+      next = data.map(x => x?.id === targetId ? { ...x, ...obj } : x);
+      if (isCard) {
+        next = next.filter(c => c.id !== targetId || cardMatches(key, c));
+        const card = oldDetail ? { ...oldDetail, ...obj } : undefined;
+        if (card && cardMatches(key, card) && !next.some(c => c.id === targetId)) next = [card, ...next];
+      }
+    } else if (method === "DELETE") next = data.filter(x => x?.id !== targetId);
     await cachePut(key, next);
   }
+  // Registros novos, mesmo que o usuário não tenha visitado a respectiva tela.
+  if (method === "POST" && panelId && !keys.includes(clean)) await cachePut(clean, [obj]);
 }
 
 export async function enqueue(method: string, path: string, body?: unknown) {
@@ -76,7 +122,9 @@ export async function enqueue(method: string, path: string, body?: unknown) {
   let tempId: number | undefined;
   if (method === "POST") {
     tempId = newTempId();
-    result = { createdAt: now, updatedAt: now, data: {}, body: "", status: "aberta", ...(body as object), id: tempId, offline: true };
+    const cardDefaults = baseOf(path) === "/api/cards" ? { type: "nota", dueAt: null, x: 0, y: 0, pinned: false, status: "aberta" } : {};
+    const panel = rowPath.exec(cleanPath(path))?.[1];
+    result = { createdAt: now, updatedAt: now, data: {}, body: "", ...cardDefaults, ...(panel ? { panelId: Number(panel) } : {}), ...(body as object), id: tempId, offline: true };
   } else if (method === "PATCH") result = { ...(body as object), offline: true };
   await tx("outbox", "readwrite", (s) => s.add({ method, path, body, tempId, at: Date.now() } satisfies OutItem));
   await patchCaches(method, path, method === "PATCH" ? body : result);

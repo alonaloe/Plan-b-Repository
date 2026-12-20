@@ -41,6 +41,11 @@ async function raw<T>(method: string, path: string, data?: unknown): Promise<T> 
 
 async function request<T>(method: string, path: string, data?: unknown): Promise<T> {
   if (method === "GET") {
+    if (!isOnline()) {
+      const saved = await cacheGet<T>(path);
+      if (saved !== undefined) return saved;
+      throw new OfflineError("Esta leitura ainda não está guardada neste aparelho. Prepare a cópia com internet.");
+    }
     try {
       const r = await raw<T>("GET", path);
       await cachePut(path, r);

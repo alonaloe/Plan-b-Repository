@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/prepare-offline.mjs",
     "typecheck": "tsc --noEmit",
-    "test:offline": "node --test tests/offline-shell.test.mjs",
+    "test:offline": "node --experimental-strip-types --test tests/*.test.mjs",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 6 (AUTO-003 + MEM-001)
+PLAN-B DESKTOP 2.1 — ALPHA 7 (VISION-001 + MEM-002)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -11,7 +11,7 @@ DADOS E MANUTENÇÃO
 Dados\plan-b.sqlite guarda registros, anexos e histórico de reversões. O Launcher cria um snapshot SQLite validado em Backups, inclusive anexos. Feche a aplicação antes do backup/restauração. Preserve a pasta Dados e Backups; o perfil do navegador não faz parte do snapshot.
 Para restaurar, escolha a pasta dentro de Backups e confirme; antes de substituir um banco existente o Launcher cria outro backup. Para recuperar em um PC novo, restaure antes de abrir o programa pela primeira vez.
 Atualização: baixe e extraia um pacote oficial separado. No Launcher selecione Instalar atualização e indique a pasta Plan-B extraída. Ele verifica os arquivos, cria um backup e ativa a versão em Versoes. Não copia runtime, launcher, Dados ou Backups do pacote novo. Voltar à versão anterior troca somente o programa, não os dados. Atualizações incompatíveis são rejeitadas; não é um atualizador automático nem assinatura criptográfica de autoria.
-Se você usa Alpha 1/2/3: feche a versão antiga, copie toda a pasta Dados (servidor encerrado) para uma NOVA pasta Alpha 6. Não sobreponha a instalação antiga. Confira os dados antes de descartar qualquer cópia.
+Se você usa Alpha 1/2/3: feche a versão antiga, copie toda a pasta Dados (servidor encerrado) para uma NOVA pasta Alpha 7. Não sobreponha a instalação antiga. Confira os dados antes de descartar qualquer cópia.
 Se houver bloqueio após encerramento forçado, verifique no Gerenciador de Tarefas se nenhum processo Plan-B/Node daquele diretório está ativo. Só então remova Dados\.planb.lock. O Launcher nunca remove bloqueio de outro processo por conta própria.
 Sem sincronização automática, IA generativa offline ou autenticação nesta alpha. Use dados fictícios; nunca exponha a porta local na internet.
 
@@ -22,3 +22,6 @@ NÚCLEO: painel AutoControl AI permite atualizar o resumo do histórico e contar
 
 CONTROLE WINDOWS: abra AutoControl.cmd, opção 7, digite ATIVAR uma vez por sessão. Opções para posição/movimento/clique, texto, teclas e abrir executável local. Para entrada, mude para a janela alvo durante a contagem de 3 segundos; segure F12 para cancelar antes da ação. Opção 0 desativa e Ctrl+C encerra no console. Não é controle remoto nem IA autônoma; programas abertos não são encerrados pelo agente. Não use senhas nem ações irreversíveis nos testes.
 MEMÓRIA CENTRAL: no Núcleo Desktop expanda Memória central, cole ou carregue .txt/.md/.json como texto (até 1 MiB), informe título/origem e importe. Busque por conteúdo, origem ou título. Duplicatas exatas são detectadas; o conteúdo não é enviado à nuvem. Comando: buscar conversa: termo. Backup SQLite inclui os arquivos de conversas.
+
+VISÃO LOCAL: no Núcleo, AutoControl AI > Capturar tela; confirme, troque para a janela alvo durante os 3 segundos. Segure F12 antes da captura para cancelar. A imagem PNG do monitor principal fica na memória da página; clique para consultar coordenadas aproximadas, limpe ou recolha o painel. Não é OCR nem interpretação por IA.
+IMPORTAÇÃO ESTRUTURADA: em Memória central, selecione arquivo JSON de exportação do ChatGPT (conversations.json) ou objeto/lista de conversas com messages role/content. Prévia indica conversas reconhecidas, omissões e outros ramos. Confirme para importar. Até 8 MiB de arquivo, 100 conversas e 10 mil mensagens por lote; divida exportações grandes. Importa o ramo ativo e texto, não mídias.

@@ -14,8 +14,12 @@ import { offlineChat } from "../offline";
 type AutoSummary = { history: string; windowsInventory: boolean; recent: {completed: number; blockedOrFailed: number; cancelled: number} };
 type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; limitReached: boolean; at: string };
 
+type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 function AutoControlPanel() {
   const [summary,setSummary] = useState<AutoSummary | null>(null);
+  const [screen,setScreen] = useState<ScreenCapture | null>(null);
+  const [point,setPoint] = useState<{x:number;y:number}|null>(null);
+  const panel = useRef<HTMLDetailsElement>(null);
   const [result,setResult] = useState<AutoCount | null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -30,16 +34,31 @@ function AutoControlPanel() {
     } catch (e) { setError(e instanceof Error ? e.message : "Consulta indisponível"); }
     finally { lock.current=false; setBusy(false); }
   }
-  return <details className="net-strip" style={{display:"block"}}>
-    <summary style={{cursor:"pointer"}}><Cpu size={14} /> <strong>AutoControl AI</strong> · somente leitura</summary>
+  async function capture(){
+    if(lock.current||!confirm("Capturar agora o monitor principal? A imagem pode mostrar informações privadas. Troque de janela em 3 segundos; segure F12 para cancelar antes da captura. Não será enviada à nuvem nem gravada em disco."))return;
+    lock.current=true;setBusy(true);setError("");setScreen(null);setPoint(null);
+    try{const image=await api.post<ScreenCapture>("/api/autocontrol/capture",{confirmed:true});if(panel.current?.open)setScreen(image);}
+    catch(e){setError(e instanceof Error?e.message:"Captura indisponível");}
+    finally{lock.current=false;setBusy(false);}
+  }
+  return <details ref={panel} onToggle={()=>{if(!panel.current?.open){setScreen(null);setPoint(null);}}} className="net-strip" style={{display:"block"}}>
+    <summary style={{cursor:"pointer"}}><Cpu size={14} /> <strong>AutoControl AI</strong> · visão local</summary>
     <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10}}>
       <button className="chip" disabled={busy} onClick={()=>void run()}>Atualizar histórico</button>
       <button className="chip" disabled={busy || summary?.windowsInventory===false} onClick={()=>void run("processes")}>Contar processos</button>
       <button className="chip" disabled={busy || summary?.windowsInventory===false} onClick={()=>void run("windows")}>Contar janelas</button>
+      <button className="chip" disabled={busy || summary?.windowsInventory===false} onClick={()=>void capture()}>Capturar tela</button>
+      {screen && <button className="chip" onClick={()=>{setScreen(null);setPoint(null);}}>Limpar captura</button>}
     </div>
     <div aria-live="polite" style={{marginTop:8}}>
       {busy && <p className="muted small">Consultando o computador local…</p>}
       {error && <p role="alert" className="small">{error}</p>}
+      {screen && <div style={{display:"grid",gap:6}}>
+        <p className="small muted">Monitor principal {screen.screenWidth} × {screen.screenHeight} · {new Date(screen.at).toLocaleTimeString("pt-BR")} · clique na imagem para consultar coordenadas, sem mover o mouse.</p>
+        <img alt="Captura local do monitor principal" src={"data:image/png;base64,"+screen.png} style={{width:"100%",height:"auto",maxWidth:960,cursor:"crosshair",borderRadius:6}} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();const x=screen.x+Math.min(screen.screenWidth-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*screen.screenWidth)));const y=screen.y+Math.min(screen.screenHeight-1,Math.max(0,Math.floor((e.clientY-r.top)/r.height*screen.screenHeight)));setPoint({x,y});}}/>
+        {point&&<p className="small">Coordenadas aproximadas do monitor: <strong>{point.x}, {point.y}</strong>. Use a opção Mover no console AutoControl.</p>}
+      </div>}
+
       {result && <p className="small"><strong>{result.limitReached ? "Pelo menos " : ""}{result.count}</strong> {result.kind==="processes" ? "processos" : "janelas principais visíveis à sessão"} · {new Date(result.at).toLocaleTimeString("pt-BR")}</p>}
       {summary && <p className="muted small">{summary.history==="available" ? `Histórico recente: ${summary.recent.completed} concluídas · ${summary.recent.blockedOrFailed} bloqueadas/falhas · ${summary.recent.cancelled} canceladas.` : summary.history==="empty" ? "Sem histórico de operações." : "Histórico indisponível."}</p>}
       <p className="muted small">Para autorizar pastas ou ler arquivos, abra AutoControl.cmd. O console AutoControl.cmd também pode ativar mouse, teclado e programas nesta sessão; este painel apenas consulta.</p>
@@ -47,10 +66,12 @@ function AutoControlPanel() {
   </details>;
 }
 
+type StructuredReport = {recognized:number;skipped:number;omittedParts:number;alternativeNodes:number;totalMessages:number;titles?:Array<{title:string;source:string}>;imported?:number;duplicates?:number};
 type ArchiveItem = {id:number;title:string;source:string;createdAt:string;preview:string};
 function ConversationArchivePanel(){
   const [title,setTitle]=useState(""),[source,setSource]=useState("ChatGPT"),[content,setContent]=useState(""),[query,setQuery]=useState("");
   const [items,setItems]=useState<ArchiveItem[]>([]),[opened,setOpened]=useState<{title:string;text:string}|null>(null);
+  const [structured,setStructured]=useState<{data:unknown;source:string;report:StructuredReport}|null>(null);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
   const lock=useRef(false);
   async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMessage("");try{await fn();}catch(e){setMessage(e instanceof Error?e.message:"Operação indisponível");}finally{lock.current=false;setBusy(false);}}
@@ -61,6 +82,15 @@ function ConversationArchivePanel(){
       <input className="input" aria-label="Título da conversa" placeholder="Título da conversa" maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/>
       <select className="input" aria-label="Origem da conversa" value={source} onChange={e=>setSource(e.target.value)}>{["ChatGPT","Claude","Gemini","Copilot","Perplexity","Plan-B","Outra"].map(x=><option key={x}>{x}</option>)}</select>
       <input type="file" accept=".txt,.md,.json" aria-label="Carregar histórico de conversa" disabled={busy} onChange={e=>{const file=e.target.files?.[0];if(file)void task(async()=>{if(file.size>1024*1024)throw Error("Arquivo maior que 1 MiB");setContent(await file.text());if(!title)setTitle(file.name.slice(0,200));});e.target.value="";}}/>
+      <label className="small">Importação estruturada JSON (ChatGPT ou mensagens role/content)</label>
+      <input type="file" accept=".json,application/json" aria-label="Importar exportação estruturada JSON" disabled={busy} onChange={e=>{const file=e.target.files?.[0];if(file)void task(async()=>{setStructured(null);if(file.size>8*1024*1024)throw Error("Arquivo maior que 8 MiB; divida a exportação");const data:unknown=JSON.parse(await file.text());const report=await api.post<StructuredReport>("/api/conversationArchives/structured-preview",{data,source});setStructured({data,source,report});});e.target.value="";}}/>
+      {structured&&<div style={{display:"grid",gap:4}}>
+        <strong>{structured.report.recognized} conversas reconhecidas</strong>
+        <span className="small muted">{structured.report.totalMessages} mensagens examinadas · {structured.report.skipped} conversas ignoradas · {structured.report.omittedParts} partes omitidas · {structured.report.alternativeNodes} nós fora do ramo ativo.</span>
+        <div style={{maxHeight:120,overflow:"auto"}}>{structured.report.titles?.map((r,i)=><p className="small" key={i}>{r.title} · {r.source}</p>)}</div>
+        <button className="chip" disabled={busy} onClick={()=>void task(async()=>{if(!confirm("Importar as conversas reconhecidas para o banco local? Partes não textuais e outros ramos não serão importados."))return;const r=await api.post<StructuredReport>("/api/conversationArchives/structured-import",{data:structured.data,source:structured.source,confirmed:true});setStructured(null);setMessage(`${r.imported} importadas, ${r.duplicates} duplicadas, ${r.skipped} ignoradas.`);await search("");setQuery("");})}>Confirmar importação estruturada</button>
+        <button className="chip" disabled={busy} onClick={()=>setStructured(null)}>Cancelar importação</button>
+      </div>}
       <textarea className="input" aria-label="Texto original da conversa" placeholder="Cole o histórico ou selecione um arquivo de texto" rows={4} value={content} onChange={e=>setContent(e.target.value)}/>
       <button className="chip" disabled={busy||!title.trim()||!content.trim()} onClick={()=>void task(async()=>{const r=await api.post<{duplicate:boolean}>("/api/conversationArchives",{title,source,text:content});setMessage(r.duplicate?"Esta conversa já está arquivada.":"Conversa arquivada no computador.");setTitle("");setContent("");await search("");setQuery("");})}>Importar conversa</button>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input className="input" aria-label="Pesquisar arquivo de conversas" placeholder="Pesquisar título, origem ou texto" value={query} onChange={e=>setQuery(e.target.value)} maxLength={200}/><button className="chip" disabled={busy} onClick={()=>void task(()=>search())}>Pesquisar / listar</button></div>

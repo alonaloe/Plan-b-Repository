@@ -1,11 +1,16 @@
-PLAN-B DESKTOP 2.1 — ALPHA 1
-1. Instale Node.js 24 LTS (uma vez, com internet).
-2. Extraia todo o arquivo ZIP para uma pasta gravável, por exemplo Documentos\Sistema Plan-B.
-3. Abra Plan-B.cmd. Mantenha a janela de terminal aberta. Se a janela não abrir, acesse http://127.0.0.1:4187 no Edge ou Chrome.
-4. Crie uma tarefa e um lançamento fictício. Feche o servidor com Ctrl+C.
-5. Desligue Wi-Fi/internet. Abra Plan-B.cmd novamente. Confira os registros e crie outros.
-6. Diagnostico.cmd testa um banco temporário sem tocar no seu banco real.
+PLAN-B DESKTOP 2.1 — ALPHA 3 (DESKTOP-002)
 
-Dados\plan-b.sqlite guarda os registros e anexos. Para backup integral, encerre o servidor e copie toda a pasta Dados. O backup JSON do menu Sistema transfere registros, não os anexos. Não substitua Dados ao atualizar.
-O Desktop não sincroniza automaticamente com Netlify, não requer conta Netlify, nem executa os modelos Claude offline. A IA local entende comandos simples.
-Esta é uma versão experimental; use dados fictícios. Não foi criada ainda uma autenticação local, instalador EXE ou ponte de controle remoto. Não compartilhe a porta local na internet.
+PRIMEIRA ABERTURA
+1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
+2. Abra Launcher.cmd para o Centro de Comando ou Plan-B.cmd para abrir diretamente.
+3. O pacote Windows x64 inclui Node.js 24; não precisa instalar Node separadamente. Se o runtime não estiver presente, exige Node 24 no PATH. Edge/Chrome deve estar instalado; se a janela não abrir, use http://127.0.0.1:4187.
+4. Feche o servidor com Ctrl+C antes de manutenção. Crie dados fictícios, desconecte a internet, reabra e verifique os registros.
+5. Diagnostico.cmd testa um banco temporário, sem tocar no seu banco real.
+
+DADOS E MANUTENÇÃO
+Dados\plan-b.sqlite guarda registros, anexos e histórico de reversões. O Launcher cria um snapshot SQLite validado em Backups, inclusive anexos. Feche a aplicação antes do backup/restauração. Preserve a pasta Dados e Backups; o perfil do navegador não faz parte do snapshot.
+Para restaurar, escolha a pasta dentro de Backups e confirme; antes de substituir um banco existente o Launcher cria outro backup. Para recuperar em um PC novo, restaure antes de abrir o programa pela primeira vez.
+Atualização: baixe e extraia um pacote oficial separado. No Launcher selecione Instalar atualização e indique a pasta Plan-B extraída. Ele verifica os arquivos, cria um backup e ativa a versão em Versoes. Não copia runtime, launcher, Dados ou Backups do pacote novo. Voltar à versão anterior troca somente o programa, não os dados. Atualizações incompatíveis são rejeitadas; não é um atualizador automático nem assinatura criptográfica de autoria.
+Se você usa Alpha 1/2: feche a versão antiga, copie toda a pasta Dados (servidor encerrado) para uma NOVA pasta Alpha 3. Não sobreponha a instalação antiga. Confira os dados antes de descartar qualquer cópia.
+Se houver bloqueio após encerramento forçado, verifique no Gerenciador de Tarefas se nenhum processo Plan-B/Node daquele diretório está ativo. Só então remova Dados\.planb.lock. O Launcher nunca remove bloqueio de outro processo por conta própria.
+Sem sincronização automática, IA generativa offline ou autenticação nesta alpha. Use dados fictícios; nunca exponha a porta local na internet.

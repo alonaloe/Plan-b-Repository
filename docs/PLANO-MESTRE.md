@@ -24,7 +24,7 @@ Data: 20/12/2026. Base examinada: main 6331267 (produção), OFF-001 752c8c4 (PR
 
 ## Dependências / fila de trabalho
 1. CORE-001: eventos de ferramenta e interface persistente (este PR); depois CORE-002: modos por mensagem, auditoria por ferramenta, reversão de criações locais e bloqueio de repetição automática após envio online incerto. Continuam pendentes autenticação, autorização por usuário, idempotência transacional no servidor cloud, aprovação granular e undo de outras mutações.
-2. DESKTOP-002: pacote runtime/launcher, backup consistente e atualização com rollback. DEP-001: teste Windows físico desligando rede e mantendo dados.
+2. DESKTOP-002: launcher portátil com runtime Windows incluído, snapshots SQLite e instalação manual de versões verificadas com rollback do programa. Pendentes atualização autenticada automática, instalador EXE, teste físico e estratégia de migrações futuras. DEP-001: teste Windows físico desligando rede e mantendo dados.
 3. SEC-001: autenticação, autorização e isolamento antes de dados reais/integrações; SYNC-001: protocolo autenticado, IDs estáveis, tombstones, conflitos e idempotência.
 4. AUTO-001: agente Windows mínimo com ações somente leitura em pasta permitida, interrupção e relatório; ampliar após teste e consentimento.
 5. MEM-001: importação/memória de conversas com dedupe e origem; AI-001: catálogo e conectores reais, modelo local escolhido conforme hardware.

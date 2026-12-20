@@ -1,7 +1,7 @@
 name: Plan-B Desktop Windows
 on:
   push:
-    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events, chatgpt/core-002-permissions]
+    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events, chatgpt/core-002-permissions, chatgpt/desktop-002-launcher]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,14 @@ jobs:
       - run: npm run test:offline
       - run: npm run test:desktop
       - run: npm run desktop:package
-      - run: node desktop-release/Plan-B/desktop/diagnostic.mjs
+      - name: Testar runtime portátil do pacote
+        shell: pwsh
+        run: |
+          $root = Resolve-Path "desktop-release/Plan-B"
+          & "$root/runtime/node.exe" "$root/desktop/launcher.mjs" status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$root/runtime/node.exe" "$root/desktop/launcher.mjs" diagnostic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: Plan-B-Desktop-Windows-${{ github.sha }}

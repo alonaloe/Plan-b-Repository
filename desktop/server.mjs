@@ -1,3 +1,4 @@
+import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.2";
+const VERSION = "2.1-desktop-alpha.3";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -159,7 +160,9 @@ function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?valu
 
 export async function startDesktop({distDir,dataDir,port=4187}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
-  const s=createStore(resolve(dataDir));
+  const releaseLock=acquireDataLock(dataDir,"servidor");
+  let s;
+  try{s=createStore(resolve(dataDir));}catch(e){releaseLock();throw e;}
   let origin;
   const server=createServer(async(req,res)=>{
     try{
@@ -215,9 +218,10 @@ export async function startDesktop({distDir,dataDir,port=4187}){
       fail(405,"Método não permitido");
     }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Erro no servidor local"},e.status??500);else res.end();if(!e.status)console.error(e);}
   });
-  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{s.db.close();throw e;});
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));s.db.close();}};
+  let closed=false;
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){
@@ -227,7 +231,7 @@ function openWindow(url,dataDir){
   else console.log("Abra no navegador:",url);
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const folder=dirname(fileURLToPath(import.meta.url)),dataDir=resolve(folder,"../Dados"),distDir=resolve(folder,"../dist");
+  const folder=dirname(fileURLToPath(import.meta.url)),dataDir=process.env.PLANB_DATA_DIR?resolve(process.env.PLANB_DATA_DIR):resolve(folder,"../Dados"),distDir=resolve(folder,"../dist");
   const run=await startDesktop({distDir,dataDir});
   console.log("Plan-B Desktop local:",run.url,"\nBanco:",join(dataDir,"plan-b.sqlite"),"\nMantenha esta janela aberta. Ctrl+C encerra.");
   if(process.argv.includes("--open"))openWindow(run.url,dataDir);

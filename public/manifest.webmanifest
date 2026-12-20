@@ -1,0 +1,26 @@
+{
+  "name": "Plan-B",
+  "short_name": "Plan-B",
+  "description": "Seu sistema pessoal: mapas, contatos, obrigações, finanças, música e o Núcleo, uma IA que executa.",
+  "lang": "pt-BR",
+  "id": "/",
+  "start_url": "/#/central",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#14120f",
+  "theme_color": "#14120f",
+  "categories": ["productivity", "lifestyle", "music"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Núcleo", "url": "/#/nucleo", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Mapas", "url": "/#/mapas", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Discador", "url": "/#/contatos", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Música", "url": "/#/musica", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,17 +1,48 @@
-# Plan-b
+# Plan-B
 
-Plan-b is the starting point for an advanced system designed to connect and evolve its components as the project grows.
+Plan-B é uma central pessoal de vida e trabalho, com o **Núcleo**: uma IA que entende comandos em português (texto ou voz) e executa as ações dentro do sistema. Ela cria mapas, cartões, contatos, tarefas, lançamentos financeiros, horas de trabalho, cifras e apps, e aprende com o uso.
 
-## Purpose
+Site publicado: https://plan-b-new.netlify.app
 
-This repository currently provides the initial project structure and documentation. The implementation stack and architecture will be added as the system requirements are defined.
+## Funcionalidades
 
-## Repository setup
+- **Núcleo (IA)**: chat com ferramentas que modificam o sistema, pesquisa na internet, análise de imagens, memória permanente, aprendizado com avaliações e evolução automática diária.
+- **Mapas** com cartões conectados e anexos (PDF, Word, imagem, vídeo e áudio).
+- **Contatos e discador**, **Obrigações**, **Finanças**, **Trabalho**, **Música** (acordes, cifras e transposição), **Painéis** e **Apps** criados pelo Núcleo.
+- **Online e offline**: cópia local dos dados, fila de sincronização e um Núcleo local que entende comandos básicos sem internet.
+- **Programa no computador**: pode ser instalado como app (PWA) ou baixado como pasta para Windows em *Sistema → Programa no computador*.
 
-- Repository: `alonaloe/Plan-b-Repository`
-- Project name: `Plan-b`
-- Default branch: `main`
+## Tecnologias
 
-## Getting started
+- Front-end: React 19 + Vite + TypeScript (`src/`)
+- Back-end: Netlify Functions (`netlify/functions/`) com a lógica em `server/`
+- Banco de dados: Netlify Database (Postgres) com Drizzle ORM (`db/`, migrações em `netlify/database/migrations/`)
+- Arquivos anexados: Netlify Blobs
+- IA: Netlify AI Gateway (não precisa de chave de API própria)
 
-The project setup will be documented here before the first application or service is added.
+## Estrutura
+
+```
+src/                     Interface (telas em src/modules/)
+server/                  Núcleo, tarefas em segundo plano e evolução
+netlify/functions/       Endpoints: api, chat, nucleo-run e evolve-daily (agendada)
+db/                      Esquema do banco (Drizzle)
+netlify/database/        Migrações do banco
+public/                  Ícones, manifesto e service worker
+```
+
+## Rodando localmente
+
+Requisitos: Node.js 20 ou mais novo e a [Netlify CLI](https://docs.netlify.com/cli/get-started/).
+
+```bash
+npm install
+netlify link          # liga a pasta ao projeto plan-b-new
+netlify dev           # abre em http://localhost:8889
+```
+
+O `netlify dev` emula as Functions, o banco, os Blobs e o AI Gateway localmente.
+
+## Publicação
+
+Cada alteração na branch `main` é publicada automaticamente pelo Netlify (`npm run build`, pasta `dist`). As migrações do banco são aplicadas no deploy.

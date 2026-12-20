@@ -12,6 +12,7 @@ const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").
 
 const MODULE_WORDS: Array<[RegExp, ModuleId]> = [
   [/\b(central|inicio|painel principal)\b/, "central"],
+  [/\b(autopilot)\b/, "autopilot"],
   [/\b(mamon|investimentos?|patrimonio)\b/, "mamon"],
   [/\b(veiculos?|carros?|seguros?|marketplace)\b/, "veiculos"],
   [/\b(geografia|mapa geografico|google)\b/, "geografia"],
@@ -99,6 +100,11 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
   const actions: LocalReply["actions"] = [];
   const firstSpace = spaces[0]?.id;
 
+  if (/^(?:status|estado|resumo) (?:do )?autopilot[?.!]*$/.test(t)) {
+    if (!isDesktop) return {text:"Autopilot está disponível no Desktop.",actions,changed:false};
+    const [r,m]=await Promise.all([api.get<{enabled:boolean;nextAt:string|null;history:{at:string;counts:{overdue:number;pendingTransactions:number;vehiclesExpired:number}}[]}>("/api/autopilot/status"),api.get<{mode:string}>("/api/desktop-mode")]);
+    const last=r.history[0];return {text:`Autopilot ${r.enabled?"ativo":"pausado"}; modo ${m.mode}. ${last?`Última verificação: ${last.counts.overdue} prazos vencidos, ${last.counts.pendingTransactions} lançamentos pendentes e ${last.counts.vehiclesExpired} registros de veículos vencidos.`:"Ainda não há verificação."} Abra Autopilot para controlar a rotina.`,actions:[{tool:"ler_diagnosticos",summary:"Resumo local do Autopilot consultado"}],changed:false};
+  }
   // A leitura do resumo é uma consulta local, nunca um comando no Windows.
   if (/^(?:status|estado|diagnostico|resumo|como esta) (?:do )?autocontrol(?: ai)?[?.!]*$/.test(t) || /^autocontrol(?: ai)?[?.!]*$/.test(t)) {
     if (!isDesktop) return { text: "O AutoControl está disponível somente no Plan-B Desktop. Não consultei seu computador.", actions, changed: false };
@@ -121,8 +127,8 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     const sp = spaces.find((s) => target.includes(strip(s.name)));
     if (sp) return { text: `Abrindo o mapa ${sp.name}.`, actions: [{ tool: "abrir", summary: `Abrindo o mapa ${sp.name}` }], navigate: { module: "mapas", spaceId: sp.id }, changed: false };
     const mod = MODULE_WORDS.find(([r]) => r.test(target));
-    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
-    if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos"||mod?.[1]==="mamon")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
+    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", autopilot:"Autopilot", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
+    if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos"||mod?.[1]==="mamon"||mod?.[1]==="autopilot")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
     if (mod) return { text: `Abrindo ${LABEL[mod[1]] ?? mod[1]}.`, actions: [{ tool: "abrir", summary: `Abrindo ${LABEL[mod[1]] ?? mod[1]}` }], navigate: { module: mod[1] }, changed: false };
   }
 

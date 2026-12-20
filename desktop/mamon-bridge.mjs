@@ -51,18 +51,19 @@ async function responseJSON(r){
  try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{fail(503,"Resposta Alpaca inválida");}
 }
 export function createAlpacaPaper({fetchImpl=fetch,clock=Date.now}={}){
- let session=null,busy=false,epoch=0,lastRead=null;
- const clear=()=>{session=null;lastRead=null;epoch++;};
+ let session=null,busy=false,epoch=0,lastRead=null,controller=new AbortController();
+ const clear=()=>{controller.abort();controller=new AbortController();session=null;lastRead=null;epoch++;};
  function status(){if(session&&session.until<=clock())clear();return {connected:!!session,busy,lastRead,expiresAt:session?new Date(session.until).toISOString():null,mode:"paper-read-only"};}
- async function get(path,credentials){
+ async function get(path,credentials,signal){
+  signal.throwIfAborted();
   if(!["/v2/account","/v2/positions"].includes(path))fail(400,"Rota não permitida");
-  let response;try{response=await fetchImpl(BASE+path,{method:"GET",redirect:"error",signal:AbortSignal.timeout(15000),headers:{accept:"application/json","APCA-API-KEY-ID":credentials.key,"APCA-API-SECRET-KEY":credentials.secret}});}catch{fail(503,"Alpaca Paper indisponível");}
+  let response;try{response=await fetchImpl(BASE+path,{method:"GET",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),headers:{accept:"application/json","APCA-API-KEY-ID":credentials.key,"APCA-API-SECRET-KEY":credentials.secret}});}catch{fail(503,"Alpaca Paper indisponível");}
   return responseJSON(response);
  }
- async function snapshot(credentials){
-  const account=await get("/v2/account",credentials);
+ async function snapshot(credentials,signal){
+  const account=await get("/v2/account",credentials,signal);
   if(!account||!num(account.equity)||!num(account.cash)||!num(account.buying_power)||typeof account.currency!=="string")fail(503,"Conta Paper inválida");
-  const positions=await get("/v2/positions",credentials);
+  const positions=await get("/v2/positions",credentials,signal);
   if(!Array.isArray(positions)||positions.length>1000)fail(503,"Posições Paper inválidas");
   const visible=positions.map(p=>({symbol:typeof p.symbol==="string"?p.symbol.slice(0,50):"",qty:num(p.qty),marketValue:num(p.market_value),unrealizedPL:num(p.unrealized_pl)}));
   return {account:{currency:account.currency.slice(0,8),equity:account.equity,cash:account.cash,buyingPower:account.buying_power},positions:visible,at:new Date(clock()).toISOString(),mode:"paper-read-only"};
@@ -70,11 +71,11 @@ export function createAlpacaPaper({fetchImpl=fetch,clock=Date.now}={}){
  async function connect(key,secret){
   status();if(busy||session)fail(409,"Desconecte ou aguarde a consulta atual");
   if(typeof key!=="string"||!/^PK[A-Za-z0-9_-]{8,120}$/.test(key)||typeof secret!=="string"||!/^[A-Za-z0-9_-]{10,200}$/.test(secret))fail(400,"Use somente credenciais do ambiente Alpaca Paper (chave PK).");
-  busy=true;const at=epoch;try{const credentials={key,secret};const data=await snapshot(credentials);if(at!==epoch)fail(409,"Conexão cancelada");session={...credentials,until:clock()+3600000};lastRead=data.at;return data;}finally{busy=false;}
+  busy=true;const at=epoch;try{const credentials={key,secret};const data=await snapshot(credentials,controller.signal);if(at!==epoch)fail(409,"Conexão cancelada");session={...credentials,until:clock()+3600000};lastRead=data.at;return data;}finally{busy=false;}
  }
  async function read(){
   status();if(!session)fail(401,"Conecte as credenciais Paper primeiro");if(busy)fail(409,"Consulta em andamento");
-  const at=epoch,current=session;busy=true;try{const data=await snapshot(current);if(at!==epoch||current.until<=clock())fail(401,"Sessão encerrada");lastRead=data.at;return data;}catch(e){if(e.status===401&&at===epoch)clear();throw e;}finally{busy=false;}
+  const at=epoch,current=session;busy=true;try{const data=await snapshot(current,controller.signal);if(at!==epoch||current.until<=clock())fail(401,"Sessão encerrada");lastRead=data.at;return data;}catch(e){if(e.status===401&&at===epoch)clear();throw e;}finally{busy=false;}
  }
  return {status,connect,read,clear};
 }

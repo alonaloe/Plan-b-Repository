@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie } from "lucide-react";
+import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity } from "lucide-react";
 import { api, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
 import { CARD_TYPES, PANEL_ICONS, ToastProvider, useData, useToast } from "./ui";
@@ -22,12 +22,13 @@ import Musica from "./modules/Musica";
 import Paineis from "./modules/Paineis";
 import Apps from "./modules/Apps";
 import Sistema from "./modules/Sistema";
+import Autopilot,{DesktopModeBadge} from "./modules/Autopilot";
 
 const MODULES: Array<{ id: ModuleId; label: string; icon: typeof Network; mobile?: boolean }> = [
   { id: "central", label: "Central", icon: LayoutDashboard, mobile: true },
   { id: "nucleo", label: "Núcleo", icon: Sparkles, mobile: true },
   { id: "mapas", label: "Mapas", icon: Network, mobile: true },
-  ...(isDesktop ? [{id:"geografia" as const,label:"Geografia e Google",icon:MapPin},{id:"veiculos" as const,label:"Veículos e seguros",icon:Car},{id:"mamon" as const,label:"Mamon",icon:ChartPie}] : []),
+  ...(isDesktop ? [{id:"geografia" as const,label:"Geografia e Google",icon:MapPin},{id:"veiculos" as const,label:"Veículos e seguros",icon:Car},{id:"mamon" as const,label:"Mamon",icon:ChartPie},{id:"autopilot" as const,label:"Autopilot",icon:Activity}] : []),
   { id: "contatos", label: "Contatos", icon: Phone, mobile: true },
   { id: "obrigacoes", label: "Obrigações", icon: ListChecks },
   { id: "financas", label: "Finanças", icon: Wallet },
@@ -54,6 +55,9 @@ function applyAccent(hex: string) {
 
 /** Indicador de conexão: sempre visível. */
 export function NetBadge({ compact }: { compact?: boolean }) {
+  return isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
+}
+function CloudNetBadge({compact}:{compact?:boolean}){
   const net = useNet();
   const [pending, setPending] = useState(0);
   useEffect(() => onOutbox(setPending), []);
@@ -304,6 +308,7 @@ export default function App() {
     switch (nav.module) {
       case "nucleo": return null;
       case "mapas": return <Mapas />;
+      case "autopilot": return isDesktop ? <Autopilot /> : <Central />;
       case "mamon": return isDesktop ? <Mamon /> : <Central />;
       case "veiculos": return isDesktop ? <Veiculos /> : <Central />;
       case "geografia": return isDesktop ? <Geografia /> : <Central />;

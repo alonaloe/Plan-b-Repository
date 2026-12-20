@@ -119,6 +119,17 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     return { text: `AutoControl local — somente leitura. ${history} ${r.windowsInventory ? "Para consultar contagens de processos/janelas ou capturar o monitor principal, use o painel AutoControl e confirme a operação. A imagem fica no navegador local e pode ser analisada sob demanda por modelo Ollama com visão instalado." : "Inventário disponível somente no Windows."} O console AutoControl.cmd também oferece controle local de mouse, teclado e abertura de programas após ativação da sessão. Não posso confirmar se o console está aberto.`, actions: [{tool:"ler_diagnosticos", summary:"Resumo local do AutoControl consultado"}], changed:false };
   }
 
+  const voiceQuery=raw.match(/^buscar transcri[cç][aã]o(?:es|ões)?\s*:\s*(.+)$/i)||raw.match(/^buscar transcri[cç][oõ]es\s*:\s*(.+)$/i);
+  if(voiceQuery){
+    if(!isDesktop)return {text:"Transcrições locais estão disponíveis no Desktop.",actions,changed:false};
+    const rows=await api.get<Array<{title:string;preview:string;reviewed:boolean}>>("/api/voice/search?q="+encodeURIComponent(voiceQuery[1].slice(0,200)));
+    return {text:rows.length?"Transcrições encontradas (texto automático pode conter erros):\n"+rows.map(r=>r.title+" — "+r.preview+(r.reviewed?" (revisada)":" (automática)")).join("\n"):"Nenhuma transcrição corresponde à pesquisa.",actions:[{tool:"buscar",summary:"Transcrições locais consultadas"}],changed:false};
+  }
+  if(/^(?:status|estado|resumo) (?:da )?transcricao[?.!]*$/.test(t)){
+    if(!isDesktop)return {text:"Transcrição local está disponível no Desktop.",actions,changed:false};
+    const r=await api.get<{engine:{ready:boolean};counts:Record<string,number>;config:{paused:boolean;automatic:boolean};deferred:string|null}>("/api/voice/status");
+    return {text:`Motor local ${r.engine.ready?"encontrado":"não instalado"}. ${r.counts.queued??0} na fila, ${r.counts.running??0} em processamento, ${r.counts.done??0} concluídas. ${r.config.paused?"Fila pausada.":""} ${r.deferred??""} Abra Captura rápida para revisar e controlar.`,actions:[{tool:"ler_diagnosticos",summary:"Fila local de voz consultada"}],changed:false};
+  }
   const archiveQuery = raw.match(/^buscar conversa(?:s)?\s*:\s*(.+)$/i);
   if (archiveQuery) {
     if (!isDesktop) return { text: "A memória de conversas importadas está disponível no Desktop local.", actions, changed:false };

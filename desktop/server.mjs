@@ -1,3 +1,5 @@
+import {createLocalVoice} from "./local-voice.mjs";
+import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
 import {saveCapture} from "./quick-capture.mjs";
 import {createHostHealth} from "./host-health.mjs";
@@ -14,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.16";
+const VERSION = "2.1-desktop-alpha.17";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -340,7 +342,7 @@ async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse
 function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
 function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
 
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper()}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper()}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s;
@@ -356,7 +358,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,ol
   const health=createHostHealth({dataDir:resolve(dataDir)});
   const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort});
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
-  const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();},10000);timer.unref();
+  const voice=createVoiceJobs({store:s,engine:voiceEngine??createLocalVoice({dataDir:resolve(dataDir)}),pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
+  const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();voice.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
       if(req.headers.host!==new URL(origin).host)fail(403,"Host não autorizado");
@@ -382,6 +385,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,ol
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="voice"){
+        const operation=parts[2];
+        if(parts.length!==3)fail(404,"Operação de voz inválida");
+        if(operation==="status"&&method==="GET"&&!q.size)return json(res,voice.status());
+        if(operation==="job"&&method==="GET"&&q.size===1)return json(res,voice.get(Number(q.get("id"))));
+        if(operation==="search"&&method==="GET"&&q.size===1)return json(res,voice.search(q.get("q")));
+        if(method!=="POST"||q.size)fail(405,"Método não permitido");
+        const b=await jsonBody(req);if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a operação de voz local");
+        if(operation==="configure"){const r=voice.configure(b);voice.tick();return json(res,r);}
+        if(operation==="enqueue"){const r=voice.enqueue(b.fileId,b.language);voice.tick();return json(res,r,202);}
+        if(operation==="cancel")return json(res,voice.cancel(b.fileId));
+        if(operation==="review")return json(res,voice.review(b.fileId,b.text));
+        fail(404,"Operação de voz inválida");
+      }
       if(kind==="mobile-bridge"){
         if(parts.length!==3||q.size)fail(404,"Rota inválida");
         const action=parts[2];
@@ -414,7 +431,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,ol
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local de saúde do servidor");
         const audit=await autoControlSummary(auditDir);
         const a=autopilot.status();
-        return json(res,{host:health.status(),networkMode,localAiBusy:aiRunning,autocontrol:{history:audit.history,recent:audit.recent,last:audit.last},autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:a.deferred,lastReport:a.history[0]??null}});
+        return json(res,{host:health.status(),networkMode,localAiBusy:aiRunning||voice.isRunning(),voice:{active:voice.isRunning()},autocontrol:{history:audit.history,recent:audit.recent,last:audit.last},autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:a.deferred,lastReport:a.history[0]??null}});
       }
       if(kind==="desktop-mode"){
         if(parts.length!==2||q.size)fail(404,"Rota inválida");
@@ -492,7 +509,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,ol
         if(parts[2]==="chat"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","refs","image","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o uso de modelo local, pergunta e dados selecionados");
-          if(aiRunning)fail(409,"Já existe uma consulta à IA local");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
           const refs=s.resolveContext(b.refs??[]);
           let image; if(b.image!=null){try{image=validateScreenCapture(b.image).png;}catch{fail(400,"Imagem inválida");}if(image.length>10*1024*1024)fail(413,"Imagem grande demais para análise");}
           aiRunning=true;const controller=new AbortController();
@@ -584,7 +601,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,ol
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(timer);google.clear();alpaca.clear();await mobile.stop();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(timer);google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

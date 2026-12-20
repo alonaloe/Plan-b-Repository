@@ -55,3 +55,6 @@ Servidor local sem navegador, painel de CPU/RAM/disco/uptime, integração de re
 
 ## CAPTURE-002 — Alpha 16
 Página móvel isolada via ponte localhost 4190 (desativada por padrão), pareamento temporário com token revogável, PWA e fila IndexedDB de texto/áudio com exportação/importação manual e recibo idempotente por instalação. Planejada rede privada HTTPS via Tailscale Serve, não configurada nem exposta automaticamente. Acesso ao chat completo e transcrição local ainda pendentes. Ver CAPTURE-002-MOBILE.md.
+
+## VOICE-001 — Alpha 17
+Adaptador Whisper.cpp CPU/FFmpeg local, fila de transcrição SQLite opcional, revisão sem substituir original, busca literal no Núcleo, prioridade de recursos compartilhada com Autopilot/Ollama. Instalação manual de binários/modelo ainda exigida; FFmpeg real comprovado, Whisper simulado em testes. Próximos: instalação verificável do motor, avaliação no Windows real, organização sugerida em tarefas/ideias e chat móvel autenticado. Ver VOICE-001.md.

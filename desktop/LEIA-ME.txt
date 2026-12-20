@@ -1,0 +1,11 @@
+PLAN-B DESKTOP 2.1 — ALPHA 1
+1. Instale Node.js 24 LTS (uma vez, com internet).
+2. Extraia todo o arquivo ZIP para uma pasta gravável, por exemplo Documentos\Sistema Plan-B.
+3. Abra Plan-B.cmd. Mantenha a janela de terminal aberta. Se a janela não abrir, acesse http://127.0.0.1:4187 no Edge ou Chrome.
+4. Crie uma tarefa e um lançamento fictício. Feche o servidor com Ctrl+C.
+5. Desligue Wi-Fi/internet. Abra Plan-B.cmd novamente. Confira os registros e crie outros.
+6. Diagnostico.cmd testa um banco temporário sem tocar no seu banco real.
+
+Dados\plan-b.sqlite guarda os registros e anexos. Para backup integral, encerre o servidor e copie toda a pasta Dados. O backup JSON do menu Sistema transfere registros, não os anexos. Não substitua Dados ao atualizar.
+O Desktop não sincroniza automaticamente com Netlify, não requer conta Netlify, nem executa os modelos Claude offline. A IA local entende comandos simples.
+Esta é uma versão experimental; use dados fictícios. Não foi criada ainda uma autenticação local, instalador EXE ou ponte de controle remoto. Não compartilhe a porta local na internet.

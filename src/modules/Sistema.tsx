@@ -7,7 +7,7 @@ import { speak } from "../voice";
 import { canInstall, install, isInstalled, registerSW } from "../pwa";
 import { prepareOfflineData } from "../prepareOffline";
 import { downloadDesktop, productionUrl } from "../desktop";
-import { useNet } from "../net";
+import { isDesktop, useNet } from "../net";
 import { onOutbox, syncOutbox } from "../offline";
 import { followJob } from "./Nucleo";
 
@@ -186,8 +186,8 @@ function Conexao() {
   useEffect(() => onOutbox(setPending), []);
   return (
     <div className={`check-row ${net.online ? "ok" : "warn"}`}>
-      {net.online ? <CheckCircle2 size={15} /> : <WifiOff size={15} />} {net.online ? "Online · IA completa" : "Offline · modo local"}
-      <span className="mono">{pending ? `${pending} na fila` : "sincronizado"}</span>
+      {net.online ? <CheckCircle2 size={15} /> : <WifiOff size={15} />} {isDesktop ? "Desktop · SQLite local" : net.online ? "Online · IA completa" : "Offline · modo local"}
+      <span className="mono">{isDesktop ? "dados neste PC" : pending ? `${pending} na fila` : "sincronizado"}</span>
       {pending > 0 && net.online && <button className="icon-btn xs" title="Sincronizar agora" onClick={async () => { const n = await syncOutbox(); toast(`${n} alteração(ões) sincronizada(s)`); bump(); }}><RefreshCw size={12} /></button>}
     </div>
   );
@@ -295,7 +295,7 @@ export default function Sistema() {
           <div>
             <div className="kicker">Versão instalada</div>
             <h2 className="display">Plan-B {status?.version ?? "2.1"}</h2>
-            <p className="muted small">Atualiza sozinho: cada nova versão publicada chega no PC e no celular ao abrir o programa.</p>
+            <p className="muted small">{isDesktop ? "Versão local: os dados ficam nesta pasta; atualizações e sincronização com a nuvem ainda são manuais." : "Atualiza sozinho: cada nova versão publicada chega no PC e no celular ao abrir o programa."}</p>
           </div>
         </div>
         <div className="checks">
@@ -311,6 +311,8 @@ export default function Sistema() {
         <section className="panel">
           <header className="panel-head"><h3><MonitorDown size={16} /> Programa no computador</h3></header>
           <div className="pad">
+            {isDesktop && <p className="ok-text">Executando a partir da pasta no computador. Núcleo local de comandos; não usa a IA online.</p>}
+            {!isDesktop && <>
             <div className="desk-box">
               <FolderDown size={26} className="accent" />
               <div className="grow">
@@ -333,7 +335,8 @@ export default function Sistema() {
               <li><strong>Android (Chrome):</strong> menu ⋮ → Adicionar à tela inicial / Instalar app.</li>
               <li><strong>iPhone (Safari):</strong> Compartilhar → Adicionar à Tela de Início.</li>
             </ol>
-            <p className="muted small"><Smartphone size={12} /> Os dados ficam na nuvem: o que você faz no PC aparece no celular e vice-versa.</p>
+            </>}
+            <p className="muted small"><Smartphone size={12} /> {isDesktop ? "Os dados desta instalação são independentes da nuvem. Use importação/exportação manual de registros." : "Os dados ficam na nuvem: o que você faz no PC aparece no celular e vice-versa."}</p>
           </div>
         </section>
 
@@ -369,7 +372,7 @@ export default function Sistema() {
             <Field label="Moeda">
               <div className="seg">{[["BRL", "Real (R$)"], ["USD", "Dólar (US$)"]].map(([k, l]) => <button key={k} className={currency === k ? "on" : ""} onClick={() => setCurrency(k)}>{l}</button>)}</div>
             </Field>
-            <Field label="Backup completo" hint="Inclui mapas, cartões, conexões, finanças, horas, cifras, acordes, painéis, apps, memórias, lições, melhorias e configurações. Os arquivos anexados continuam guardados na nuvem.">
+            <Field label={isDesktop ? "Backup de registros" : "Backup completo"} hint={isDesktop ? "Exporta os registros. Anexos ficam no arquivo SQLite local; para backup integral, encerre o servidor e copie a pasta Dados." : "Inclui mapas, cartões, conexões, finanças, horas, cifras, acordes, painéis, apps, memórias, lições, melhorias e configurações. Os arquivos anexados continuam guardados na nuvem."}>
               <div className="row-2">
                 <a className="btn btn-ghost btn-sm" href="/api/export"><Download size={14} /> Baixar backup</a>
                 <button className="btn btn-ghost btn-sm" onClick={() => fileRef.current?.click()}><Upload size={14} /> Restaurar backup</button>

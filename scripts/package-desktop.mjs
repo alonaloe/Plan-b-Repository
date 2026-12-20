@@ -1,0 +1,13 @@
+import {cpSync, mkdirSync, writeFileSync, rmSync} from "node:fs";
+import {resolve, join} from "node:path";
+const root=resolve("desktop-release/Plan-B");
+rmSync(root,{recursive:true,force:true});
+mkdirSync(join(root,"desktop"),{recursive:true});
+cpSync("dist",join(root,"dist"),{recursive:true});
+for(const f of ["server.mjs","diagnostic.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
+cpSync("desktop/LEIA-ME.txt",join(root,"LEIA-ME.txt"));
+const cmd=(file,body)=>writeFileSync(join(root,file),body.replace(/\n/g,"\r\n"));
+const pre='@echo off\nsetlocal\ncd /d "%~dp0"\nwhere node >nul 2>&1\nif errorlevel 1 (\n echo Instale Node.js 24 LTS: https://nodejs.org/\n pause\n exit /b 1\n)\nnode -e "process.exit(Math.sign(Math.max(0,24-parseInt(process.versions.node))))"\nif errorlevel 1 (\n echo Necessario Node.js 24 ou superior.\n pause\n exit /b 1\n)\n';
+cmd("Plan-B.cmd",pre+'node desktop\\server.mjs --open\nif errorlevel 1 pause\n');
+cmd("Diagnostico.cmd",pre+'node desktop\\diagnostic.mjs\npause\n');
+console.log("Pacote criado:",root);

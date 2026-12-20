@@ -21,7 +21,7 @@ export async function install() {
 }
 
 export function registerSW() {
-  if (!("serviceWorker" in navigator) || import.meta.env.DEV) return Promise.resolve(false);
+  if (document.querySelector('meta[name="planb-desktop"]') || !("serviceWorker" in navigator) || import.meta.env.DEV) return Promise.resolve(false);
   return navigator.serviceWorker.register("/sw.js").then(async () => {
     // Registrar não significa que a instalação terminou. Nunca anunciar o cache
     // como pronto antes de existir um worker ativo.

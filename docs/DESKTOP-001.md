@@ -1,0 +1,5 @@
+# DESKTOP-001 — Plan-B local no Windows
+Alpha experimental derivada de OFF-001; mantém o frontend React e o backend Netlify existente. O backend opcional Node/SQLite executa apenas em 127.0.0.1:4187 e não depende de serviços remotos para os CRUDs implementados. Dados ficam na pasta Dados; conta Netlify e internet não são necessárias depois da instalação.
+O Núcleo local é um interpretador de comandos, não um modelo generativo. As operações cloud não são substituídas nesta etapa. Não há sincronização automática, autenticação, AutoControl ou leitura por IA de arquivos. O backup JSON é uma transferência parcial de registros, com IDs remapeados; para backup integral encerrar e copiar Dados. Utilize apenas dados fictícios.
+## Testar
+Node 24, npm ci, npm run test:desktop, npm run desktop:package. Abrir desktop-release/Plan-B/Plan-B.cmd. O workflow Windows compila e publica o ZIP como artefato temporário. O diagnóstico usa um banco temporário. Para atualizar, preservar Dados e fazer backup antes.

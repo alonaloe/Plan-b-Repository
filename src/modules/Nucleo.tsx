@@ -4,7 +4,7 @@ import { api, OfflineError, type JobView, type Message } from "../api";
 import { MODEL_LABEL, useApp, type Nav } from "../store";
 import { listen, speak, stopSpeaking, voiceSupported } from "../voice";
 import { useToast } from "../ui";
-import { useNet, ping } from "../net";
+import { useNet, ping, isDesktop } from "../net";
 import { Markdown } from "../md";
 import { localNucleo } from "../localNucleo";
 import { offlineChat } from "../offline";
@@ -106,7 +106,7 @@ function Bubble({ m, onRate }: { m: Message; onRate: (m: Message, r: 1 | -1, com
           {m.meta?.offline ? <span className="muted"><WifiOff size={11} /> modo local</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
           <div className="spacer" />
           <button className="icon-btn xs" title="Copiar" onClick={() => { navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>
-          {m.id > 0 && (
+          {m.id > 0 && !isDesktop && (
             <>
               <button className={`icon-btn xs ${rated === 1 ? "on" : ""}`} title="Boa resposta" onClick={() => onRate(m, 1)}><ThumbsUp size={13} /></button>
               <button className={`icon-btn xs ${rated === -1 ? "on-bad" : ""}`} title="Resposta ruim — ensinar o Núcleo" onClick={() => setAsking((a) => !a)}><ThumbsDown size={13} /></button>
@@ -147,7 +147,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const activeModel = (model || settings.model) as keyof typeof MODEL_LABEL;
 
   const loadMsgs = () => api.get<Message[]>("/api/messages").then((server) => {
-    const local = offlineChat.all().map((m, i) => ({ id: -1 - i, role: m.role, content: m.content, actions: m.actions ?? [], meta: { offline: true }, createdAt: m.createdAt }) as Message);
+    const local = (isDesktop ? [] : offlineChat.all()).map((m, i) => ({ id: -1 - i, role: m.role, content: m.content, actions: m.actions ?? [], meta: { offline: true }, createdAt: m.createdAt }) as Message);
     setMsgs([...server, ...local]);
   }).catch(() => setMsgs([]));
   useEffect(() => { loadMsgs(); }, [net.online]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -180,7 +180,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     setMsgs((m) => [...(m ?? []), reply]);
     if (changed) { bump(); reloadSpaces(); }
     if (navigate) go(navigate);
-    if (voiceOn) {
+    if (voiceOn && !isDesktop) {
       setState("speaking");
       speak(reply.content, () => {
         setState("idle");
@@ -192,8 +192,8 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   async function sendLocal(t: string) {
     const r = await localNucleo(t, spaces);
     const now = new Date().toISOString();
-    offlineChat.add({ role: "user", content: t, createdAt: now });
-    offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now });
+    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:true}},{role:"assistant",content:r.text,actions:r.actions,meta:{offline:true}}]});
+    else { offlineChat.add({ role: "user", content: t, createdAt: now }); offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now }); }
     finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta: { offline: true }, createdAt: now }, r.navigate, r.changed);
   }
 
@@ -240,6 +240,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   }
 
   async function rate(m: Message, rating: 1 | -1, comment?: string) {
+    if (isDesktop) return;
     setMsgs((x) => x?.map((y) => (y.id === m.id ? { ...y, meta: { ...y.meta, rating } } : y)) ?? x);
     try {
       const r = await api.post<{ lesson: unknown }>("/api/feedback", { messageId: m.id, rating, comment });
@@ -248,6 +249,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   }
 
   function startListening() {
+    if (isDesktop) return toast("Comandos de voz ainda não estão disponíveis no Desktop local.", "erro");
     if (!voiceSupported()) return toast("Use Chrome ou Edge para comandos de voz.", "erro");
     stopSpeaking();
     setState("listening");
@@ -284,13 +286,13 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <div>
             <div className="kicker">{name} · inteligência central</div>
             <h1>Fale, e o Plan-B faz.</h1>
-            <p className="muted">Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho.</p>
+            <p className="muted">{isDesktop ? "Comandos locais para organizar tarefas, notas, contatos, despesas e horas. A IA avançada continua disponível na versão online." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
           </div>
         </div>
       )}
       <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
         {net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
-          : <><WifiOff size={13} /> <strong>Offline</strong> · modo local: comandos simples, sincroniza quando a internet voltar{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
+          : <><WifiOff size={13} /> <strong>Offline</strong> · {isDesktop ? "Desktop local: comandos simples, banco no computador" : "modo local: comandos simples, sincroniza quando a internet voltar"}{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
         <div className="spacer" />
         {net.online && (
           <div className="seg seg-xs" title="Modelo de IA">
@@ -370,3 +372,4 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     </div>
   );
 }
+

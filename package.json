@@ -8,6 +8,8 @@
     "build": "vite build && node scripts/prepare-offline.mjs",
     "typecheck": "tsc --noEmit",
     "test:offline": "node --experimental-strip-types --test tests/*.test.mjs",
+    "desktop:package": "npm run build && node scripts/package-desktop.mjs",
+    "test:desktop": "node --test tests/desktop.test.mjs",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

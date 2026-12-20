@@ -1,0 +1,9 @@
+# DESKTOP-002 — Launcher portátil e manutenção
+Base CORE-002 (feeb5c9). Sem merge na main, sem alterações no banco cloud. Alpha 3.
+- Launcher.cmd: menu para abrir Plan-B, diagnóstico, versão/backup, snapshot, restauração, atualização manual de pacote extraído e retorno à versão anterior. Plan-B.cmd mantém abertura direta.
+- Windows CI inclui Node.js 24 x64 (executável original da distribuição setup-node e LICENSE), elimina instalação separada do Node; navegador Edge/Chrome ainda necessário. Não é um instalador EXE, GUI nativa nem atualizador automático.
+- Lock exclusivo do banco entre servidor e manutenção; não remove bloqueio automaticamente depois de saída forçada. Desligar instâncias antigas antes de migrar.
+- Snapshot SQLite consistente via VACUUM INTO, verificação de integridade/schema/identidade e SHA-256. Inclui anexos e reversões; não inclui perfil do navegador. Restauração exige confirmação, rejeita pacote corrompido/outra instalação e cria cópia de segurança antes de restaurar; pode recuperar em instalação limpa ainda não aberta.
+- Atualização aceita somente arquivos listados e hashes válidos em pacote local extraído compatível (schema 1), copia para Versoes/<hash> e ativa ponteiro após backup. Não substitui dados, runtime nem launcher. Rollback troca programa, não banco, mesmo se payload ativo estiver danificado. Hash não é assinatura/autenticação do editor; utilize apenas pacote confiável. Uma futura migração de schema ou atualização do launcher/runtime exigirá processo de migração próprio.
+- Para Alpha 1/2: fechar aplicação antiga e copiar pasta Dados completa para NOVA instalação Alpha 3, sem destruir original.
+- Testes: 2 novos testes locais HTTP/SQLite e arquivos reais: lock em uso, backup com anexo, restauração/segurança, corrompidos, update e rollback. CI Windows executa toda a suíte e diagnóstico com runtime portátil. Não validado fisicamente no computador do usuário, nem a navegação interativa do menu no Windows.

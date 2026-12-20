@@ -1,4 +1,4 @@
-import {searchPersonalMemory} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext} from "./personal-recall.mjs";
 import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.19";
+const VERSION = "2.1-desktop-alpha.20";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -520,6 +520,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="models"&&method==="GET")return json(res,{models:await ollama.models()});
         if(parts[2]==="context"&&method==="POST"){const b=await jsonBody(req);return json(res,s.contextSearch(b.query));}
+        if(parts[2]==="personal-chat"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","filters","refs","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o modelo local, pergunta e fontes selecionadas");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+          const refs=resolvePersonalContext(s,b.filters,b.refs);
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const answer=await ollama.chat({model:b.model,prompt:b.prompt,references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},controller.signal);
+            // Authoritative sources come from the server, not model-generated references.
+            if(controller.signal.aborted||res.destroyed)return;
+            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated,context:refs});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
         if(parts[2]==="chat"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","refs","image","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o uso de modelo local, pergunta e dados selecionados");

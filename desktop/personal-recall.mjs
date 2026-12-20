@@ -1,4 +1,5 @@
 // Read-only personal memory search: cards and completed voice transcripts.
+import {createHash} from "node:crypto";
 // Dates use the PC's local calendar; no interpretation of content as instructions.
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const norm=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -37,7 +38,7 @@ export function searchPersonalMemory(store,body,date=new Date()){
  function add(c,item,source){
   const base=source??c,originCategory=base.data?.quickCapture?.category;
   const cat=categories.slice(1).includes(originCategory)?originCategory:null;
-  const space=text(spaces.get(c.spaceId));
+  const space=text(spaces.get(c.spaceId)).slice(0,160);
   if(category!=="all"&&cat!==category&&norm(space)!==norm(category))return;
   if(openOnly&&c.status!=="aberta")return;
   const title=text(c.title),content=text(item.content);
@@ -47,7 +48,10 @@ export function searchPersonalMemory(store,body,date=new Date()){
    if(!Number.isFinite(due)){unscheduled++;return;}
    if(due>=w.end)return;
   }else if(period!=="all"&&(!Number.isFinite(created)||created<w.start||created>=w.end))return;
-  results.push({cardId:c.id,spaceId:c.spaceId,sourceCardId:base.id,fileId:item.fileId??null,kind:item.kind,source:item.source,title:title.slice(0,200),excerpt:excerpt(content,terms),category:cat,space,createdAt:text(base.createdAt),dueAt:Number.isFinite(due)?c.dueAt:null,status:text(c.status),overdue:c.status==="aberta"&&Number.isFinite(due)&&due<w.now,_time:period==="dueToday"?due:created});
+  const row={cardId:c.id,spaceId:c.spaceId,sourceCardId:base.id,fileId:item.fileId??null,kind:item.kind,source:item.source,title:title.slice(0,200),excerpt:excerpt(content,terms),category:cat,space,createdAt:text(base.createdAt).slice(0,40),dueAt:Number.isFinite(due)?text(c.dueAt).slice(0,40):null,status:text(c.status).slice(0,40),overdue:c.status==="aberta"&&Number.isFinite(due)&&due<w.now,_time:period==="dueToday"?due:created};
+  const {_time,...visible}=row;
+  row.digest=createHash("sha256").update(JSON.stringify([visible,content])).digest("hex");
+  results.push(row);
  }
  const types={tarefa:"task",evento:"event",ideia:"idea",nota:"note"};
  for(const c of cards){
@@ -66,4 +70,20 @@ export function searchPersonalMemory(store,body,date=new Date()){
  }
  results.sort((a,b)=>period==="dueToday"?a._time-b._time||b.cardId-a.cardId:(b._time||0)-(a._time||0)||b.cardId-a.cardId||(b.fileId??0)-(a.fileId??0));
  return {total:results.length,limit:30,unscheduled,today:w.today,from:period==="all"||period==="dueToday"?null:w.from,period,items:results.slice(0,30).map(({_time,...r})=>r)};
+}
+
+// Resolve the exact preview again on the server. No caller-provided text is trusted.
+export function resolvePersonalContext(store,filters,refs,date=new Date()){
+ if(!Array.isArray(refs)||refs.length<1||refs.length>5)fail(400,"Selecione de 1 a 5 fontes da memória");
+ const current=searchPersonalMemory(store,filters,date),seen=new Set();
+ return refs.map((ref,i)=>{
+  if(!ref||typeof ref!=="object"||Array.isArray(ref)||Object.keys(ref).some(k=>!["cardId","fileId","digest"].includes(k))||!Number.isSafeInteger(ref.cardId)||ref.cardId<1||ref.fileId!==null&&(!Number.isSafeInteger(ref.fileId)||ref.fileId<1)||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Referência de memória inválida");
+  const key=ref.cardId+":"+ref.fileId;
+  if(seen.has(key))fail(400,"Fonte repetida");seen.add(key);
+  const row=current.items.find(r=>r.cardId===ref.cardId&&r.fileId===ref.fileId);
+  if(!row||row.digest!==ref.digest)fail(409,"Fonte da memória mudou ou saiu da pesquisa; pesquise novamente");
+  const id="M"+(i+1);
+  const source=[row.source,"cartão #"+row.cardId,row.fileId!==null?"áudio #"+row.fileId:null,row.category?"categoria: "+row.category:null,"mapa: "+row.space,"criado: "+row.createdAt,"estado: "+row.status,row.dueAt?"prazo: "+row.dueAt:null].filter(Boolean).join(" · ");
+  return {id,title:row.title,source,excerpt:row.excerpt,cardId:row.cardId,fileId:row.fileId,spaceId:row.spaceId};
+ });
 }

@@ -64,3 +64,6 @@ Organizador offline de capturas e transcrições. Regras determinísticas, prév
 
 ## RECALL-001 — Alpha 19
 Memória pessoal offline: pesquisa de cartões, capturas e transcrições revisadas, filtros por assunto, categoria, período e prazos; atalhos de consulta no Núcleo e painel em Captura rápida. Ver docs/RECALL-001.md.
+
+## RECALL-002 — Alpha 20
+Síntese contextual opcional com Ollama local: seleção de até cinco fontes, digest e revalidação, consentimento explícito, fontes identificadas e resposta consultiva sem gravar ou executar. Mantém a pesquisa literal Alpha 19. Ver docs/RECALL-002.md.

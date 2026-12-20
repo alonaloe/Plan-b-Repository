@@ -1,4 +1,5 @@
 import {useState} from "react";
+import PersonalMemoryAI from "./PersonalMemoryAI";
 import {Search,CalendarDays,Lightbulb,NotebookPen} from "lucide-react";
 import {api} from "../api";
 import {useApp} from "../store";
@@ -39,12 +40,13 @@ export default function PersonalRecall(){
    <p role="status">{result.total} resultado(s){result.total>result.limit?` · exibindo os primeiros ${result.limit}`:""}{result.from?` · ${result.from} a ${result.today} (data do computador)`:""}</p>
    {result.unscheduled>0&&<p className="small muted">{result.unscheduled} sem prazo ficaram de fora. Para consultar, selecione Qualquer data.</p>}
    {!result.items.length&&<p className="small muted">Nenhum registro corresponde à pesquisa.</p>}
+   {result.items.length>0&&<PersonalMemoryAI filters={filters} items={result.items}/>}
    {result.items.map(i=><article key={i.cardId+":"+(i.fileId??"card")} className="panel" style={{padding:12,display:"grid",gap:6}}><strong style={{overflowWrap:"anywhere"}}>{i.title}</strong><span className="small muted">{i.source} · {i.category??i.space} · cartão #{i.cardId}{i.fileId!==null?` · áudio #${i.fileId}`:""}</span>
     {i.excerpt&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{i.excerpt}</p>}
     {i.dueAt&&<span className="small">Prazo: {new Date(i.dueAt).toLocaleString("pt-BR")}{i.overdue?" · vencido":""}</span>}
     <button className="btn" onClick={()=>go({module:"mapas",spaceId:i.spaceId,cardId:i.cardId})}>Abrir cartão</button>
    </article>)}
-   <p className="small muted">Busca literal, sem IA generativa. As transcrições automáticas podem conter erros; o texto revisado tem prioridade.</p>
+   <p className="small muted">Pesquisa literal; síntese opcional com modelo local. As transcrições automáticas podem conter erros; o texto revisado tem prioridade.</p>
   </div>}
  </section>;
 }

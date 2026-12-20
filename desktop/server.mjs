@@ -1,0 +1,200 @@
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { resolve, sep, extname, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomUUID, createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+
+const VERSION = "2.1-desktop-alpha.1";
+const now = () => new Date().toISOString();
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const plain = v => v && typeof v === "object" && !Array.isArray(v);
+const schema = {
+  spaces: { name:"", kind:"projeto", color:"#e0a458", description:"" },
+  cards: { spaceId:0,type:"nota",title:"",body:"",data:{},status:"aberta",dueAt:null,x:80,y:80,pinned:false },
+  links: { fromId:0,toId:0,label:"" },
+  transactions: { kind:"saida",amountCents:0,description:"",category:"Geral",status:"pago",date:"" },
+  work: { date:"",hours:0,rateCents:0,client:"",note:"",paid:false },
+  songs: { title:"",artist:"",key:"",capo:0,content:"",notes:"" },
+  calls: { cardId:null,number:"",name:"",notes:"" },
+  memories: { text:"",category:"Geral" },
+  panels: { name:"",icon:"layout-grid",description:"",fields:[] },
+  rows: { panelId:0,data:{} },
+  chords: { name:"",frets:"",notes:"" },
+  lessons: { text:"",source:"manual",active:true },
+  improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  messages: { role:"user",content:"",actions:[],meta:{} },
+  apps: { name:"",description:"",icon:"layout-grid",html:"",state:{},versions:[] },
+  logs: { level:"info",source:"sistema",message:"",detail:"" }
+};
+const defaults = { userName:"José",assistantName:"Núcleo",accent:"#e0a458",style:"equilibrado",voiceRate:1.04,hiddenModules:[],model:"maximo",webSearch:false,autoEvolve:false };
+const exportNames = {work:"workLogs",rows:"panelRows"};
+const mime = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".ico":"image/x-icon",".woff2":"font/woff2"};
+
+function pick(type, body) {
+  if (!plain(body)) fail(400,"Objeto JSON esperado");
+  return Object.fromEntries(Object.keys(schema[type]).filter(k => Object.hasOwn(body,k)).map(k => [k,body[k]]));
+}
+function createStore(dataDir) {
+  mkdirSync(dataDir,{recursive:true});
+  const db = new DatabaseSync(join(dataDir,"plan-b.sqlite"));
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS records_kind ON records(kind); CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL, created_at TEXT NOT NULL)");
+  const list = kind => db.prepare("SELECT id,data FROM records WHERE kind=? ORDER BY id DESC").all(kind).map(r=>({...JSON.parse(r.data),id:r.id}));
+  const get = (kind,id) => { const r=db.prepare("SELECT id,data FROM records WHERE kind=? AND id=?").get(kind,id);return r?{...JSON.parse(r.data),id:r.id}:null; };
+  const requireRecord = (kind,id) => get(kind,Number(id)) || fail(404,"Registro não encontrado");
+  const meta = key => { const r=db.prepare("SELECT value FROM meta WHERE key=?").get(key);return r?JSON.parse(r.value):undefined; };
+  const setMeta = (key,value) => db.prepare("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key,JSON.stringify(value));
+  function validate(kind,row) {
+    if (kind==="spaces" || kind==="panels" || kind==="apps" || kind==="chords") {if(typeof row.name!=="string" || !row.name.trim()) fail(400,"Nome obrigatório");}
+    if (kind==="cards" || kind==="songs" || kind==="improvements") {if(typeof row.title!=="string" || !row.title.trim()) fail(400,"Título obrigatório");}
+    if (kind==="cards") requireRecord("spaces",row.spaceId);
+    if (kind==="links") {requireRecord("cards",row.fromId);requireRecord("cards",row.toId);if(row.fromId===row.toId) fail(400,"Escolha cartões diferentes");}
+    if (kind==="rows") requireRecord("panels",row.panelId);
+    if (kind==="transactions" && (!Number.isSafeInteger(row.amountCents)||row.amountCents<0||typeof row.description!=="string"||!["entrada","saida"].includes(row.kind)||!["pago","pendente"].includes(row.status))) fail(400,"Lançamento inválido");
+    if (kind==="work" && (!Number.isFinite(row.hours)||row.hours<0||!Number.isSafeInteger(row.rateCents)||row.rateCents<0)) fail(400,"Horas ou valor inválido");
+    if (["cards","rows"].includes(kind)&&!plain(row.data)) fail(400,"Dados inválidos");
+    if (kind==="panels"&&!Array.isArray(row.fields)) fail(400,"Campos inválidos");
+  }
+  function add(kind,body) {
+    let row={...schema[kind],...pick(kind,body),createdAt:now(),updatedAt:now()};
+    if(["transactions","work"].includes(kind)&&!row.date)row.date=now();
+    if(kind==="cards"&&!row.spaceId)row.spaceId=list("spaces")[0]?.id;
+    validate(kind,row);
+    const r=db.prepare("INSERT INTO records(kind,data) VALUES(?,?)").run(kind,JSON.stringify(row));
+    return {...row,id:Number(r.lastInsertRowid)};
+  }
+  function save(kind,id,body) {
+    const row={...requireRecord(kind,id),...pick(kind,body),updatedAt:now()}; validate(kind,row);
+    db.prepare("UPDATE records SET data=? WHERE kind=? AND id=?").run(JSON.stringify(row),kind,id);return row;
+  }
+  function remove(kind,id) {
+    requireRecord(kind,id);
+    if(kind==="spaces"){if(list("spaces").length<=1)fail(400,"Mantenha pelo menos um mapa");for(const r of list("cards").filter(r=>r.spaceId===id))remove("cards",r.id);}
+    if(kind==="cards"){for(const r of list("links").filter(r=>r.fromId===id||r.toId===id))remove("links",r.id);db.prepare("DELETE FROM files WHERE card_id=?").run(id);for(const r of list("calls").filter(r=>r.cardId===id))save("calls",r.id,{cardId:null});}
+    if(kind==="panels")for(const r of list("rows").filter(r=>r.panelId===id))remove("rows",r.id);
+    db.prepare("DELETE FROM records WHERE kind=? AND id=?").run(kind,id);
+  }
+  function transaction(fn){db.exec("BEGIN IMMEDIATE");try{const result=fn();db.exec("COMMIT");return result;}catch(e){db.exec("ROLLBACK");throw e;}}
+  if(!meta("seeded")) transaction(()=>{for(const s of [{name:"Pessoal",kind:"pessoal",color:"#e0a458"},{name:"Trabalho",kind:"empresa",color:"#6fb3a8"},{name:"Comunidades",kind:"comunidade",color:"#c98bb9"}])add("spaces",s);setMeta("seeded",true);setMeta("instance",randomUUID());});
+  const settings=()=>{const stored=meta("settings")??{};return {...defaults,...Object.fromEntries(Object.keys(defaults).filter(k=>Array.isArray(defaults[k])?Array.isArray(stored[k]):typeof stored[k]===typeof defaults[k]).map(k=>[k,stored[k]])),webSearch:false,autoEvolve:false};};
+  const spaces=()=>list("spaces").map(s=>({...s,cardCount:list("cards").filter(c=>c.spaceId===s.id).length})).reverse();
+  const panels=()=>list("panels").map(p=>({...p,rowCount:list("rows").filter(r=>r.panelId===p.id).length})).reverse();
+  const files=cardId=>db.prepare("SELECT id,card_id AS cardId,name,mime,length(content) AS size,created_at AS createdAt FROM files WHERE card_id=? ORDER BY id DESC").all(cardId);
+  function overview(){
+    const all=list("cards"), tasks=all.filter(c=>c.type==="tarefa"&&c.status==="aberta"), tx=list("transactions"), paid=tx.filter(t=>t.status==="pago"), work=list("work");
+    const total=kind=>paid.filter(t=>t.kind===kind).reduce((n,t)=>n+t.amountCents,0);
+    const end=new Date();end.setHours(23,59,59,999);const dateNow=now();
+    return {tasks:tasks.slice(0,8),recent:all.slice(0,6),pendingTx:tx.filter(t=>t.status==="pendente").slice(0,5),spaces:spaces(),balanceCents:total("entrada")-total("saida"),incomeCents:total("entrada"),expenseCents:total("saida"),workHours:work.reduce((n,w)=>n+w.hours,0),workOwedCents:Math.round(work.filter(w=>!w.paid).reduce((n,w)=>n+w.hours*w.rateCents,0)),overdue:tasks.filter(t=>t.dueAt&&t.dueAt<dateNow).length,today:tasks.filter(t=>t.dueAt&&t.dueAt<=end.toISOString()).length};
+  }
+  function exportData(){
+    const b={formato:"plan-b-backup-v2",versao:VERSION,exportadoEm:now(),attachments:[],settings:Object.entries(settings()).map(([key,value])=>({key,value}))};
+    for(const kind of Object.keys(schema))b[exportNames[kind]??kind]=list(kind);
+    return b;
+  }
+  function importData(b){
+    if(!plain(b)||b.formato!=="plan-b-backup-v2")fail(400,"Backup Plan-B 2 inválido");
+    const fingerprint=createHash("sha256").update(JSON.stringify(b)).digest("hex");
+    if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
+    return transaction(()=>{
+      const maps={spaces:new Map(),cards:new Map(),panels:new Map()};
+      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages"]){
+        const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
+        for(const row of records){
+          if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");
+          const copy={...row};
+          for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(field==="cardId")copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
+          let r=kind==="spaces"?list("spaces").find(s=>s.name.toLowerCase()===String(copy.name).toLowerCase()):null;
+          r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
+        }
+      }
+      if(Array.isArray(b.settings)){const allowed=Object.fromEntries(b.settings.filter(x=>x&&Object.hasOwn(defaults,x.key)).map(x=>[x.key,x.value]));setMeta("settings",{...settings(),...allowed});}
+      setMeta("import:"+fingerprint,true);
+      return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0};
+    });
+  }
+  return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData};
+}
+
+async function readBody(req,max=12*1024*1024){
+  const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>max)fail(413,"Arquivo ou pedido muito grande");chunks.push(c);}return Buffer.concat(chunks);
+}
+async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse(raw.toString()||"{}");}catch{fail(400,"JSON inválido");}}
+function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
+function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
+
+export async function startDesktop({distDir,dataDir,port=4187}){
+  const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
+  const s=createStore(resolve(dataDir));
+  let origin;
+  const server=createServer(async(req,res)=>{
+    try{
+      if(req.headers.host!==new URL(origin).host)fail(403,"Host não autorizado");
+      if(req.headers["sec-fetch-site"]==="cross-site"||req.headers.origin&&req.headers.origin!==origin)fail(403,"Origem não autorizada");
+      const method=req.method??"GET";
+      if(!["GET","HEAD"].includes(method)&&req.headers.origin!==origin)fail(403,"Origem local obrigatória");
+      const url=new URL(req.url,origin), path=url.pathname;
+      res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("X-Frame-Options","DENY");res.setHeader("Referrer-Policy","no-referrer");
+      if(!path.startsWith("/api/")){
+        if(!["GET","HEAD"].includes(method))fail(405,"Método não permitido");
+        const relative=path==="/"?"/index.html":decodeURIComponent(path);
+        const target=resolve(root,"."+relative);
+        if(!target.startsWith(root+sep)||!existsSync(target)||!statSync(target).isFile())fail(404,"Arquivo não encontrado");
+        let bytes=readFileSync(target);
+        if(target===join(root,"index.html")){res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; font-src 'self' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; frame-src 'self' blob: data:; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'");bytes=Buffer.from(bytes.toString().replace("</head>",'<meta name="planb-desktop" content="local"></head>'));}
+        res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
+      }
+      const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="ping"&&method==="GET")return json(res,{ok:true,mode:"local",version:VERSION,instance:s.meta("instance")});
+      if(kind==="status"&&method==="GET")return json(res,{ok:true,version:VERSION,dbMs:0,cards:s.list("cards").length,spaces:s.list("spaces").length,memories:s.list("memories").length,errors:s.list("logs").filter(x=>x.level==="erro").length});
+      if(kind==="overview"&&method==="GET")return json(res,s.overview());
+      if(kind==="settings"){if(method==="GET")return json(res,s.settings());if(method==="PATCH"){const b=await jsonBody(req);s.setMeta("settings",{...s.settings(),...Object.fromEntries(Object.keys(defaults).filter(k=>Object.hasOwn(b,k)).map(k=>[k,b[k]]))});return json(res,s.settings());}}
+      if(kind==="usage")return json(res,method==="GET"?[]:{ok:true});
+      if(kind==="export"&&method==="GET")return json(res,s.exportData(),200,{"content-disposition":"attachment; filename=plan-b-local-registros.json"});
+      if(kind==="import"&&method==="POST")return json(res,s.importData(await jsonBody(req)));
+      if(kind==="files"){
+        if(method==="POST"&&!id){const cardId=Number(q.get("card"));s.requireRecord("cards",cardId);const file=await readBody(req,5*1024*1024);if(!file.length)fail(400,"Arquivo vazio");const name=decodeURIComponent(req.headers["x-file-name"]??"arquivo").replace(/[\x00-\x1f\/\\]/g,"_").slice(0,250);const type=safeMime(req.headers["content-type"]??"");const r=s.db.prepare("INSERT INTO files(card_id,name,mime,content,created_at) VALUES(?,?,?,?,?)").run(cardId,name,type,file,now());return json(res,s.files(cardId).find(f=>f.id===Number(r.lastInsertRowid)),201);}
+        const f=s.db.prepare("SELECT * FROM files WHERE id=?").get(id);if(!f)fail(404,"Anexo não encontrado");
+        if(method==="GET"){res.writeHead(200,{"content-type":"application/octet-stream","content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(f.name),"cache-control":"no-store","Content-Security-Policy":"sandbox"});res.end(Buffer.from(f.content));return;}
+        if(method==="DELETE"){s.db.prepare("DELETE FROM files WHERE id=?").run(id);return json(res,{ok:true});}
+      }
+      if(kind==="chat"||kind==="nucleo-run"||kind==="feedback")fail(501,"Recurso de IA na nuvem indisponível no modo local");
+      if(!Object.hasOwn(schema,kind))fail(404,"Operação local não implementada");
+      if(kind==="panels"&&tail==="rows"){s.requireRecord("panels",id);if(method==="GET")return json(res,s.list("rows").filter(r=>r.panelId===id));if(method==="POST")return json(res,s.add("rows",{...await jsonBody(req),panelId:id}),201);}
+      if(kind==="apps"&&id&&tail==="state"&&method==="PUT"){s.save("apps",id,{state:await jsonBody(req)});return json(res,{ok:true});}
+      if(tail)fail(501,"Operação não disponível nesta versão local");
+      if(method==="GET"&&id){const r=s.requireRecord(kind,id);if(kind==="cards")return json(res,{...r,attachments:s.files(id),links:s.list("links").filter(l=>l.fromId===id||l.toId===id).map(l=>({...l,other:s.get("cards",l.fromId===id?l.toId:l.fromId)}))});return json(res,r);}
+      if(method==="GET"){
+        let rows=kind==="spaces"?s.spaces():kind==="panels"?s.panels():s.list(kind);
+        if(kind==="cards"){if(q.has("space"))rows=rows.filter(r=>r.spaceId===Number(q.get("space")));if(q.has("type"))rows=rows.filter(r=>q.get("type").split(",").includes(r.type));if(q.has("q"))rows=rows.filter(r=>JSON.stringify(r).toLowerCase().includes(q.get("q").toLowerCase()));}
+        if(kind==="links"&&q.has("space")){const ids=new Set(s.list("cards").filter(c=>c.spaceId===Number(q.get("space"))).map(c=>c.id));rows=rows.filter(l=>ids.has(l.fromId)||ids.has(l.toId));}
+        if(kind==="logs"&&q.has("level"))rows=rows.filter(l=>l.level===q.get("level"));
+        if(kind==="apps")rows=rows.map(({html,state,versions,...r})=>({...r,versions:versions.length}));
+        if(kind==="messages")rows=rows.slice(0,80).reverse();
+        return json(res,rows);
+      }
+      if(method==="POST"&&!id){const b=await jsonBody(req);if(kind==="messages"&&Array.isArray(b.items)){const saved=s.transaction(()=>b.items.map(x=>s.add("messages",x)).length);return json(res,{ok:true,saved},201);}return json(res,s.add(kind,b),201);}
+      if(method==="PATCH"&&id)return json(res,s.save(kind,id,await jsonBody(req)));
+      if(method==="DELETE"&&id){s.transaction(()=>s.remove(kind,id));return json(res,{ok:true});}
+      if(method==="DELETE"&&!id&&["logs","messages"].includes(kind)){s.transaction(()=>s.list(kind).forEach(r=>s.remove(kind,r.id)));return json(res,{ok:true});}
+      fail(405,"Método não permitido");
+    }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Erro no servidor local"},e.status??500);else res.end();if(!e.status)console.error(e);}
+  });
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{s.db.close();throw e;});
+  origin="http://127.0.0.1:"+server.address().port;
+  return {url:origin,instance:s.meta("instance"),close:async()=>{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));s.db.close();}};
+}
+
+function openWindow(url,dataDir){
+  const candidates=[process.env["ProgramFiles(x86)"],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean).flatMap(base=>[join(base,"Microsoft","Edge","Application","msedge.exe"),join(base,"Google","Chrome","Application","chrome.exe")]);
+  const browser=candidates.find(existsSync);
+  if(process.platform==="win32"&&browser){const child=spawn(browser,["--app="+url,"--user-data-dir="+join(dataDir,"Navegador"),"--no-first-run"],{detached:true,stdio:"ignore"});child.on("error",e=>console.error("Abra manualmente:",url,e.message));child.unref();}
+  else console.log("Abra no navegador:",url);
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const folder=dirname(fileURLToPath(import.meta.url)),dataDir=resolve(folder,"../Dados"),distDir=resolve(folder,"../dist");
+  const run=await startDesktop({distDir,dataDir});
+  console.log("Plan-B Desktop local:",run.url,"\nBanco:",join(dataDir,"plan-b.sqlite"),"\nMantenha esta janela aberta. Ctrl+C encerra.");
+  if(process.argv.includes("--open"))openWindow(run.url,dataDir);
+  process.on("SIGINT",async()=>{await run.close();process.exit(0);});
+}

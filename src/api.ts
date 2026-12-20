@@ -5,7 +5,7 @@ export class ApiError extends Error {
 }
 
 import { cacheGet, cachePut, enqueue } from "./offline";
-import { isOnline, markOffline, markOnline } from "./net";
+import { isDesktop, isOnline, markOffline, markOnline } from "./net";
 
 /** Erro de rede (sem internet / nuvem fora do ar), diferente de um erro devolvido pelo servidor. */
 export class OfflineError extends Error {}
@@ -24,7 +24,7 @@ async function raw<T>(method: string, path: string, data?: unknown): Promise<T> 
     });
   } catch {
     markOffline("sem-internet");
-    throw new OfflineError("Sem conexão com a nuvem");
+    throw new OfflineError(isDesktop ? "Servidor local indisponível. Abra o Plan-B.cmd." : "Sem conexão com a nuvem");
   }
   const text = await res.text();
   let parsed: any = null;
@@ -40,6 +40,9 @@ async function raw<T>(method: string, path: string, data?: unknown): Promise<T> 
 }
 
 async function request<T>(method: string, path: string, data?: unknown): Promise<T> {
+  if (isDesktop) {
+    return raw<T>(method, path, data);
+  }
   if (method === "GET") {
     if (!isOnline()) {
       const saved = await cacheGet<T>(path);

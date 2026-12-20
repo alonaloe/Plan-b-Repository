@@ -6,7 +6,7 @@ import { CARD_TYPES, PANEL_ICONS, ToastProvider, useData, useToast } from "./ui"
 import Nucleo, { Orb } from "./modules/Nucleo";
 import { registerSW } from "./pwa";
 import { setVoiceRate, voiceSupported } from "./voice";
-import { isOnline, ping, useNet } from "./net";
+import { isDesktop, isOnline, ping, useNet } from "./net";
 import { onOutbox, syncOfflineChat, syncOutbox } from "./offline";
 /* Todos os módulos no mesmo pacote: depois de aberto uma vez, o Plan-B inteiro funciona sem internet. */
 import Central from "./modules/Central";
@@ -57,7 +57,7 @@ export function NetBadge({ compact }: { compact?: boolean }) {
     <button className={`net-badge ${net.online ? "is-on" : "is-off"} ${compact ? "compact" : ""}`} onClick={() => { ping(); if (net.online) syncOutbox(); }}
       title={net.online ? "Núcleo online: IA completa e dados na nuvem. Clique para verificar." : "Sem conexão com a nuvem: modo local. Clique para tentar reconectar."}>
       {net.online ? <span className="live-dot" /> : <WifiOff size={12} />}
-      <span>{net.online ? (compact ? "Online" : "Núcleo online") : compact ? "Offline" : net.reason === "login" ? "Offline · entrar de novo" : "Offline · modo local"}</span>
+      <span>{isDesktop ? (compact ? "Local" : "Desktop · local") : net.online ? (compact ? "Online" : "Núcleo online") : compact ? "Offline" : net.reason === "login" ? "Offline · entrar de novo" : "Offline · modo local"}</span>
       {pending > 0 && <span className="pending-pill" title="Alterações aguardando sincronização"><RefreshCw size={10} /> {pending}</span>}
     </button>
   );
@@ -69,7 +69,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
   const fast = sessionStorage.getItem("pb.booted") === "1";
   const [steps, setSteps] = useState<Step[]>([
     { label: "Iniciando o núcleo do sistema", state: "wait" },
-    { label: "Conectando ao banco de dados na nuvem", state: "wait" },
+    { label: isDesktop ? "Conectando ao banco de dados local" : "Conectando ao banco de dados na nuvem", state: "wait" },
     { label: "Carregando mapas e módulos", state: "wait" },
     { label: "Verificando voz e microfone", state: "wait" },
     { label: "Preparando instalação e atualizações", state: "wait" },
@@ -85,15 +85,15 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
       set(1, { state: "run" });
       await ping();
       const st = await api.get<Status>("/api/status");
-      set(1, { state: "ok", info: isOnline() ? `${st.dbMs} ms` : "offline · usando cópia local" });
+      set(1, { state: "ok", info: isDesktop ? "SQLite local" : isOnline() ? `${st.dbMs} ms` : "offline · usando cópia local" });
       set(2, { state: "run" });
       const spaces = await api.get<Space[]>("/api/spaces");
       set(2, { state: "ok", info: `${spaces.length} mapas · ${st.cards} cartões` });
       set(3, { state: "run" }); await pause(160);
-      set(3, { state: "ok", info: voiceSupported() ? "voz pronta" : "voz indisponível neste navegador" });
+      set(3, { state: "ok", info: isDesktop ? "voz local ainda não disponível" : voiceSupported() ? "voz pronta" : "voz indisponível neste navegador" });
       set(4, { state: "run" });
       const sw = await registerSW();
-      set(4, { state: "ok", info: sw ? "cache do programa ativo" : "cache ainda não confirmado" });
+      set(4, { state: "ok", info: isDesktop ? "arquivos instalados na pasta" : sw ? "cache do programa ativo" : "cache ainda não confirmado" });
       await pause(260);
       sessionStorage.setItem("pb.booted", "1");
       setLeaving(true);
@@ -130,7 +130,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
         </ul>
         {failed && (
           <div className="boot-fail">
-            <p>Não foi possível iniciar. {failed.includes("relation") ? "O banco de dados ainda está sendo preparado; aguarde a publicação terminar." : isOnline() ? "Tente de novo em instantes." : "Sem internet e ainda sem cópia local neste aparelho: abra uma vez com internet para o Plan-B funcionar offline depois."}</p>
+            <p>Não foi possível iniciar. {failed.includes("relation") ? "O banco de dados ainda está sendo preparado; aguarde a publicação terminar." : isDesktop ? "Verifique se o servidor da pasta está em execução." : isOnline() ? "Tente de novo em instantes." : "Sem internet e ainda sem cópia local neste aparelho: abra uma vez com internet para o Plan-B funcionar offline depois."}</p>
             <button className="btn btn-accent" onClick={() => { setSteps((a) => a.map((x) => ({ ...x, state: "wait", info: undefined }))); run(); }}>Tentar de novo</button>
           </div>
         )}

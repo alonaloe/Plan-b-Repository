@@ -1,0 +1,27 @@
+name: Plan-B Desktop Windows
+on:
+  push:
+    branches: [chatgpt/desktop-001-local]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:offline
+      - run: npm run test:desktop
+      - run: npm run desktop:package
+      - run: node desktop-release/Plan-B/desktop/diagnostic.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Plan-B-Desktop-Windows-alpha1
+          path: desktop-release/
+          retention-days: 30

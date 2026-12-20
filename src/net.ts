@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 
 /* Estado da conexão: o navegador diz se há rede; o ping confirma se a nuvem do Plan-B responde. */
-export type NetState = { online: boolean; reason: "" | "sem-internet" | "servidor" | "login"; checkedAt: number };
+export const isDesktop = typeof document !== "undefined" && document.querySelector('meta[name="planb-desktop"][content="local"]') !== null;
+export type NetState = { online: boolean; reason: "" | "sem-internet" | "servidor" | "login" | "local"; checkedAt: number };
 
-let state: NetState = { online: navigator.onLine, reason: navigator.onLine ? "" : "sem-internet", checkedAt: 0 };
+let state: NetState = { online: !isDesktop && navigator.onLine, reason: isDesktop ? "local" : navigator.onLine ? "" : "sem-internet", checkedAt: 0 };
 const subs = new Set<() => void>();
 function set(next: Partial<NetState>) {
   const merged = { ...state, ...next, checkedAt: Date.now() };
@@ -14,11 +15,12 @@ function set(next: Partial<NetState>) {
 }
 
 export const isOnline = () => state.online;
-export const markOffline = (reason: NetState["reason"] = "sem-internet") => set({ online: false, reason });
-export const markOnline = () => set({ online: true, reason: "" });
+export const markOffline = (reason: NetState["reason"] = "sem-internet") => set({ online: false, reason: isDesktop ? "local" : reason });
+export const markOnline = () => { if (!isDesktop) set({ online: true, reason: "" }); };
 
 let inflight: Promise<boolean> | null = null;
 export function ping(): Promise<boolean> {
+  if (isDesktop) return Promise.resolve(false);
   if (inflight) return inflight;
   inflight = (async () => {
     if (!navigator.onLine) { markOffline("sem-internet"); return false; }

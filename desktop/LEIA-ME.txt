@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 3 (DESKTOP-002)
+PLAN-B DESKTOP 2.1 — ALPHA 4 (AUTO-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -11,6 +11,9 @@ DADOS E MANUTENÇÃO
 Dados\plan-b.sqlite guarda registros, anexos e histórico de reversões. O Launcher cria um snapshot SQLite validado em Backups, inclusive anexos. Feche a aplicação antes do backup/restauração. Preserve a pasta Dados e Backups; o perfil do navegador não faz parte do snapshot.
 Para restaurar, escolha a pasta dentro de Backups e confirme; antes de substituir um banco existente o Launcher cria outro backup. Para recuperar em um PC novo, restaure antes de abrir o programa pela primeira vez.
 Atualização: baixe e extraia um pacote oficial separado. No Launcher selecione Instalar atualização e indique a pasta Plan-B extraída. Ele verifica os arquivos, cria um backup e ativa a versão em Versoes. Não copia runtime, launcher, Dados ou Backups do pacote novo. Voltar à versão anterior troca somente o programa, não os dados. Atualizações incompatíveis são rejeitadas; não é um atualizador automático nem assinatura criptográfica de autoria.
-Se você usa Alpha 1/2: feche a versão antiga, copie toda a pasta Dados (servidor encerrado) para uma NOVA pasta Alpha 3. Não sobreponha a instalação antiga. Confira os dados antes de descartar qualquer cópia.
+Se você usa Alpha 1/2/3: feche a versão antiga, copie toda a pasta Dados (servidor encerrado) para uma NOVA pasta Alpha 4. Não sobreponha a instalação antiga. Confira os dados antes de descartar qualquer cópia.
 Se houver bloqueio após encerramento forçado, verifique no Gerenciador de Tarefas se nenhum processo Plan-B/Node daquele diretório está ativo. Só então remova Dados\.planb.lock. O Launcher nunca remove bloqueio de outro processo por conta própria.
 Sem sincronização automática, IA generativa offline ou autenticação nesta alpha. Use dados fictícios; nunca exponha a porta local na internet.
+
+AUTOCONTROL (SOMENTE LEITURA)
+Abra AutoControl.cmd ou opção 8 do Launcher. Autorize somente uma pasta fictícia e confirme cada inventário Windows. Revogue ou pare com opção 0/Ctrl+C; não existe controle remoto. Registros de atividades em Dados\AutoControl\atividades.jsonl (fora do snapshot SQLite). Alpha 3 não aceita atualizar para novos arquivos de agente: use instalação separada e copie Dados com o servidor antigo encerrado.

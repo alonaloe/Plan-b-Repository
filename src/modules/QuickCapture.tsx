@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {Mic,Square,Save,Paperclip,NotebookPen} from "lucide-react";
 import {api,type Card} from "../api";
 import {useApp} from "../store";
+import MobileBridge from "./MobileBridge";
 type Attachment={id:number;name:string;mime:string;size:number};
 type Captured={card:Card;attachments:Attachment[];duplicate?:boolean};
 const categories=["Ideia","Trabalho","Família","Projeto","Pessoal","Outro"];
@@ -47,6 +48,7 @@ export default function QuickCapture(){
  <p className="small muted">Até 3 minutos de gravação e 5 MiB por áudio. O áudio original é armazenado localmente; não é transcrito automaticamente. Salve antes de fechar esta tela. Backup integral do Launcher inclui áudio; exportação JSON não.</p>
  {message&&<p role="status">{message}</p>}
  </section>
+ <MobileBridge onImport={()=>{void refresh();bump();}}/>
  <section className="panel" style={panel}><h2>Últimas capturas ({history.length})</h2>{!history.length&&<p className="small muted">Nenhuma captura registrada.</p>}
  {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a></div>)}</article>)}</section>
  </div>;

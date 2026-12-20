@@ -52,3 +52,6 @@ Seletor Desktop Offline/Permitir online por sessão, mantendo SQLite e bloqueand
 
 ## PILOT-002 / CAPTURE-001 — Alpha 15
 Servidor local sem navegador, painel de CPU/RAM/disco/uptime, integração de resumo AutoControl e Núcleo, adiamento de rotinas sob pressão. Captura rápida local de texto/áudio com categorias, gravação atômica e histórico, priorizando necessidade de registrar ideias em trânsito. Próximos: fila durável e acesso autenticado pelo telefone, sincronização e transcrição local opcional. Ver PILOT-002-CAPTURE-001.md. Sem acesso remoto ou teste físico de microfone.
+
+## CAPTURE-002 — Alpha 16
+Página móvel isolada via ponte localhost 4190 (desativada por padrão), pareamento temporário com token revogável, PWA e fila IndexedDB de texto/áudio com exportação/importação manual e recibo idempotente por instalação. Planejada rede privada HTTPS via Tailscale Serve, não configurada nem exposta automaticamente. Acesso ao chat completo e transcrição local ainda pendentes. Ver CAPTURE-002-MOBILE.md.

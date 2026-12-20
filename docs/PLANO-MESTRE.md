@@ -34,3 +34,6 @@ Data: 20/12/2026. Base examinada: main 6331267 (produção), OFF-001 752c8c4 (PR
 
 ## AI-001 / MEM-003 — Alpha 8
 Adaptador consultivo Ollama local (loopback fixo), detecção de modelo GGUF, contexto lexical selecionado e análise opcional de imagem com modelos visuais. Testes de protocolo com inferência simulada; validação real de modelo no PC e avaliação de hardware pendentes. Não há ações automáticas, download automático, conexão a contas externas ou garantia de segurança de serviço Ollama mal configurado.
+
+## GOOGLE-002 — Alpha 10
+Integração Google Agenda Desktop por OAuth com PKCE e escopo calendar.events.readonly, credenciais e tokens temporários apenas na memória do processo, consulta sob demanda da agenda principal e cópia seletiva idempotente de eventos em cartões offline. Não é sincronização bidirecional; conta real, múltiplas contas, demais serviços, armazenamento seguro durável e integração direta com Núcleo permanecem pendentes. Ver GOOGLE-002.md.

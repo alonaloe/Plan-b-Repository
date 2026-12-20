@@ -1,4 +1,5 @@
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
+import { createGoogleCalendar } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -8,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.9";
+const VERSION = "2.1-desktop-alpha.10";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -295,7 +296,7 @@ async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse
 function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
 function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
 
-export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllamaClient()}){
+export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllamaClient(),google=createGoogleCalendar()}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s;
@@ -307,6 +308,13 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
   const server=createServer(async(req,res)=>{
     try{
       if(req.headers.host!==new URL(origin).host)fail(403,"Host não autorizado");
+      const callbackUrl=new URL(req.url,origin);
+      if(callbackUrl.pathname==="/oauth/google/callback"&&req.method==="GET"){
+        // Only this one exact endpoint accepts cross-site navigation. OAuth validates single-use state.
+        let ok=false;try{ok=await google.callback(callbackUrl.searchParams);}catch{}
+        res.writeHead(ok?200:400,{"content-type":"text/html; charset=utf-8","cache-control":"no-store","Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"});
+        return res.end("<!doctype html><html lang=pt-BR><meta charset=utf-8><title>Plan-B Google Agenda</title><h1>"+(ok?"Google Agenda conectado":"Autorização não concluída")+"</h1><p>Retorne ao Plan-B e atualize o estado da conexão. Você pode fechar esta janela.</p></html>");
+      }
       if(req.headers["sec-fetch-site"]==="cross-site"||req.headers.origin&&req.headers.origin!==origin)fail(403,"Origem não autorizada");
       const method=req.method??"GET";
       if(!["GET","HEAD"].includes(method)&&req.headers.origin!==origin)fail(403,"Origem local obrigatória");
@@ -323,6 +331,29 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="google-calendar"){
+        if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
+        const action=parts[2];
+        if(action==="status"&&method==="GET")return json(res,google.status());
+        if(method!=="POST")fail(405,"Método não permitido");
+        let b;try{b=JSON.parse((await readBody(req,64*1024)).toString());}catch(e){if(e.status)throw e;fail(400,"JSON inválido");}
+        if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a operação Google");
+        if(action==="connect")return json(res,google.begin(b.credentials,origin));
+        if(action==="events")return json(res,await google.list());
+        if(action==="disconnect")return json(res,await google.disconnect());
+        if(action==="import"){
+          if(typeof b.key!=="string"||!Number.isSafeInteger(b.spaceId)||b.spaceId<1)fail(400,"Evento ou mapa inválido");
+          const e=google.selected(b.key);
+          const result=s.transaction(()=>{
+            s.requireRecord("spaces",b.spaceId);
+            const existing=s.list("cards").find(c=>c.data?.googleCalendar?.key===e.key);
+            if(existing)return {card:existing,duplicate:true};
+            return {card:s.add("cards",{spaceId:b.spaceId,type:"evento",title:e.title,body:[e.location?"Local: "+e.location:"","Início: "+e.start,"Fim: "+e.end+(e.allDay?" (exclusivo)":""),"Cópia local do Google Agenda; não sincroniza alterações."].filter(Boolean).join("\n"),dueAt:e.allDay?null:new Date(e.start).toISOString(),data:{googleCalendar:{key:e.key,start:e.start,end:e.end,allDay:e.allDay,location:e.location,importedAt:now()}}}),duplicate:false};
+          });
+          return json(res,result,result.duplicate?200:201);
+        }
+        fail(404,"Operação Google não disponível");
+      }
       if(kind==="local-ai"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="models"&&method==="GET")return json(res,{models:await ollama.models()});
@@ -421,7 +452,7 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;google.clear();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

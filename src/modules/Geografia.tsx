@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {MapPin,Globe,Plus,Search,ExternalLink,Navigation,Save,Trash2,Minus,LocateFixed} from "lucide-react";
 import {api,type Card} from "../api";
+import GoogleCalendar from "./GoogleCalendar";
 import {useApp} from "../store";
 import {GEO_CATEGORIES,coordinatePair,googleMapsUrl,projectGeo,unprojectGeo,type GeoPlace,type GeoView} from "../geo";
 
@@ -90,7 +91,8 @@ export default function Geografia(){
      </div>
     </div>
    </>:<div className="panel" style={{padding:16,display:"grid",gap:12}}>
-    <h2>Serviços Google</h2><p className="muted">Atalhos oficiais abrem no navegador. Contas e dados ainda não estão conectados ao Plan-B.</p>
+    <GoogleCalendar/>
+    <h2>Serviços Google</h2><p className="muted">Atalhos oficiais abrem no navegador. A integração da agenda é opcional.</p>
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:10}}>{services.map(([name,desc,url])=><a key={name} href={url} target="_blank" rel="noopener noreferrer" className="panel" style={{padding:12,display:"grid",gap:5,textDecoration:"none",color:"inherit"}}><strong>{name} <ExternalLink size={13}/></strong><span className="muted small">{desc}</span><span className="small">Abrir serviço</span></a>)}</div>
    </div>}
  </div>;

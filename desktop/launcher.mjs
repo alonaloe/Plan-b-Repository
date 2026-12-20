@@ -13,10 +13,10 @@ function child(file,args=[]){
   if(r.error)throw r.error;
   if(r.status!==0&&r.signal!=="SIGINT")throw Error("Processo terminou com código "+(r.status??r.signal));
 }
-function start(){
+function start(open=true){
   const v=activeVersion(root);
-  console.log("Abrindo Plan-B",v.manifest.version,v.manifest.id.slice(0,12));
-  child(join(v.dir,"desktop","server.mjs"),["--open"]);
+  console.log(open?"Abrindo Plan-B":"Servidor local Plan-B (mantenha este console aberto; Ctrl+C encerra)",v.manifest.version,v.manifest.id.slice(0,12));
+  child(join(v.dir,"desktop","server.mjs"),open?["--open"]:[]);
 }
 function autoControl(){const v=activeVersion(root),file=join(v.dir,"desktop","autocontrol-cli.mjs");if(!existsSync(file))throw Error("AutoControl não disponível nesta versão");child(file);}
 function diagnostic(){const v=activeVersion(root);child(join(v.dir,"desktop","diagnostic.mjs"));}
@@ -30,7 +30,7 @@ async function menu(){
   const rl=createInterface({input:stdin,output:stdout});
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;
@@ -51,6 +51,7 @@ async function menu(){
           if((await rl.question("Voltar somente o programa; seus dados não serão revertidos. Digite VOLTAR: "))==="VOLTAR")console.log(rollbackVersion(root));
           else console.log("Cancelado.");
         }else if(choice==="8"){rl.pause();autoControl();rl.resume();}
+        else if(choice==="9"){rl.pause();start(false);rl.resume();}
         else console.log("Escolha inválida.");
       }catch(e){console.error("Falha:",e.message);rl.resume();}
     }
@@ -59,6 +60,7 @@ async function menu(){
 try{
  const command=process.argv[2]??"menu";
  if(command==="start")start();
+ else if(command==="serve")start(false);
  else if(command==="diagnostic")diagnostic();
  else if(command==="autocontrol")autoControl();
  else if(command==="status")status();
@@ -66,3 +68,4 @@ try{
  else if(command==="menu")await menu();
  else throw Error("Comando desconhecido");
 }catch(e){console.error("Plan-B:",e.message);process.exitCode=1;}
+

@@ -49,3 +49,6 @@ Importação CSV normalizada de extratos, confirmação, hash de IDs, deduplica�
 
 ## PILOT-001 — Alpha 14
 Seletor Desktop Offline/Permitir online por sessão, mantendo SQLite e bloqueando os conectores Google Agenda/Alpaca Paper em offline, cancelando requisições e sessões locais. Autopilot de monitoramento local com rotina durável, pausa, verificação manual, relatórios de contagens, consulta pelo Núcleo. Não executa comandos externos, pagamentos, ordens ou sincronização, nem roda após encerrar o servidor. Ver PILOT-001.md. Teste físico e conexões reais pendentes.
+
+## PILOT-002 / CAPTURE-001 — Alpha 15
+Servidor local sem navegador, painel de CPU/RAM/disco/uptime, integração de resumo AutoControl e Núcleo, adiamento de rotinas sob pressão. Captura rápida local de texto/áudio com categorias, gravação atômica e histórico, priorizando necessidade de registrar ideias em trânsito. Próximos: fila durável e acesso autenticado pelo telefone, sincronização e transcrição local opcional. Ver PILOT-002-CAPTURE-001.md. Sem acesso remoto ou teste físico de microfone.

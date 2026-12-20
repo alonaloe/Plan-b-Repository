@@ -12,6 +12,7 @@ const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").
 
 const MODULE_WORDS: Array<[RegExp, ModuleId]> = [
   [/\b(central|inicio|painel principal)\b/, "central"],
+  [/\b(captura rapida|captura|caixa de ideias)\b/,"captura"],
   [/\b(autopilot)\b/, "autopilot"],
   [/\b(mamon|investimentos?|patrimonio)\b/, "mamon"],
   [/\b(veiculos?|carros?|seguros?|marketplace)\b/, "veiculos"],
@@ -100,6 +101,11 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
   const actions: LocalReply["actions"] = [];
   const firstSpace = spaces[0]?.id;
 
+  if (/^(?:status|estado|resumo) (?:do )?(?:computador|pc|servidor local)[?.!]*$/.test(t)) {
+    if(!isDesktop)return {text:"A saúde do servidor local está disponível no Desktop.",actions,changed:false};
+    const h=await api.get<{host:{cores:number;cpuPercent:number|null;memoryFreeMiB:number;memoryTotalMiB:number;diskFreeMiB:number|null;serverRssMiB:number;pressure:string[]};networkMode:string;localAiBusy:boolean;autocontrol:{history:string;recent:{completed:number;blockedOrFailed:number;cancelled:number}}}>("/api/desktop-health");
+    return {text:`Servidor local em modo ${h.networkMode}: ${h.host.cores} núcleos lógicos, CPU ${h.host.cpuPercent??"a medir"}%, RAM livre ${h.host.memoryFreeMiB} MiB de ${h.host.memoryTotalMiB} MiB, disco livre ${h.host.diskFreeMiB??"indisponível"} MiB. Processo Plan-B: ${h.host.serverRssMiB} MiB. IA local ${h.localAiBusy?"em consulta":"sem consulta em andamento"}. AutoControl: ${h.autocontrol.history==="available"?h.autocontrol.recent.completed+" operações concluídas no trecho recente":"sem histórico disponível"}. Abra o Autopilot para detalhes.`,actions:[{tool:"ler_diagnosticos",summary:"Saúde do servidor local consultada"}],changed:false};
+  }
   if (/^(?:status|estado|resumo) (?:do )?autopilot[?.!]*$/.test(t)) {
     if (!isDesktop) return {text:"Autopilot está disponível no Desktop.",actions,changed:false};
     const [r,m]=await Promise.all([api.get<{enabled:boolean;nextAt:string|null;history:{at:string;counts:{overdue:number;pendingTransactions:number;vehiclesExpired:number}}[]}>("/api/autopilot/status"),api.get<{mode:string}>("/api/desktop-mode")]);
@@ -127,8 +133,8 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     const sp = spaces.find((s) => target.includes(strip(s.name)));
     if (sp) return { text: `Abrindo o mapa ${sp.name}.`, actions: [{ tool: "abrir", summary: `Abrindo o mapa ${sp.name}` }], navigate: { module: "mapas", spaceId: sp.id }, changed: false };
     const mod = MODULE_WORDS.find(([r]) => r.test(target));
-    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", autopilot:"Autopilot", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
-    if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos"||mod?.[1]==="mamon"||mod?.[1]==="autopilot")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
+    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", autopilot:"Autopilot", captura:"Captura rápida", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
+    if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos"||mod?.[1]==="mamon"||mod?.[1]==="autopilot"||mod?.[1]==="captura")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
     if (mod) return { text: `Abrindo ${LABEL[mod[1]] ?? mod[1]}.`, actions: [{ tool: "abrir", summary: `Abrindo ${LABEL[mod[1]] ?? mod[1]}` }], navigate: { module: mod[1] }, changed: false };
   }
 

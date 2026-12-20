@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity } from "lucide-react";
+import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen } from "lucide-react";
 import { api, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
 import { CARD_TYPES, PANEL_ICONS, ToastProvider, useData, useToast } from "./ui";
@@ -23,12 +23,13 @@ import Paineis from "./modules/Paineis";
 import Apps from "./modules/Apps";
 import Sistema from "./modules/Sistema";
 import Autopilot,{DesktopModeBadge} from "./modules/Autopilot";
+import QuickCapture from "./modules/QuickCapture";
 
 const MODULES: Array<{ id: ModuleId; label: string; icon: typeof Network; mobile?: boolean }> = [
   { id: "central", label: "Central", icon: LayoutDashboard, mobile: true },
   { id: "nucleo", label: "Núcleo", icon: Sparkles, mobile: true },
   { id: "mapas", label: "Mapas", icon: Network, mobile: true },
-  ...(isDesktop ? [{id:"geografia" as const,label:"Geografia e Google",icon:MapPin},{id:"veiculos" as const,label:"Veículos e seguros",icon:Car},{id:"mamon" as const,label:"Mamon",icon:ChartPie},{id:"autopilot" as const,label:"Autopilot",icon:Activity}] : []),
+  ...(isDesktop ? [{id:"geografia" as const,label:"Geografia e Google",icon:MapPin},{id:"veiculos" as const,label:"Veículos e seguros",icon:Car},{id:"mamon" as const,label:"Mamon",icon:ChartPie},{id:"autopilot" as const,label:"Autopilot",icon:Activity},{id:"captura" as const,label:"Captura rápida",icon:NotebookPen,mobile:true}] : []),
   { id: "contatos", label: "Contatos", icon: Phone, mobile: true },
   { id: "obrigacoes", label: "Obrigações", icon: ListChecks },
   { id: "financas", label: "Finanças", icon: Wallet },
@@ -308,6 +309,7 @@ export default function App() {
     switch (nav.module) {
       case "nucleo": return null;
       case "mapas": return <Mapas />;
+      case "captura": return isDesktop ? <QuickCapture /> : <Central />;
       case "autopilot": return isDesktop ? <Autopilot /> : <Central />;
       case "mamon": return isDesktop ? <Mamon /> : <Central />;
       case "veiculos": return isDesktop ? <Veiculos /> : <Central />;

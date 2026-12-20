@@ -30,7 +30,7 @@ async function menu(){
   const rl=createInterface({input:stdin,output:stdout});
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (somente leitura)\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;

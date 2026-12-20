@@ -69,7 +69,7 @@ export async function windowsInventory(kind,signal){
 }
 
 export function createAutoControl({auditDir}){
- let root=null,controller=null,revision=0,stopped=false;
+ let root=null,controller=null,revision=0,stopped=false,controlEnabled=false;
  const id=randomUUID();
  const audit=async(operation,status,count)=>{
   await mkdir(auditDir,{recursive:true,mode:0o700});
@@ -89,14 +89,17 @@ export function createAutoControl({auditDir}){
   finally{controller=null;}
  }
  return {
-  status:()=>({authorized:!!root,active:!!controller,stopped,mode:"read-only"}),
+  status:()=>({authorized:!!root,active:!!controller,stopped,mode:controlEnabled?"local-control":"read-only"}),
+  async enableControl(confirmed){ensureIdle();if(confirmed!==true||process.platform!=="win32")throw Error("Ativação local no Windows obrigatória");await audit("control_enable","completed");if(stopped)throw Error("Sessão encerrada");controlEnabled=true;},
+  async desktopAction(raw){if(!controlEnabled)throw Error("Ative o controle local primeiro");const a=validateDesktopAction(raw);return run("control_"+a.kind,signal=>executeDesktopAction(raw,signal));},
+  async disableControl(){controlEnabled=false;controller?.abort();await audit("control_disable","completed");},
   async authorize(folder,confirmed){
    ensureIdle();if(confirmed!==true)throw Error("Confirmação local obrigatória");
    await run("authorize",async()=>{const chosen=await checkedRoot(folder);return {chosen};}).then(r=>{if(stopped)throw Error("Sessão encerrada");root=r.chosen;revision++;});
    return root;
   },
   async revoke(){revision++;root=null;controller?.abort();await audit("revoke","completed");},
-  async stop(){stopped=true;revision++;root=null;controller?.abort();await audit("stop","completed");},
+  async stop(){controlEnabled=false;stopped=true;revision++;root=null;controller?.abort();await audit("stop","completed");},
   async list(raw=""){
    return run("list",async signal=>{
     if(!root)throw Error("Nenhuma pasta autorizada");
@@ -139,7 +142,7 @@ export function createAutoControl({auditDir}){
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -168,4 +171,83 @@ export async function autoControlSummary(auditDir){
   return {...base,history:"available"};
  }catch(e){return {...base,history:e?.code==="ENOENT"?"empty":"unavailable"};}
  finally{await file?.close();}
+}
+
+// Explicitly enabled local console session only; no HTTP route accepts these actions.
+export function validateDesktopAction(raw){
+ if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Ação inválida");
+ const exact=keys=>Object.keys(raw).every(k=>keys.includes(k));
+ const coord=n=>Number.isInteger(n)&&n>=-32768&&n<=32767;
+ if(raw.kind==="position"&&exact(["kind"]))return {kind:"position"};
+ if(raw.kind==="move"&&exact(["kind","x","y"])&&coord(raw.x)&&coord(raw.y))return {kind:"move",x:raw.x,y:raw.y};
+ if(raw.kind==="click"&&exact(["kind","button"])&&["left","right","double"].includes(raw.button))return {kind:"click",button:raw.button};
+ if(raw.kind==="type"&&exact(["kind","text"])&&typeof raw.text==="string"&&raw.text.length>0&&raw.text.length<=4000&&!/[\u0000-\u001f\u007f]/.test(raw.text))return {kind:"type",text:raw.text};
+ if(raw.kind==="key"&&exact(["kind","keys"])&&Array.isArray(raw.keys)&&raw.keys.length>=1&&raw.keys.length<=4){
+  const map={CTRL:17,ALT:18,SHIFT:16,WIN:91,ENTER:13,TAB:9,ESC:27,SPACE:32,BACKSPACE:8,DELETE:46,UP:38,DOWN:40,LEFT:37,RIGHT:39,HOME:36,END:35,PAGEUP:33,PAGEDOWN:34};
+  const keys=raw.keys.map(k=>typeof k==="string"?(Object.hasOwn(map,k)?map[k]:/^[A-Z0-9]$/.test(k)?k.charCodeAt(0):/^F(?:[1-9]|1[0-2])$/.test(k)?111+Number(k.slice(1)):null):null);
+  if(keys.every(k=>Number.isInteger(k))&&new Set(keys).size===keys.length&&!keys.includes(123))return {kind:"key",keys};
+ }
+ if(raw.kind==="open"&&exact(["kind","path"])&&typeof raw.path==="string"&&/^[a-z]:[\\/]/i.test(raw.path)&&/\.exe$/i.test(raw.path)&&!/[\u0000-\u001f]/.test(raw.path))return {kind:"open",path:raw.path};
+ throw Error("Ação ou parâmetros inválidos");
+}
+const desktopScript=String.raw`
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+$a=$env:PLANB_DESKTOP_ACTION | ConvertFrom-Json
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+public static class PBInput {
+ [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
+ [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx,dy; public uint data,flags,time; public UIntPtr extra; }
+ [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
+ [StructLayout(LayoutKind.Explicit)] public struct UNION { [FieldOffset(0)] public MOUSEINPUT mouse; [FieldOffset(0)] public KEYBDINPUT key; }
+ [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public UNION u; }
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint n,INPUT[] inputs,int size);
+ static INPUT Key(ushort vk,ushort scan,uint flags){return new INPUT{type=1,u=new UNION{key=new KEYBDINPUT{vk=vk,scan=scan,flags=flags}}};}
+ static INPUT Mouse(uint flags){return new INPUT{type=0,u=new UNION{mouse=new MOUSEINPUT{flags=flags}}};}
+ static void Send(INPUT[] a){if(SendInput((uint)a.Length,a,Marshal.SizeOf(typeof(INPUT)))!=a.Length)throw new Exception("Windows rejected input");}
+ public static void Type(string text){var a=new List<INPUT>();foreach(char c in text){a.Add(Key(0,c,4));a.Add(Key(0,c,6));}Send(a.ToArray());}
+ public static void Keys(int[] keys){var a=new List<INPUT>();foreach(int k in keys)a.Add(Key((ushort)k,0,0));for(int i=keys.Length-1;i>=0;i--)a.Add(Key((ushort)keys[i],0,2));Send(a.ToArray());}
+ public static void Click(bool right){Send(new INPUT[]{Mouse(right?8u:2u),Mouse(right?16u:4u)});}
+}
+'@
+if($a.kind -eq 'position'){
+ $p=New-Object PBInput+POINT
+ if(-not [PBInput]::GetCursorPos([ref]$p)){throw 'Cursor unavailable'}
+ @{x=$p.X;y=$p.Y}|ConvertTo-Json -Compress
+ exit
+}
+# Switch to intended window during countdown; F12 aborts until action starts.
+for($i=0;$i -lt 30;$i++){if(([PBInput]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'};Start-Sleep -Milliseconds 100}
+if(([PBInput]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+if([PBInput]::GetForegroundWindow() -eq [IntPtr]::Zero){throw 'No interactive foreground'}
+switch($a.kind){
+ 'move' {if(-not [PBInput]::SetCursorPos([int]$a.x,[int]$a.y)){throw 'Mouse move rejected'}}
+ 'click' {[PBInput]::Click($a.button -eq 'right');if($a.button -eq 'double'){Start-Sleep -Milliseconds 90;[PBInput]::Click($false)}}
+ 'type' {[PBInput]::Type([string]$a.text)}
+ 'key' {[PBInput]::Keys([int[]]$a.keys)}
+ default {throw 'Invalid input action'}
+}
+@{ok=$true}|ConvertTo-Json -Compress
+`;
+export async function executeDesktopAction(raw,signal){
+ const action=validateDesktopAction(raw);
+ if(process.platform!=="win32")throw Error("Controle disponível somente no Windows");
+ signal?.throwIfAborted();
+ if(action.kind==="open"){
+  const path=await realpath(action.path);const s=await lstat(path);
+  if(!s.isFile()||extname(path).toLowerCase()!==".exe"||path.startsWith("\\\\"))throw Error("Executável local inválido");
+  const {spawn}=await import("node:child_process");
+  await new Promise((resolve,reject)=>{const child=spawn(path,[],{shell:false,detached:true,stdio:"ignore"});child.once("error",reject);child.once("spawn",()=>{child.unref();resolve();});});
+  return {ok:true};
+ }
+ const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(desktopScript,"utf16le").toString("base64")],{windowsHide:true,timeout:15000,maxBuffer:64*1024,signal,env:{...process.env,PLANB_DESKTOP_ACTION:JSON.stringify(action)},encoding:"utf8"});
+ return JSON.parse(stdout.trim());
 }

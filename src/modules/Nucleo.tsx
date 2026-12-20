@@ -42,7 +42,31 @@ function AutoControlPanel() {
       {error && <p role="alert" className="small">{error}</p>}
       {result && <p className="small"><strong>{result.limitReached ? "Pelo menos " : ""}{result.count}</strong> {result.kind==="processes" ? "processos" : "janelas principais visíveis à sessão"} · {new Date(result.at).toLocaleTimeString("pt-BR")}</p>}
       {summary && <p className="muted small">{summary.history==="available" ? `Histórico recente: ${summary.recent.completed} concluídas · ${summary.recent.blockedOrFailed} bloqueadas/falhas · ${summary.recent.cancelled} canceladas.` : summary.history==="empty" ? "Sem histórico de operações." : "Histórico indisponível."}</p>}
-      <p className="muted small">Para autorizar pastas ou ler arquivos, abra AutoControl.cmd. Este painel não controla mouse, teclado ou arquivos.</p>
+      <p className="muted small">Para autorizar pastas ou ler arquivos, abra AutoControl.cmd. O console AutoControl.cmd também pode ativar mouse, teclado e programas nesta sessão; este painel apenas consulta.</p>
+    </div>
+  </details>;
+}
+
+type ArchiveItem = {id:number;title:string;source:string;createdAt:string;preview:string};
+function ConversationArchivePanel(){
+  const [title,setTitle]=useState(""),[source,setSource]=useState("ChatGPT"),[content,setContent]=useState(""),[query,setQuery]=useState("");
+  const [items,setItems]=useState<ArchiveItem[]>([]),[opened,setOpened]=useState<{title:string;text:string}|null>(null);
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const lock=useRef(false);
+  async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMessage("");try{await fn();}catch(e){setMessage(e instanceof Error?e.message:"Operação indisponível");}finally{lock.current=false;setBusy(false);}}
+  async function search(q=query){setItems(await api.get<ArchiveItem[]>("/api/conversationArchives?q="+encodeURIComponent(q)));setOpened(null);}
+  return <details className="net-strip" style={{display:"block"}}>
+    <summary style={{cursor:"pointer"}}><FileText size={14}/> <strong>Memória central · conversas importadas</strong></summary>
+    <div style={{display:"grid",gap:8,marginTop:10}}>
+      <input className="input" aria-label="Título da conversa" placeholder="Título da conversa" maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/>
+      <select className="input" aria-label="Origem da conversa" value={source} onChange={e=>setSource(e.target.value)}>{["ChatGPT","Claude","Gemini","Copilot","Perplexity","Plan-B","Outra"].map(x=><option key={x}>{x}</option>)}</select>
+      <input type="file" accept=".txt,.md,.json" aria-label="Carregar histórico de conversa" disabled={busy} onChange={e=>{const file=e.target.files?.[0];if(file)void task(async()=>{if(file.size>1024*1024)throw Error("Arquivo maior que 1 MiB");setContent(await file.text());if(!title)setTitle(file.name.slice(0,200));});e.target.value="";}}/>
+      <textarea className="input" aria-label="Texto original da conversa" placeholder="Cole o histórico ou selecione um arquivo de texto" rows={4} value={content} onChange={e=>setContent(e.target.value)}/>
+      <button className="chip" disabled={busy||!title.trim()||!content.trim()} onClick={()=>void task(async()=>{const r=await api.post<{duplicate:boolean}>("/api/conversationArchives",{title,source,text:content});setMessage(r.duplicate?"Esta conversa já está arquivada.":"Conversa arquivada no computador.");setTitle("");setContent("");await search("");setQuery("");})}>Importar conversa</button>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input className="input" aria-label="Pesquisar arquivo de conversas" placeholder="Pesquisar título, origem ou texto" value={query} onChange={e=>setQuery(e.target.value)} maxLength={200}/><button className="chip" disabled={busy} onClick={()=>void task(()=>search())}>Pesquisar / listar</button></div>
+      {items.map(item=><div key={item.id} style={{display:"grid",gap:4}}><button className="chip" disabled={busy} onClick={()=>void task(async()=>{setOpened(await api.get<{title:string;text:string}>("/api/conversationArchives/"+item.id));})}>{item.title} · {item.source}</button><span className="muted small">{item.preview}</span><button className="chip" disabled={busy} onClick={()=>{if(confirm("Excluir esta conversa arquivada?"))void task(async()=>{await api.del("/api/conversationArchives/"+item.id);await search();});}}>Excluir arquivo</button></div>)}
+      {opened&&<><strong>{opened.title}</strong><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:260,overflow:"auto"}}>{opened.text}</pre></>}
+      <p aria-live="polite" className="muted small">{busy?"Processando localmente…":message||"Arquivos permanecem no computador e não são enviados a modelos."}</p>
     </div>
   </details>;
 }
@@ -391,6 +415,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         )}
       </div>
       {isDesktop && !compact && <AutoControlPanel />}
+      {isDesktop && !compact && <ConversationArchivePanel />}
       <div className="nucleo-list" ref={listRef}>
         {msgs === null && <div className="muted pad">Carregando conversa…</div>}
         {msgs?.length === 0 && (

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.5";
+const VERSION = "2.1-desktop-alpha.6";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -26,6 +26,7 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  conversationArchives: { title:"", source:"", text:"", digest:"" },
   messages: { role:"user",content:"",actions:[],meta:{} },
   apps: { name:"",description:"",icon:"layout-grid",html:"",state:{},versions:[] },
   logs: { level:"info",source:"sistema",message:"",detail:"" }
@@ -122,6 +123,19 @@ function createStore(dataDir) {
     const end=new Date();end.setHours(23,59,59,999);const dateNow=now();
     return {tasks:tasks.slice(0,8),recent:all.slice(0,6),pendingTx:tx.filter(t=>t.status==="pendente").slice(0,5),spaces:spaces(),balanceCents:total("entrada")-total("saida"),incomeCents:total("entrada"),expenseCents:total("saida"),workHours:work.reduce((n,w)=>n+w.hours,0),workOwedCents:Math.round(work.filter(w=>!w.paid).reduce((n,w)=>n+w.hours*w.rateCents,0)),overdue:tasks.filter(t=>t.dueAt&&t.dueAt<dateNow).length,today:tasks.filter(t=>t.dueAt&&t.dueAt<=end.toISOString()).length};
   }
+  function importConversation(b){
+    if(!plain(b)||typeof b.title!=="string"||typeof b.source!=="string"||typeof b.text!=="string"||!b.title.trim()||b.title.length>200||!b.source.trim()||b.source.length>80||!b.text.trim()||Buffer.byteLength(b.text,"utf8")>1024*1024)fail(400,"Título, origem e texto de até 1 MiB são obrigatórios");
+    const fingerprint=createHash("sha256").update(b.text).digest("hex");
+    const existing=db.prepare("SELECT id,data FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.digest')=? LIMIT 1").get(fingerprint);
+    if(existing)return {id:existing.id,duplicate:true};
+    const r=add("conversationArchives",{title:b.title.trim(),source:b.source.trim(),text:b.text,digest:fingerprint});
+    return {id:r.id,duplicate:false};
+  }
+  function searchConversations(q){
+    const term=String(q??"").trim().slice(0,200);
+    const rows=db.prepare("SELECT id,data FROM records WHERE kind='conversationArchives' AND (?='' OR instr(lower(json_extract(data,'$.title')||' '||json_extract(data,'$.source')||' '||json_extract(data,'$.text')),lower(?))>0) ORDER BY id DESC LIMIT 50").all(term,term);
+    return rows.map(r=>{const {title,source,text,createdAt}=JSON.parse(r.data);return {id:r.id,title,source,createdAt,preview:text.slice(0,180)};});
+  }
   function exportData(){
     const b={formato:"plan-b-backup-v2",versao:VERSION,exportadoEm:now(),attachments:[],settings:Object.entries(settings()).map(([key,value])=>({key,value}))};
     for(const kind of Object.keys(schema))b[exportNames[kind]??kind]=list(kind).map(row=>{if(kind!=="messages"||!plain(row.meta))return row;const {undoToken,undoDone,...meta}=row.meta;return {...row,meta};});
@@ -144,12 +158,13 @@ function createStore(dataDir) {
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
         }
       }
+      const archives=b.conversationArchives??[];if(!Array.isArray(archives)||archives.length>10000)fail(400,"Arquivo de conversas inválido");for(const archive of archives)importConversation(archive);
       if(Array.isArray(b.settings)){const allowed=Object.fromEntries(b.settings.filter(x=>x&&Object.hasOwn(defaults,x.key)).map(x=>[x.key,x.value]));setMeta("settings",{...settings(),...allowed});}
       setMeta("import:"+fingerprint,true);
       return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0};
     });
   }
-  return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData,createNucleoRecord,undoNucleoRecord};
+  return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData,createNucleoRecord,undoNucleoRecord,importConversation,searchConversations};
 }
 
 async function readBody(req,max=12*1024*1024){
@@ -186,6 +201,13 @@ export async function startDesktop({distDir,dataDir,port=4187}){
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="conversationArchives"){
+        if(parts.length===2&&method==="GET")return json(res,s.searchConversations(q.get("q")));
+        if(parts.length===2&&method==="POST"){const b=await jsonBody(req);const r=s.transaction(()=>s.importConversation(b));return json(res,r,r.duplicate?200:201);}
+        if(parts.length===3&&Number.isSafeInteger(id)&&id>0&&method==="GET"){const r=s.requireRecord(kind,id);return json(res,{id:r.id,title:r.title,source:r.source,text:r.text,createdAt:r.createdAt});}
+        if(parts.length===3&&Number.isSafeInteger(id)&&id>0&&method==="DELETE"){s.transaction(()=>s.remove(kind,id));return json(res,{ok:true});}
+        fail(404,"Operação de arquivo de conversas não disponível");
+      }
       if(kind==="autocontrol"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="status"&&method==="GET")return json(res,await autoControlSummary(auditDir));

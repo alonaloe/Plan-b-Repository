@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.6";
+const VERSION = "2.1-desktop-alpha.7";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -38,6 +38,55 @@ const mime = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset
 function pick(type, body) {
   if (!plain(body)) fail(400,"Objeto JSON esperado");
   return Object.fromEntries(Object.keys(schema[type]).filter(k => Object.hasOwn(body,k)).map(k => [k,body[k]]));
+}
+// Import archives as inert text. A ChatGPT mapping follows only current_node ancestry;
+// alternative branches and non-text attachments are explicitly reported, never executed.
+export function parseConversationExport(input,source="Outra"){
+  if(typeof source!=="string"||!source.trim()||source.length>80)fail(400,"Origem inválida");
+  let list=Array.isArray(input)?input:plain(input)&&Array.isArray(input.conversations)?input.conversations:[input];
+  if(!list.length||list.length>100)fail(400,"Selecione de 1 a 100 conversas por importação");
+  const records=[];let skipped=0,omittedParts=0,alternativeNodes=0,totalMessages=0;
+  const roles={user:"Usuário",assistant:"Assistente",system:"Sistema",tool:"Ferramenta",developer:"Desenvolvedor"};
+  for(const c of list){
+    if(!plain(c)){skipped++;continue;}
+    let messages,actualSource=source;
+    if(plain(c.mapping)){
+      actualSource="ChatGPT";const seen=new Set(),chain=[];let node=c.current_node;
+      if(typeof node!=="string"||!Object.hasOwn(c.mapping,node)){skipped++;continue;}
+      while(node!=null){
+        if(typeof node!=="string"||seen.has(node)||!Object.hasOwn(c.mapping,node)||seen.size>=10000)fail(400,"Histórico contém árvore inválida ou grande demais");
+        seen.add(node);const n=c.mapping[node];if(!plain(n))fail(400,"Nó de conversa inválido");
+        if(n.message!=null)chain.push(n.message);node=n.parent??null;
+      }
+      alternativeNodes+=Math.max(0,Object.keys(c.mapping).length-seen.size);messages=chain.reverse();
+    }else if(Array.isArray(c.messages))messages=c.messages;
+    else {skipped++;continue;}
+    totalMessages+=messages.length;if(totalMessages>10000)fail(400,"Máximo de 10 mil mensagens por importação");
+    const lines=[];
+    for(const m of messages){
+      if(!plain(m)){omittedParts++;continue;}
+      const role=typeof m.author?.role==="string"?m.author.role:typeof m.role==="string"?m.role:"";
+      if(!Object.hasOwn(roles,role)){omittedParts++;continue;}
+      const content=m.content;
+      let parts=typeof content==="string"?[content]:Array.isArray(content)?content:plain(content)&&Array.isArray(content.parts)?content.parts:typeof m.text==="string"?[m.text]:[];
+      if(!parts.length){if(content!=null)omittedParts++;continue;}
+      const text=[];
+      for(const part of parts){
+        if(typeof part==="string")text.push(part);
+        else if(plain(part)&&["text","input_text","output_text"].includes(part.type)&&typeof part.text==="string")text.push(part.text);
+        else {omittedParts++;text.push("[parte não textual omitida]");}
+      }
+      const body=text.join("\n");if(!body.trim())continue;
+      let when="";if(typeof m.create_time==="number"&&Number.isFinite(m.create_time)&&Math.abs(m.create_time)<8.64e12){const d=new Date(m.create_time*1000);if(Number.isFinite(d.getTime()))when=" ["+d.toISOString()+"]";}
+      lines.push(roles[role]+when+":\n"+body);
+    }
+    if(!lines.length){skipped++;continue;}
+    const title=typeof c.title==="string"&&c.title.trim()?c.title.trim().slice(0,200):"Conversa importada";
+    const text=lines.join("\n\n");if(Buffer.byteLength(text,"utf8")>1024*1024)fail(400,"Uma conversa excede 1 MiB de texto; divida o arquivo");
+    records.push({title,source:actualSource,text});
+  }
+  if(!records.length)fail(400,"Nenhuma conversa textual reconhecida no arquivo");
+  return {records,skipped,omittedParts,alternativeNodes,totalMessages};
 }
 function createStore(dataDir) {
   mkdirSync(dataDir,{recursive:true});
@@ -202,6 +251,17 @@ export async function startDesktop({distDir,dataDir,port=4187}){
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
       if(kind==="conversationArchives"){
+        if(parts.length===3&&["structured-preview","structured-import"].includes(parts[2])&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||!Object.hasOwn(b,"data")||typeof b.source!=="string")fail(400,"Arquivo estruturado inválido");
+          const parsed=parseConversationExport(b.data,b.source);
+          const report={recognized:parsed.records.length,skipped:parsed.skipped,omittedParts:parsed.omittedParts,alternativeNodes:parsed.alternativeNodes,totalMessages:parsed.totalMessages};
+          if(parts[2]==="structured-preview")return json(res,{...report,titles:parsed.records.map(r=>({title:r.title,source:r.source}))});
+          if(b.confirmed!==true)fail(400,"Confirme a importação");
+          const result=s.transaction(()=>{let imported=0,duplicates=0;for(const r of parsed.records){if(s.importConversation(r).duplicate)duplicates++;else imported++;}return {imported,duplicates};});
+          return json(res,{...report,...result},201);
+        }
+
         if(parts.length===2&&method==="GET")return json(res,s.searchConversations(q.get("q")));
         if(parts.length===2&&method==="POST"){const b=await jsonBody(req);const r=s.transaction(()=>s.importConversation(b));return json(res,r,r.duplicate?200:201);}
         if(parts.length===3&&Number.isSafeInteger(id)&&id>0&&method==="GET"){const r=s.requireRecord(kind,id);return json(res,{id:r.id,title:r.title,source:r.source,text:r.text,createdAt:r.createdAt});}
@@ -211,6 +271,14 @@ export async function startDesktop({distDir,dataDir,port=4187}){
       if(kind==="autocontrol"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="status"&&method==="GET")return json(res,await autoControlSummary(auditDir));
+        if(parts[2]==="capture"&&method==="POST"){
+          let b;try{b=JSON.parse((await readBody(req,1024)).toString());}catch(e){if(e.status)throw e;fail(400,"JSON inválido");}
+          if(!plain(b)||Object.keys(b).length!==1||b.confirmed!==true)fail(400,"Confirmação explícita obrigatória");
+          if(process.platform!=="win32")fail(501,"Captura disponível somente no Windows");
+          if(autoControl.status().active)fail(409,"Consulta AutoControl em andamento");
+          try{return json(res,{...await autoControl.capture(true),at:now()});}
+          catch{fail(503,"Captura não concluída; confirme a sessão gráfica do Windows ou cancelamento");}
+        }
         if(parts[2]==="inventory"&&method==="POST"){
           if(req.headers["sec-fetch-site"]==="cross-site")fail(403,"Origem não autorizada");
           let b;try{b=JSON.parse((await readBody(req,1024)).toString());}catch(e){if(e.status)throw e;fail(400,"JSON inválido");}

@@ -136,13 +136,14 @@ export function createAutoControl({auditDir}){
     }finally{await file.close();}
    });
   },
+  async capture(confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run("screen_capture",signal=>captureScreen(signal));},
   async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="windows"?"windows":"processes",signal=>windowsInventory(kind,signal));}
  };
 }
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","screen_capture"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -250,4 +251,54 @@ export async function executeDesktopAction(raw,signal){
  const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
  const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(desktopScript,"utf16le").toString("base64")],{windowsHide:true,timeout:15000,maxBuffer:64*1024,signal,env:{...process.env,PLANB_DESKTOP_ACTION:JSON.stringify(action)},encoding:"utf8"});
  return JSON.parse(stdout.trim());
+}
+
+// Single primary-monitor screenshot. Captures only on explicit request; no disk or cloud.
+const screenshotScript=String.raw`
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class PBCapture {
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+'@
+[void][PBCapture]::SetProcessDPIAware()
+for($i=0;$i -lt 30;$i++){if(([PBCapture]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'};Start-Sleep -Milliseconds 100}
+if(([PBCapture]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+if($b.Width -lt 1 -or $b.Height -lt 1 -or $b.Width -gt 8192 -or $b.Height -gt 8192){throw 'Screen unavailable'}
+$bitmap=$null;$g=$null;$scaled=$null;$sg=$null;$stream=$null
+try {
+ $bitmap=New-Object System.Drawing.Bitmap($b.Width,$b.Height)
+ $g=[System.Drawing.Graphics]::FromImage($bitmap)
+ $g.CopyFromScreen($b.X,$b.Y,0,0,$bitmap.Size)
+ $factor=[Math]::Min(1.0,1920.0/[Math]::Max($b.Width,$b.Height))
+ $w=[Math]::Max(1,[int][Math]::Round($b.Width*$factor)); $h=[Math]::Max(1,[int][Math]::Round($b.Height*$factor))
+ $scaled=New-Object System.Drawing.Bitmap($w,$h)
+ $sg=[System.Drawing.Graphics]::FromImage($scaled)
+ $sg.DrawImage($bitmap,0,0,$w,$h)
+ $stream=New-Object System.IO.MemoryStream
+ $scaled.Save($stream,[System.Drawing.Imaging.ImageFormat]::Png)
+ @{width=$w;height=$h;screenWidth=$b.Width;screenHeight=$b.Height;x=$b.X;y=$b.Y;png=[Convert]::ToBase64String($stream.ToArray())}|ConvertTo-Json -Compress
+} finally {
+ if($stream){$stream.Dispose()};if($sg){$sg.Dispose()};if($scaled){$scaled.Dispose()};if($g){$g.Dispose()};if($bitmap){$bitmap.Dispose()}
+}
+`;
+export function validateScreenCapture(raw){
+ if(!raw||typeof raw.png!=="string"||raw.png.length>24*1024*1024||!/^[-A-Za-z0-9+/=]+$/.test(raw.png)||![raw.width,raw.height,raw.screenWidth,raw.screenHeight,raw.x,raw.y].every(Number.isInteger))throw Error("Captura inválida");
+ const png=Buffer.from(raw.png,"base64");
+ if(png.length<24||!png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||png.readUInt32BE(16)!==raw.width||png.readUInt32BE(20)!==raw.height||raw.width<1||raw.height<1||Math.max(raw.width,raw.height)>1920||raw.screenWidth<raw.width||raw.screenHeight<raw.height||Math.max(raw.screenWidth,raw.screenHeight)>8192)throw Error("Imagem PNG inválida");
+ return {width:raw.width,height:raw.height,screenWidth:raw.screenWidth,screenHeight:raw.screenHeight,x:raw.x,y:raw.y,png:raw.png};
+}
+export async function captureScreen(signal){
+ if(process.platform!=="win32")throw Error("Captura disponível somente no Windows");
+ signal?.throwIfAborted();
+ const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(screenshotScript,"utf16le").toString("base64")],{windowsHide:true,timeout:20000,maxBuffer:25*1024*1024,signal,encoding:"utf8"});
+ signal?.throwIfAborted();
+ return validateScreenCapture(JSON.parse(stdout.trim()));
 }

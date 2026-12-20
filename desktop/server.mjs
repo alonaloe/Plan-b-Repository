@@ -1,3 +1,4 @@
+import { createAutoControl, autoControlSummary } from "./autocontrol.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.4";
+const VERSION = "2.1-desktop-alpha.5";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -163,6 +164,8 @@ export async function startDesktop({distDir,dataDir,port=4187}){
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s;
   try{s=createStore(resolve(dataDir));}catch(e){releaseLock();throw e;}
+  const auditDir=join(resolve(dataDir),"AutoControl");
+  const autoControl=createAutoControl({auditDir});
   let origin;
   const server=createServer(async(req,res)=>{
     try{
@@ -183,6 +186,23 @@ export async function startDesktop({distDir,dataDir,port=4187}){
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="autocontrol"){
+        if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
+        if(parts[2]==="status"&&method==="GET")return json(res,await autoControlSummary(auditDir));
+        if(parts[2]==="inventory"&&method==="POST"){
+          if(req.headers["sec-fetch-site"]==="cross-site")fail(403,"Origem não autorizada");
+          let b;try{b=JSON.parse((await readBody(req,1024)).toString());}catch(e){if(e.status)throw e;fail(400,"JSON inválido");}
+          if(!plain(b)||Object.keys(b).some(k=>!["kind","confirmed"].includes(k))||!["processes","windows"].includes(b.kind)||b.confirmed!==true)fail(400,"Confirmação e tipo de inventário válidos são obrigatórios");
+          if(process.platform!=="win32")fail(501,"Inventário disponível somente no Windows");
+          if(autoControl.status().active)fail(409,"Inventário em andamento");
+          try{
+            const rows=await autoControl.inventory(b.kind,true);
+            const limit=b.kind==="windows"?100:200;
+            return json(res,{kind:b.kind,count:rows.length,limit,limitReached:rows.length>=limit,at:now()});
+          }catch{fail(503,"Não foi possível consultar o inventário do Windows");}
+        }
+        fail(404,"Operação não encontrada");
+      }
       if(kind==="ping"&&method==="GET")return json(res,{ok:true,mode:"local",version:VERSION,instance:s.meta("instance")});
       if(kind==="status"&&method==="GET")return json(res,{ok:true,version:VERSION,dbMs:0,cards:s.list("cards").length,spaces:s.list("spaces").length,memories:s.list("memories").length,errors:s.list("logs").filter(x=>x.level==="erro").length});
       if(kind==="overview"&&method==="GET")return json(res,s.overview());

@@ -96,6 +96,14 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
   const actions: LocalReply["actions"] = [];
   const firstSpace = spaces[0]?.id;
 
+  // A leitura do resumo é uma consulta local, nunca um comando no Windows.
+  if (/^(?:status|estado|diagnostico|resumo|como esta) (?:do )?autocontrol(?: ai)?[?.!]*$/.test(t) || /^autocontrol(?: ai)?[?.!]*$/.test(t)) {
+    if (!isDesktop) return { text: "O AutoControl está disponível somente no Plan-B Desktop. Não consultei seu computador.", actions, changed: false };
+    const r = await api.get<{history: string; windowsInventory: boolean; recent: {completed: number; blockedOrFailed: number; cancelled: number}}>( "/api/autocontrol/status");
+    const history = r.history === "available" ? `No trecho recente do histórico: ${r.recent.completed} operações concluídas, ${r.recent.blockedOrFailed} bloqueadas ou com falha e ${r.recent.cancelled} canceladas.` : r.history === "empty" ? "Ainda não há histórico de operações." : "Histórico indisponível.";
+    return { text: `AutoControl local — somente leitura. ${history} ${r.windowsInventory ? "Para consultar contagens de processos ou janelas, use o painel AutoControl e confirme a operação." : "Inventário disponível somente no Windows."} A leitura de arquivos permanece no console, com autorização por sessão. Não posso confirmar se o console está aberto.`, actions: [{tool:"ler_diagnosticos", summary:"Resumo local do AutoControl consultado"}], changed:false };
+  }
+
   // abrir telas e mapas
   const open = t.match(/^(?:abr[aei]r?|mostr[ae]r?|ir para|va para|vai para|entr[ae] n[oa])\s+(?:o |a |os |as )?(.+)$/);
   if (open) {

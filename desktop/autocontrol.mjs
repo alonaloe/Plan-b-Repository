@@ -136,3 +136,36 @@ export function createAutoControl({auditDir}){
   async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="windows"?"windows":"processes",signal=>windowsInventory(kind,signal));}
  };
 }
+
+// A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
+// Never expose raw lines, paths, session IDs, process names, titles, or file contents.
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop"]);
+const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
+export async function autoControlSummary(auditDir){
+ const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
+ const path=join(auditDir,"atividades.jsonl");
+ let file;
+ try{
+  const before=await lstat(path);
+  if(!before.isFile()||before.isSymbolicLink())throw Error("Log inválido");
+  file=await open(path,constants.O_RDONLY|(constants.O_NOFOLLOW||0));
+  const s=await file.stat();
+  if(!s.isFile()||s.ino!==before.ino||s.dev!==before.dev)throw Error("Log alterado");
+  const max=64*1024,start=Math.max(0,s.size-max),buffer=Buffer.alloc(Math.min(s.size,max));
+  const {bytesRead}=await file.read(buffer,0,buffer.length,start);
+  let lines=buffer.subarray(0,bytesRead).toString("utf8").split("\n");
+  if(start>0)lines.shift();
+  // A writer may still be appending. Ignore an incomplete final line.
+  lines.pop();
+  for(const line of lines.slice(-120)){
+   let r;try{r=JSON.parse(line);}catch{continue;}
+   if(!r||!operations.has(r.operation)||!outcomes.has(r.status)||typeof r.at!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(r.at)||!Number.isFinite(Date.parse(r.at)))continue;
+   if(r.status==="completed")base.recent.completed++;
+   if(r.status==="blocked_or_failed")base.recent.blockedOrFailed++;
+   if(r.status==="cancelled")base.recent.cancelled++;
+   base.last={operation:r.operation,status:r.status,at:r.at};
+  }
+  return {...base,history:"available"};
+ }catch(e){return {...base,history:e?.code==="ENOENT"?"empty":"unavailable"};}
+ finally{await file?.close();}
+}

@@ -11,6 +11,42 @@ import { parsePermission, type PermissionMode } from "../nucleoPermissions";
 import { consumeToolEvents, validatedNav, type ToolEvent } from "../nucleoEvents";
 import { offlineChat } from "../offline";
 
+type AutoSummary = { history: string; windowsInventory: boolean; recent: {completed: number; blockedOrFailed: number; cancelled: number} };
+type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; limitReached: boolean; at: string };
+
+function AutoControlPanel() {
+  const [summary,setSummary] = useState<AutoSummary | null>(null);
+  const [result,setResult] = useState<AutoCount | null>(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const lock = useRef(false);
+  async function run(kind?: "processes" | "windows") {
+    if (lock.current) return;
+    if (kind && !confirm(`Consultar agora apenas a contagem de ${kind === "processes" ? "processos" : "janelas"} do Windows neste computador? Nenhum nome ou título será exibido.`)) return;
+    lock.current = true; setBusy(true); setError(""); if (kind) setResult(null);
+    try {
+      if (kind) setResult(await api.post<AutoCount>("/api/autocontrol/inventory", {kind,confirmed:true}));
+      setSummary(await api.get<AutoSummary>("/api/autocontrol/status"));
+    } catch (e) { setError(e instanceof Error ? e.message : "Consulta indisponível"); }
+    finally { lock.current=false; setBusy(false); }
+  }
+  return <details className="net-strip" style={{display:"block"}}>
+    <summary style={{cursor:"pointer"}}><Cpu size={14} /> <strong>AutoControl AI</strong> · somente leitura</summary>
+    <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10}}>
+      <button className="chip" disabled={busy} onClick={()=>void run()}>Atualizar histórico</button>
+      <button className="chip" disabled={busy || summary?.windowsInventory===false} onClick={()=>void run("processes")}>Contar processos</button>
+      <button className="chip" disabled={busy || summary?.windowsInventory===false} onClick={()=>void run("windows")}>Contar janelas</button>
+    </div>
+    <div aria-live="polite" style={{marginTop:8}}>
+      {busy && <p className="muted small">Consultando o computador local…</p>}
+      {error && <p role="alert" className="small">{error}</p>}
+      {result && <p className="small"><strong>{result.limitReached ? "Pelo menos " : ""}{result.count}</strong> {result.kind==="processes" ? "processos" : "janelas principais visíveis à sessão"} · {new Date(result.at).toLocaleTimeString("pt-BR")}</p>}
+      {summary && <p className="muted small">{summary.history==="available" ? `Histórico recente: ${summary.recent.completed} concluídas · ${summary.recent.blockedOrFailed} bloqueadas/falhas · ${summary.recent.cancelled} canceladas.` : summary.history==="empty" ? "Sem histórico de operações." : "Histórico indisponível."}</p>}
+      <p className="muted small">Para autorizar pastas ou ler arquivos, abra AutoControl.cmd. Este painel não controla mouse, teclado ou arquivos.</p>
+    </div>
+  </details>;
+}
+
 export type OrbState = "idle" | "listening" | "thinking" | "speaking";
 
 export function Orb({ state, size = 44, offline }: { state: OrbState; size?: number; offline?: boolean }) {
@@ -354,6 +390,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           </div>
         )}
       </div>
+      {isDesktop && !compact && <AutoControlPanel />}
       <div className="nucleo-list" ref={listRef}>
         {msgs === null && <div className="muted pad">Carregando conversa…</div>}
         {msgs?.length === 0 && (

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send, Volume2, VolumeX, Trash2, Repeat, Wand2, Paperclip, X, ThumbsUp, ThumbsDown, Copy, FileText, Globe, WifiOff, Cpu, Check } from "lucide-react";
+import PersonalRecall from "./PersonalRecall";
 import { api, OfflineError, type JobView, type Message } from "../api";
 import { MODEL_LABEL, useApp, type Nav } from "../store";
 import { listen, speak, stopSpeaking, voiceSupported } from "../voice";
@@ -496,6 +497,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
       {isDesktop && !compact && <AutoControlPanel />}
       {isDesktop && !compact && <ConversationArchivePanel />}
       {isDesktop && !compact && <LocalAiPanel />}
+      {isDesktop && !compact && <details className="net-strip" style={{display:"block"}}><summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>Núcleo · Memória pessoal</strong></summary><PersonalRecall/></details>}
       <div className="nucleo-list" ref={listRef}>
         {msgs === null && <div className="muted pad">Carregando conversa…</div>}
         {msgs?.length === 0 && (
@@ -578,5 +580,6 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     </div>
   );
 }
+
 
 

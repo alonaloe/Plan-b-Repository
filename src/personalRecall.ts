@@ -2,7 +2,7 @@ export type RecallKind="all"|"capture"|"task"|"event"|"idea"|"note"|"voice";
 export type RecallPeriod="all"|"today"|"week"|"last7"|"dueToday";
 export type RecallCategory="all"|"Ideia"|"Trabalho"|"Família"|"Projeto"|"Pessoal"|"Outro";
 export type RecallFilters={query:string;kind:RecallKind;period:RecallPeriod;category:RecallCategory;openOnly:boolean};
-export type RecallItem={cardId:number;spaceId:number;sourceCardId:number;fileId:number|null;kind:string;source:string;title:string;excerpt:string;category:string|null;space:string;createdAt:string;dueAt:string|null;status:string;overdue:boolean};
+export type RecallItem={digest:string;cardId:number;spaceId:number;sourceCardId:number;fileId:number|null;kind:string;source:string;title:string;excerpt:string;category:string|null;space:string;createdAt:string;dueAt:string|null;status:string;overdue:boolean};
 export type RecallResult={total:number;limit:number;unscheduled:number;today:string;from:string|null;period:RecallPeriod;items:RecallItem[]};
 export const initialRecall:RecallFilters={query:"",kind:"all",period:"all",category:"all",openOnly:false};
 const normalize=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();

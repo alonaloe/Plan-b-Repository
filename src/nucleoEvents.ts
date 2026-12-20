@@ -2,7 +2,7 @@
 // never instructions to run a tool again or arbitrary URLs/code.
 import type { Nav, ModuleId } from "./store";
 
-const modules: readonly ModuleId[] = ["central","nucleo","mapas","geografia","veiculos","contatos","obrigacoes","financas","trabalho","musica","paineis","apps","sistema"];
+const modules: readonly ModuleId[] = ["central","nucleo","mapas","geografia","veiculos","mamon","contatos","obrigacoes","financas","trabalho","musica","paineis","apps","sistema"];
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const positiveId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 

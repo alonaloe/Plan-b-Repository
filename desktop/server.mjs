@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.11";
+const VERSION = "2.1-desktop-alpha.12";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -27,6 +27,8 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  financeAccounts: {name:"",provider:"",kind:"ativo",currency:"USD",balanceCents:0,asOf:"",notes:""},
+  rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
   vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null},
   geoPlaces: {name:"",category:"Outro",address:"",latitude:null,longitude:null,notes:"",cardId:null},
   conversationArchives: { title:"", source:"", text:"", digest:"" },
@@ -144,6 +146,19 @@ function createStore(dataDir) {
   const meta = key => { const r=db.prepare("SELECT value FROM meta WHERE key=?").get(key);return r?JSON.parse(r.value):undefined; };
   const setMeta = (key,value) => db.prepare("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key,JSON.stringify(value));
   function validate(kind,row) {
+    if(kind==="financeAccounts"||kind==="rateObservations"){
+      const date=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+      const cents=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000000000;
+      if(typeof row.name!=="string"||!row.name.trim()||row.name.length>160||!["USD","BRL","EUR","CAD"].includes(row.currency)||typeof row.notes!=="string"||row.notes.length>3000)fail(400,"Registro financeiro inválido");
+      if(kind==="financeAccounts"){
+        if(typeof row.provider!=="string"||row.provider.length>160||!["ativo","passivo"].includes(row.kind)||!cents(row.balanceCents)||!date(row.asOf))fail(400,"Conta ou saldo inválido");
+      }else{
+        const bps=v=>Number.isInteger(v)&&v>=0&&v<=10000;
+        if(typeof row.productId!=="string"||!/^([A-Z0-9_]{1,60})$/.test(row.productId)||!bps(row.apyBps)||!cents(row.feeMonthlyCents)||row.capCents!==null&&(!cents(row.capCents)||row.capCents===0)||row.fallbackBps!==null&&!bps(row.fallbackBps)||!Number.isInteger(row.promoMonths)||row.promoMonths<1||row.promoMonths>12||(row.capCents!==null||row.promoMonths<12)&&row.fallbackBps===null||!date(row.observedOn)||!date(row.validUntil)||row.validUntil<row.observedOn||!["unknown","yes","no"].includes(row.eligibility))fail(400,"Observação de taxa inválida");
+        if(typeof row.sourceUrl!=="string"||row.sourceUrl.length>2000)fail(400,"Fonte inválida");
+        let source;try{source=new URL(row.sourceUrl);}catch{fail(400,"Informe uma fonte HTTPS");}if(source.protocol!=="https:"||source.username||source.password)fail(400,"Fonte HTTPS sem credenciais obrigatória");
+      }
+    }
     if(kind==="vehicleRecords"){
       if(!["veiculo","seguro","manutencao","anuncio","documento"].includes(row.kind)||typeof row.title!=="string"||!row.title.trim()||row.title.length>200||!["ativo","pendente","concluido","arquivado"].includes(row.status))fail(400,"Registro de veículo inválido");
       for(const [key,max] of Object.entries({make:80,model:100,vin:40,plate:40,provider:200,url:2000,notes:5000}))if(typeof row[key]!=="string"||row[key].length>max)fail(400,"Campo inválido: "+key);
@@ -285,7 +300,7 @@ function createStore(dataDir) {
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
     return transaction(()=>{
       const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map()};
-      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords"]){
+      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords","financeAccounts","rateObservations"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
         for(const row of kind==="vehicleRecords"?[...records].sort((a,b)=>Number(b?.kind==="veiculo")-Number(a?.kind==="veiculo")):records){
           if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");

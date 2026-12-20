@@ -12,6 +12,7 @@ const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").
 
 const MODULE_WORDS: Array<[RegExp, ModuleId]> = [
   [/\b(central|inicio|painel principal)\b/, "central"],
+  [/\b(mamon|investimentos?|patrimonio)\b/, "mamon"],
   [/\b(veiculos?|carros?|seguros?|marketplace)\b/, "veiculos"],
   [/\b(geografia|mapa geografico|google)\b/, "geografia"],
   [/\b(mapas?)\b/, "mapas"],
@@ -120,8 +121,8 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     const sp = spaces.find((s) => target.includes(strip(s.name)));
     if (sp) return { text: `Abrindo o mapa ${sp.name}.`, actions: [{ tool: "abrir", summary: `Abrindo o mapa ${sp.name}` }], navigate: { module: "mapas", spaceId: sp.id }, changed: false };
     const mod = MODULE_WORDS.find(([r]) => r.test(target));
-    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
-    if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
+    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
+    if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos"||mod?.[1]==="mamon")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
     if (mod) return { text: `Abrindo ${LABEL[mod[1]] ?? mod[1]}.`, actions: [{ tool: "abrir", summary: `Abrindo ${LABEL[mod[1]] ?? mod[1]}` }], navigate: { module: mod[1] }, changed: false };
   }
 

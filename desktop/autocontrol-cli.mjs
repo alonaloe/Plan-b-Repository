@@ -16,10 +16,10 @@ rl.on("SIGINT",()=>{void stop();});
 process.on("SIGINT",()=>{void stop();});
 const clean=s=>s.trim().replace(/^"(.*)"$/,"$1");
 try{
- console.log("AutoControl AI — AUTO-001 | local, somente leitura\nNenhuma pasta autorizada. Sem acesso remoto, escrita, comandos livres, cliques ou teclado.");
+ console.log("AutoControl AI — AUTO-003 | local\nNenhuma pasta autorizada. Controle Windows opcional por sessão; nenhuma conexão remota.");
  while(!stopping){
   const status=agent.status();
-  console.log("\nPasta autorizada:",status.authorized?"sim":"não","\n1. Autorizar pasta nesta sessão\n2. Listar pasta/subpasta\n3. Ler prévia UTF-8 de texto (até 16 KiB)\n4. Listar processos (Windows)\n5. Listar janelas e títulos (Windows, sessão atual)\n6. Revogar acesso à pasta\n0. Parar AutoControl");
+  console.log("\nPasta autorizada:",status.authorized?"sim":"não","\n1. Autorizar pasta nesta sessão\n2. Listar pasta/subpasta\n3. Ler prévia UTF-8 de texto (até 16 KiB)\n4. Listar processos (Windows)\n5. Listar janelas e títulos (Windows, sessão atual)\n6. Revogar acesso à pasta\n7. Ativar/usar controle Windows (mouse, teclado, programas)\n0. Parar AutoControl");
   let choice;
   try{choice=(await rl.question("Escolha: ")).trim();}catch(e){if(stopping)break;throw e;}
   try{
@@ -39,6 +39,26 @@ try{
     const yes=await rl.question(choice==="5"?"Os títulos das janelas podem conter informações pessoais. Digite LISTAR para mostrar localmente: ":"Listar nomes e IDs de processos localmente? Digite LISTAR: ");
     if(yes==="LISTAR"){const rows=await agent.inventory(choice==="4"?"processes":"windows",true);if(!stopping)console.table(rows);}
     else console.log("Cancelado.");
+   }else if(choice==="7"){
+    if(agent.status().mode!=="local-control"){
+     const answer=await rl.question("Ativar controle local de mouse, teclado e programas nesta sessão? Digite ATIVAR: ");
+     if(answer!=="ATIVAR"){console.log("Cancelado.");continue;}
+     await agent.enableControl(true);
+    }
+    while(!stopping&&agent.status().mode==="local-control"){
+     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 0. Desativar controle");
+     const op=(await rl.question("Escolha: ")).trim();let a;
+     if(op==="0"){await agent.disableControl();break;}
+     if(op==="1")a={kind:"position"};
+     else if(op==="2"){const xy=(await rl.question("Coordenadas x y: ")).trim().split(/\s+/).map(Number);if(xy.length!==2)throw Error("Informe x y");a={kind:"move",x:xy[0],y:xy[1]};}
+     else if(op==="3")a={kind:"click",button:(await rl.question("left/right/double: ")).trim()};
+     else if(op==="4")a={kind:"type",text:await rl.question("Texto simples (não digite senhas): ")};
+     else if(op==="5")a={kind:"key",keys:(await rl.question("Teclas separadas por + (ex. CTRL+S): ")).toUpperCase().split("+").map(s=>s.trim())};
+     else if(op==="6")a={kind:"open",path:clean(await rl.question("Caminho absoluto do executável .exe: "))};
+     else{console.log("Inválido.");continue;}
+     try{if(!["position","open"].includes(a.kind))console.log("Prepare a janela alvo. Segure F12 para cancelar.");const r=await agent.desktopAction(a);if(!stopping)console.log(a.kind==="position"?r:"Windows aceitou o pedido; confira o resultado.");}
+     catch(e){if(!stopping)console.error("Ação não concluída. Verifique os parâmetros, janela ativa ou cancelamento.");}
+    }
    }else if(choice==="6"){await agent.revoke();console.log("Acesso revogado.");}
    else console.log("Escolha inválida.");
   }catch(e){if(!stopping)console.error("Operação não concluída:",e.message);}

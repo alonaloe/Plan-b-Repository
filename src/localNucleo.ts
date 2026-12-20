@@ -101,7 +101,14 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     if (!isDesktop) return { text: "O AutoControl está disponível somente no Plan-B Desktop. Não consultei seu computador.", actions, changed: false };
     const r = await api.get<{history: string; windowsInventory: boolean; recent: {completed: number; blockedOrFailed: number; cancelled: number}}>( "/api/autocontrol/status");
     const history = r.history === "available" ? `No trecho recente do histórico: ${r.recent.completed} operações concluídas, ${r.recent.blockedOrFailed} bloqueadas ou com falha e ${r.recent.cancelled} canceladas.` : r.history === "empty" ? "Ainda não há histórico de operações." : "Histórico indisponível.";
-    return { text: `AutoControl local — somente leitura. ${history} ${r.windowsInventory ? "Para consultar contagens de processos ou janelas, use o painel AutoControl e confirme a operação." : "Inventário disponível somente no Windows."} A leitura de arquivos permanece no console, com autorização por sessão. Não posso confirmar se o console está aberto.`, actions: [{tool:"ler_diagnosticos", summary:"Resumo local do AutoControl consultado"}], changed:false };
+    return { text: `AutoControl local — somente leitura. ${history} ${r.windowsInventory ? "Para consultar contagens de processos ou janelas, use o painel AutoControl e confirme a operação." : "Inventário disponível somente no Windows."} O console AutoControl.cmd também oferece controle local de mouse, teclado e abertura de programas após ativação da sessão. Não posso confirmar se o console está aberto.`, actions: [{tool:"ler_diagnosticos", summary:"Resumo local do AutoControl consultado"}], changed:false };
+  }
+
+  const archiveQuery = raw.match(/^buscar conversa(?:s)?\s*:\s*(.+)$/i);
+  if (archiveQuery) {
+    if (!isDesktop) return { text: "A memória de conversas importadas está disponível no Desktop local.", actions, changed:false };
+    const items=await api.get<Array<{title:string;source:string}>>("/api/conversationArchives?q="+encodeURIComponent(archiveQuery[1].slice(0,200)));
+    return {text:items.length? "Conversas encontradas (abra Memória central para consultar o conteúdo):\n"+items.map(i=>i.title+" — "+i.source).join("\n"):"Nenhuma conversa importada corresponde à pesquisa.",actions:[{tool:"buscar",summary:"Arquivo de conversas consultado localmente"}],changed:false};
   }
 
   // abrir telas e mapas

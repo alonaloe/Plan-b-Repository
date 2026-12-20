@@ -1,7 +1,7 @@
 name: Plan-B Desktop Windows
 on:
   push:
-    branches: [chatgpt/desktop-001-local]
+    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
       - run: node desktop-release/Plan-B/desktop/diagnostic.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: Plan-B-Desktop-Windows-alpha1
+          name: Plan-B-Desktop-Windows-${{ github.sha }}
           path: desktop-release/
           retention-days: 30
+

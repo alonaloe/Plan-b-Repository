@@ -1,3 +1,4 @@
+import { createToolEvent } from "../src/nucleoEvents.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { and, asc, desc, eq, ilike, or, sql, sum } from "drizzle-orm";
 import { getStore } from "@netlify/blobs";
@@ -849,10 +850,17 @@ export async function runChat(job: Job, deadline: number) {
         st.tools = [...(st.tools ?? []), u.name];
         prog.touch();
         bumpUsage(`ferramenta:${u.name}`);
+        const before = ctx.actions.length;
+        const previousNav = ctx.nav.v;
+        job.events ??= [];
         try {
           const out = await runTool(u.name, u.input, ctx);
+          job.events.push(createToolEvent(job.events.length + 1, u.name, LABELS[u.name] ?? u.name, ctx.actions.slice(before), true, ctx.nav.v !== previousNav ? ctx.nav.v : undefined, out, u.input));
+          prog.touch();
           results.push({ type: "tool_result", tool_use_id: u.id, content: JSON.stringify(out ?? { ok: true }).slice(0, 16000) });
         } catch (err) {
+          job.events.push(createToolEvent(job.events.length + 1, u.name, LABELS[u.name] ?? u.name, [], false, undefined, undefined, undefined));
+          prog.touch();
           results.push({ type: "tool_result", tool_use_id: u.id, content: `Erro: ${(err as Error).message}`, is_error: true });
         }
       }
@@ -886,3 +894,4 @@ export async function createChat(job: Job, files: JobFile[]) {
   await db.insert(messages).values({ role: "user", content: job.input.text, meta: files.length ? { files: files.map((f) => ({ name: f.name, mime: f.mime })) } : {} });
   bumpUsage("nucleo:mensagem");
 }
+

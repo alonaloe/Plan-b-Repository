@@ -665,7 +665,7 @@ button.stat:hover { border-color: rgba(224, 164, 88, 0.35); transform: translate
 .teach .input { flex: 1; padding: 6px 10px; font-size: 13px; }
 .live { min-width: 220px; }
 .live-steps { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--teal); }
-.live-steps li::before { content: "✓ "; }
+.live-steps li::before { content: "· "; }
 .live-steps li.now { color: var(--accent-2); }
 .live-steps li.now::before { content: "◌ "; display: inline-block; animation: spin 1.2s linear infinite; }
 .thinking-row { display: flex; align-items: center; gap: 10px; }
@@ -752,3 +752,7 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
   .net-strip .seg { width: 100%; }
   .net-strip .seg button { flex: 1; justify-content: center; }
 }
+
+
+.live-events { list-style:none; padding:0; margin:8px 0 0; font-size:12.5px; color:var(--teal); display:grid; gap:4px; }
+.live-events .event-failed { color:var(--muted); }

@@ -298,7 +298,7 @@ export default function App() {
 
   const page = (() => {
     switch (nav.module) {
-      case "nucleo": return <Nucleo prefill={drawer ? undefined : prefill} onPrefillUsed={() => setPrefill(undefined)} />;
+      case "nucleo": return null;
       case "mapas": return <Mapas />;
       case "contatos": return <Contatos />;
       case "obrigacoes": return <Obrigacoes />;
@@ -350,8 +350,17 @@ export default function App() {
             <NetBadge compact />
             <button className="icon-btn" onClick={() => setPalette(true)} aria-label="Buscar"><Search size={19} /></button>
           </div>
-          <div className="page" key={nav.module}>
-            {page}
+          {nav.module !== "nucleo" && <div className="page" key={nav.module}>{page}</div>}
+          <div key="persistent-nucleo" className={nav.module === "nucleo" ? "page" : "nucleo-drawer"} style={nav.module !== "nucleo" && !drawer ? {display:"none"} : undefined}>
+            {nav.module !== "nucleo" && <header>
+              <Orb state="idle" size={20} offline={!net.online} />
+              <strong>{settings.assistantName || "Núcleo"}</strong>
+              <NetBadge compact />
+              <div className="spacer" />
+              <button className="icon-btn" onClick={() => { setDrawer(false); go({ module: "nucleo" }); }} title="Abrir em tela cheia"><ArrowRight size={16} /></button>
+              <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Fechar"><X size={17} /></button>
+            </header>}
+            <Nucleo key="chat" compact={nav.module !== "nucleo"} prefill={prefill} onPrefillUsed={() => setPrefill(undefined)} />
           </div>
         </main>
 
@@ -360,19 +369,6 @@ export default function App() {
             <Orb state="idle" size={30} offline={!net.online} />
             <span className={`fab-dot ${net.online ? "on" : "off"}`} />
           </button>
-        )}
-        {drawer && nav.module !== "nucleo" && (
-          <div className="nucleo-drawer">
-            <header>
-              <Orb state="idle" size={20} offline={!net.online} />
-              <strong>{settings.assistantName || "Núcleo"}</strong>
-              <NetBadge compact />
-              <div className="spacer" />
-              <button className="icon-btn" onClick={() => { setDrawer(false); go({ module: "nucleo" }); }} title="Abrir em tela cheia"><ArrowRight size={16} /></button>
-              <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Fechar"><X size={17} /></button>
-            </header>
-            <Nucleo compact prefill={prefill} onPrefillUsed={() => setPrefill(undefined)} />
-          </div>
         )}
 
         <nav className="bottom-nav">
@@ -400,3 +396,4 @@ export default function App() {
 export function Root() {
   return <ToastProvider><App /></ToastProvider>;
 }
+

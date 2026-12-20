@@ -7,6 +7,7 @@ import { useToast } from "../ui";
 import { useNet, ping, isDesktop } from "../net";
 import { Markdown } from "../md";
 import { localNucleo } from "../localNucleo";
+import { consumeToolEvents, validatedNav, type ToolEvent } from "../nucleoEvents";
 import { offlineChat } from "../offline";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking";
@@ -71,19 +72,22 @@ async function runInline(id: string): Promise<JobView> {
 export async function followJob(id: string, onUpdate: (j: JobView) => void): Promise<JobView> {
   fetch("/api/nucleo-run", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
   const started = Date.now();
-  let inline: Promise<JobView> | null = null;
+  let inline: Promise<void> | null = null;
+  let finished = false;
+  let newest = 0;
+  const publish = (j: JobView) => { if (!finished && j.updatedAt >= newest) { newest = j.updatedAt; onUpdate(j); } };
   for (;;) {
     await new Promise((r) => setTimeout(r, 700));
     let j: JobView;
-    try { j = await getJob(id); } catch (e) { if (Date.now() - started > 15 * 60_000) throw e; continue; }
-    onUpdate(j);
-    if (j.status === "done" || j.status === "error") return j;
+    try { j = await getJob(id); } catch (e) { if (Date.now() - started > 15 * 60_000) { finished = true; throw e; } continue; }
+    publish(j);
+    if (j.status === "done" || j.status === "error") { finished = true; return j; }
     // se a execução em segundo plano não começou, o Núcleo trabalha por aqui mesmo, em partes
     const stuck = (j.status === "queued" && Date.now() - started > 7000) || (j.status === "paused" && Date.now() - j.updatedAt > 3000);
     if (stuck && !inline) {
-      inline = runInline(id).then((x) => { onUpdate(x); return x; }).finally(() => { inline = null; });
+      inline = runInline(id).then(publish).catch(() => {}).finally(() => { inline = null; });
     }
-    if (Date.now() - started > 16 * 60_000) throw new Error("O Núcleo demorou demais para responder.");
+    if (Date.now() - started > 16 * 60_000) { finished = true; throw new Error("O Núcleo demorou demais para responder."); }
   }
 }
 
@@ -125,13 +129,18 @@ function Bubble({ m, onRate }: { m: Message; onRate: (m: Message, r: 1 | -1, com
 }
 
 export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: boolean; prefill?: string; onPrefillUsed?: () => void }) {
-  const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings } = useApp();
+  const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings, openNucleo } = useApp();
   const toast = useToast();
   const net = useNet();
   const [msgs, setMsgs] = useState<Message[] | null>(null);
   const [text, setText] = useState("");
   const [state, setState] = useState<OrbState>("idle");
   const [live, setLive] = useState<JobView | null>(null);
+  const [confirmed, setConfirmed] = useState<ToolEvent[]>([]);
+  const [followScreens, setFollowScreens] = useState(true);
+  const followRef = useRef(followScreens);
+  followRef.current = followScreens;
+  const sendLock = useRef(false);
   const [files, setFiles] = useState<Pending[]>([]);
   const [model, setModel] = useState<string>(() => localStorage.getItem("pb.modelo") ?? "");
   const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem("pb.voz") !== "0");
@@ -179,7 +188,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   function finish(reply: Message, navigate?: Nav | null, changed?: boolean) {
     setMsgs((m) => [...(m ?? []), reply]);
     if (changed) { bump(); reloadSpaces(); }
-    if (navigate) go(navigate);
+    if (navigate && followRef.current) { if (navRef.current.module === "nucleo" && navigate.module !== "nucleo") openNucleo(); go(navigate); }
     if (voiceOn && !isDesktop) {
       setState("speaking");
       speak(reply.content, () => {
@@ -199,7 +208,9 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
 
   async function send(raw: string) {
     const t = raw.trim();
-    if ((!t && !files.length) || state === "thinking") return;
+    if ((!t && !files.length) || sendLock.current || state === "thinking") return;
+    sendLock.current = true;
+    setConfirmed([]);
     const sending = files;
     setText("");
     setFiles([]);
@@ -224,19 +235,36 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         throw e;
       }
       setLive({ id: created.id, kind: "chat", status: "queued", steps: [], partial: "", thinking: "", updatedAt: Date.now() });
-      const job = await followJob(created.id, setLive);
+      let cursor = 0;
+      let lastNavigation = false;
+      const job = await followJob(created.id, (snapshot) => {
+        if (snapshot.id !== created.id) return;
+        setLive(snapshot);
+        const next = consumeToolEvents(snapshot.events, cursor);
+        cursor = next.cursor;
+        if (!next.events.length) return;
+        setConfirmed(prev => [...prev, ...next.events]);
+        if (next.events.some(e => e.refresh)) { bump(); reloadSpaces(); }
+        if (next.events.some(e => e.settingsChanged)) reloadSettings();
+        const target = next.events.filter(e => e.navigate).at(-1)?.navigate;
+        if (target && followRef.current) {
+          lastNavigation = true;
+          if (navRef.current.module === "nucleo" && target.module !== "nucleo") openNucleo();
+          go(target);
+        }
+      });
       setLive(null);
       if (job.status === "error") throw new Error(job.error ?? "O Núcleo não conseguiu terminar.");
       const r = job.result as { message: Message; navigate: Nav | null; changed: boolean; settingsChanged: boolean };
       if (r.settingsChanged) reloadSettings();
-      finish(r.message, r.navigate, r.changed);
+      finish(r.message, lastNavigation ? undefined : validatedNav(r.navigate), r.changed);
     } catch (e) {
       setLive(null);
       setState("idle");
       const msg = (e as Error).message;
       setMsgs((m) => [...(m ?? []), { id: -Date.now() - 1, role: "assistant", content: msg, actions: [], createdAt: new Date().toISOString() }]);
       toast(msg, "erro");
-    }
+    } finally { sendLock.current = false; }
   }
 
   async function rate(m: Message, rating: 1 | -1, comment?: string) {
@@ -265,9 +293,11 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     else startListening();
   }
   async function clear() {
+    if (sendLock.current) return toast("Aguarde a execução antes de limpar o histórico.", "erro");
     if (!confirm("Apagar o histórico da conversa com o Núcleo? A memória e as lições continuam.")) return;
     await api.del("/api/messages");
     offlineChat.clear();
+    setConfirmed([]);
     setMsgs([]);
   }
 
@@ -313,6 +343,10 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           </div>
         )}
         {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} />)}
+        {confirmed.length > 0 && <div className="bubble bubble-assistant" aria-live="polite">
+          <strong className="small">Ações da execução</strong>
+          <ul className="live-events">{confirmed.map(e => <li key={e.seq} className={e.status === "failed" ? "event-failed" : ""}>{e.status === "failed" ? "Falhou" : "Confirmado"} · {e.summary}</li>)}</ul>
+        </div>}
         {state === "thinking" && (
           <div className="bubble bubble-assistant live">
             {live && live.steps.length > 0 && (
@@ -333,6 +367,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         <div className="nucleo-status">
           <Orb state={state} size={18} offline={!net.online} />
           <span className="grow ellipsis">{status}</span>
+          <button className={`chip ${followScreens ? "chip-on" : ""}`} onClick={() => setFollowScreens(v => !v)} title="Permitir que o Núcleo navegue para o módulo relacionado">Acompanhar telas: {followScreens ? "sim" : "não"}</button>
           <button className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree((h) => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho">
             <Repeat size={13} /> {compact ? "" : "Conversa contínua"}
           </button>
@@ -372,4 +407,5 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     </div>
   );
 }
+
 

@@ -23,7 +23,7 @@ Data: 20/12/2026. Base examinada: main 6331267 (produção), OFF-001 752c8c4 (PR
 | R17 Arquitetura | React + Netlify/Postgres + Blobs/IA, SQLite opcional e ferramentas existentes. | Contrato de capacidades, barramento eventos, gateway de conectores, memória, AutoControl, orquestrador Autopilot, sincronização. Manter adaptadores cloud/local e evoluir em incrementos. |
 
 ## Dependências / fila de trabalho
-1. CORE-001: eventos de ferramenta e interface persistente (este PR); depois CORE-002: permissão específica, auditoria e prevenção de duplicatas/undo de mutações reversíveis, cenários de falha.
+1. CORE-001: eventos de ferramenta e interface persistente (este PR); depois CORE-002: modos por mensagem, auditoria por ferramenta, reversão de criações locais e bloqueio de repetição automática após envio online incerto. Continuam pendentes autenticação, autorização por usuário, idempotência transacional no servidor cloud, aprovação granular e undo de outras mutações.
 2. DESKTOP-002: pacote runtime/launcher, backup consistente e atualização com rollback. DEP-001: teste Windows físico desligando rede e mantendo dados.
 3. SEC-001: autenticação, autorização e isolamento antes de dados reais/integrações; SYNC-001: protocolo autenticado, IDs estáveis, tombstones, conflitos e idempotência.
 4. AUTO-001: agente Windows mínimo com ações somente leitura em pasta permitida, interrupção e relatório; ampliar após teste e consentimento.

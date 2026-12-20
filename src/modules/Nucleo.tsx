@@ -7,6 +7,7 @@ import { useToast } from "../ui";
 import { useNet, ping, isDesktop } from "../net";
 import { Markdown } from "../md";
 import { localNucleo } from "../localNucleo";
+import { parsePermission, type PermissionMode } from "../nucleoPermissions";
 import { consumeToolEvents, validatedNav, type ToolEvent } from "../nucleoEvents";
 import { offlineChat } from "../offline";
 
@@ -91,7 +92,8 @@ export async function followJob(id: string, onUpdate: (j: JobView) => void): Pro
   }
 }
 
-function Bubble({ m, onRate }: { m: Message; onRate: (m: Message, r: 1 | -1, comment?: string) => void }) {
+function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 | -1, comment?: string) => void; onUndo: (token: string) => Promise<void> }) {
+  const [undoing, setUndoing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [fix, setFix] = useState("");
   const [copied, setCopied] = useState(false);
@@ -109,6 +111,11 @@ function Bubble({ m, onRate }: { m: Message; onRate: (m: Message, r: 1 | -1, com
         <div className="bubble-foot">
           {m.meta?.offline ? <span className="muted"><WifiOff size={11} /> modo local</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
           <div className="spacer" />
+          {isDesktop && m.meta?.undoToken && (m.meta.undoDone ? <span className="muted small">Desfeito</span> : <button className="chip" disabled={undoing} onClick={async () => {
+            if (!confirm("Desfazer a criação deste registro local? A operação não altera sua conta bancária nem registros de terceiros.")) return;
+            setUndoing(true);
+            try { await onUndo(m.meta!.undoToken!); } finally { setUndoing(false); }
+          }}>Desfazer criação</button>)}
           <button className="icon-btn xs" title="Copiar" onClick={() => { navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>
           {m.id > 0 && !isDesktop && (
             <>
@@ -141,6 +148,9 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const followRef = useRef(followScreens);
   followRef.current = followScreens;
   const sendLock = useRef(false);
+  const [permission, setPermission] = useState<PermissionMode>("organizar");
+  const permissionRef = useRef(permission);
+  permissionRef.current = permission;
   const [files, setFiles] = useState<Pending[]>([]);
   const [model, setModel] = useState<string>(() => localStorage.getItem("pb.modelo") ?? "");
   const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem("pb.voz") !== "0");
@@ -198,18 +208,21 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     } else setState("idle");
   }
 
-  async function sendLocal(t: string) {
-    const r = await localNucleo(t, spaces);
+  async function sendLocal(t: string, selected: PermissionMode) {
+    const r = await localNucleo(t, spaces, selected);
     const now = new Date().toISOString();
-    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:true}},{role:"assistant",content:r.text,actions:r.actions,meta:{offline:true}}]});
+    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:true}},{role:"assistant",content:r.text,actions:r.actions,meta:{offline:true,undoToken:r.undoToken}}]});
     else { offlineChat.add({ role: "user", content: t, createdAt: now }); offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now }); }
-    finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta: { offline: true }, createdAt: now }, r.navigate, r.changed);
+    finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta: { offline: true, undoToken:r.undoToken }, createdAt: now }, r.navigate, r.changed);
   }
 
   async function send(raw: string) {
     const t = raw.trim();
     if ((!t && !files.length) || sendLock.current || state === "thinking") return;
+    const selected = permissionRef.current;
+    if (selected === "administrar" && !confirm("Autorizar esta mensagem a alterar configurações, lições e mini-apps? Exclusões automáticas continuam bloqueadas.")) return;
     sendLock.current = true;
+    if (selected === "administrar") { permissionRef.current = "organizar"; setPermission("organizar"); }
     setConfirmed([]);
     const sending = files;
     setText("");
@@ -221,17 +234,17 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     try {
       if (!net.online) {
         if (sending.length) toast("Sem internet os arquivos não podem ser analisados; enviei só o texto.", "erro");
-        await sendLocal(t);
+        await sendLocal(t, selected);
         return;
       }
       let created: { id: string };
       try {
         created = await api.post<{ id: string }>("/api/chat", {
           text: t, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, module: navRef.current.module, spaceId: navRef.current.spaceId,
-          model: model || undefined, files: sending.map(({ name, mime, data }) => ({ name, mime, data })),
+          permission: selected, model: model || undefined, files: sending.map(({ name, mime, data }) => ({ name, mime, data })),
         });
       } catch (e) {
-        if (e instanceof OfflineError) { await sendLocal(t); ping(); return; }
+        if (e instanceof OfflineError) { ping(); throw new Error("Não foi possível confirmar o envio online. Para evitar registros duplicados, não repeti o comando localmente. Verifique o histórico e os módulos antes de reenviar."); }
         throw e;
       }
       setLive({ id: created.id, kind: "chat", status: "queued", steps: [], partial: "", thinking: "", updatedAt: Date.now() });
@@ -265,6 +278,15 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
       setMsgs((m) => [...(m ?? []), { id: -Date.now() - 1, role: "assistant", content: msg, actions: [], createdAt: new Date().toISOString() }]);
       toast(msg, "erro");
     } finally { sendLock.current = false; }
+  }
+
+  async function undoLocal(token: string) {
+    if (!isDesktop) return;
+    try {
+      await api.post("/api/nucleo-local/undo",{token});
+      setMsgs(prev=>prev?.map(m=>m.meta?.undoToken===token?{...m,meta:{...m.meta,undoDone:true}}:m)??[]);
+      bump(); reloadSpaces(); toast("Criação desfeita no banco local.");
+    } catch(e) { toast((e as Error).message,"erro"); }
   }
 
   async function rate(m: Message, rating: 1 | -1, comment?: string) {
@@ -342,10 +364,10 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             ))}
           </div>
         )}
-        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} />)}
+        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} onUndo={undoLocal} />)}
         {confirmed.length > 0 && <div className="bubble bubble-assistant" aria-live="polite">
           <strong className="small">Ações da execução</strong>
-          <ul className="live-events">{confirmed.map(e => <li key={e.seq} className={e.status === "failed" ? "event-failed" : ""}>{e.status === "failed" ? "Falhou" : "Confirmado"} · {e.summary}</li>)}</ul>
+          <ul className="live-events">{confirmed.map(e => <li key={e.seq} className={e.status !== "confirmed" ? "event-failed" : ""}>{e.status === "blocked" ? "Bloqueado" : e.status === "failed" ? "Falhou" : "Confirmado"} · {e.summary}</li>)}</ul>
         </div>}
         {state === "thinking" && (
           <div className="bubble bubble-assistant live">
@@ -367,6 +389,13 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         <div className="nucleo-status">
           <Orb state={state} size={18} offline={!net.online} />
           <span className="grow ellipsis">{status}</span>
+          <label className="small" title="Define o que o Núcleo pode executar nesta mensagem; o histórico continua sendo registrado.">
+            Permissão: <select className="input" aria-label="Permissão desta mensagem" value={permission} disabled={state === "thinking"} onChange={e=>{const mode=parsePermission(e.target.value);if(mode){permissionRef.current=mode;setPermission(mode);}}}>
+              <option value="consulta">Consultar</option>
+              <option value="organizar">Organizar</option>
+              {net.online && <option value="administrar">Administrar (só esta mensagem)</option>}
+            </select>
+          </label>
           <button className={`chip ${followScreens ? "chip-on" : ""}`} onClick={() => setFollowScreens(v => !v)} title="Permitir que o Núcleo navegue para o módulo relacionado">Acompanhar telas: {followScreens ? "sim" : "não"}</button>
           <button className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree((h) => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho">
             <Repeat size={13} /> {compact ? "" : "Conversa contínua"}

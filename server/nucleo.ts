@@ -1,4 +1,5 @@
-import { createToolEvent } from "../src/nucleoEvents.js";
+import { canUseTool, denialReason, DEFAULT_PERMISSION, type PermissionMode } from "../src/nucleoPermissions.js";
+import { createToolEvent, blockedToolEvent } from "../src/nucleoEvents.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { and, asc, desc, eq, ilike, or, sql, sum } from "drizzle-orm";
 import { getStore } from "@netlify/blobs";
@@ -16,7 +17,7 @@ export type Action = { tool: string; summary: string };
 export type Nav = { module: string; spaceId?: number; panelId?: number; cardId?: number; appId?: number };
 export type Ctx = {
   tz: string; spaceId?: number; actions: Action[]; nav: { v?: Nav }; changed: { v: boolean };
-  files: JobFile[]; settingsChanged?: boolean;
+  files: JobFile[]; settingsChanged?: boolean; permission?: PermissionMode;
 };
 
 export const tools: Anthropic.Tool[] = [
@@ -364,6 +365,7 @@ const contactData = (i: any) => {
 };
 
 export async function runTool(name: string, input: any, ctx: Ctx): Promise<unknown> {
+  if (!canUseTool(ctx.permission ?? DEFAULT_PERMISSION, name)) throw new Error(denialReason(name));
   const act = (summary: string) => { ctx.actions.push({ tool: name, summary }); ctx.changed.v = true; };
   switch (name) {
     case "buscar": {
@@ -788,12 +790,13 @@ export async function runChat(job: Job, deadline: number) {
 
   const anthropic = new Anthropic();
   const system = await buildSystem(job.input.tz, cfg, { module: job.input.module, spaceId: job.input.spaceId });
-  const ctx: Ctx = { tz: job.input.tz, spaceId: job.input.spaceId, actions: st.actions, nav: { v: st.nav }, changed: { v: st.changed }, files, settingsChanged: st.settingsChanged };
+  const ctx: Ctx = { tz: job.input.tz, spaceId: job.input.spaceId, actions: st.actions, nav: { v: st.nav }, changed: { v: st.changed }, files, settingsChanged: st.settingsChanged, permission: job.input.permission ?? DEFAULT_PERMISSION };
+  system.push({type:"text",text:"Permissão desta execução: " + ctx.permission + ". Use somente as ferramentas disponibilizadas. Em Consulta, não altere registros do Plan-B; se uma ação não estiver disponível, explique a limitação e aguarde uma nova mensagem autorizada. Exclusões automáticas são sempre bloqueadas. Registros financeiros são anotações locais, não pagamentos bancários."});
   let extras = cfg.webSearch;
   let thinkingDisplay = true;
 
   const call = async (modelId: string, effort: string) => {
-    const allTools: any[] = [...tools];
+    const allTools: any[] = tools.filter(t => canUseTool(ctx.permission, t.name));
     if (extras) allTools.push({ type: "web_search_20260318", name: "web_search", max_uses: 5, user_location: { type: "approximate", timezone: job.input.tz } });
     const params: any = { model: modelId, max_tokens: 16000, system, tools: allTools, messages: st.convo, output_config: { effort } };
     if (thinkingDisplay) params.thinking = { type: "adaptive", display: "summarized" };
@@ -853,13 +856,22 @@ export async function runChat(job: Job, deadline: number) {
         const before = ctx.actions.length;
         const previousNav = ctx.nav.v;
         job.events ??= [];
+        if (!canUseTool(ctx.permission, u.name)) {
+          job.events.push(blockedToolEvent(job.events.length + 1, u.name, LABELS[u.name] ?? "Ferramenta"));
+          await log("aviso", "permissões do Núcleo", "Ferramenta bloqueada", JSON.stringify({jobId:job.id, tool:u.name, permission:ctx.permission, result:"blocked"}));
+          prog.touch();
+          results.push({type:"tool_result",tool_use_id:u.id,content:denialReason(u.name),is_error:true});
+          continue;
+        }
         try {
           const out = await runTool(u.name, u.input, ctx);
           job.events.push(createToolEvent(job.events.length + 1, u.name, LABELS[u.name] ?? u.name, ctx.actions.slice(before), true, ctx.nav.v !== previousNav ? ctx.nav.v : undefined, out, u.input));
+          await log("info", "ações do Núcleo", "Ferramenta concluída", JSON.stringify({jobId:job.id, tool:u.name, permission:ctx.permission, result:"confirmed"}));
           prog.touch();
           results.push({ type: "tool_result", tool_use_id: u.id, content: JSON.stringify(out ?? { ok: true }).slice(0, 16000) });
         } catch (err) {
           job.events.push(createToolEvent(job.events.length + 1, u.name, LABELS[u.name] ?? u.name, [], false, undefined, undefined, undefined));
+          await log("aviso", "ações do Núcleo", "Ferramenta falhou", JSON.stringify({jobId:job.id, tool:u.name, permission:ctx.permission, result:"failed"}));
           prog.touch();
           results.push({ type: "tool_result", tool_use_id: u.id, content: `Erro: ${(err as Error).message}`, is_error: true });
         }

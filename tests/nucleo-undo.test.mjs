@@ -1,0 +1,51 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {startDesktop} from "../desktop/server.mjs";
+test("Núcleo Desktop: permissão, criação rastreada, reversão persistente e proteção de dependências",async()=>{
+ const folder=mkdtempSync(join(tmpdir(),"pb-undo-"));const distDir=join(folder,"dist"),dataDir=join(folder,"dados");
+ mkdirSync(distDir);writeFileSync(join(distDir,"index.html"),"<html><head></head></html>");
+ let run;
+ try{
+ run=await startDesktop({distDir,dataDir,port:0});
+ const call=async(path,method="GET",body,expected=200)=>{
+ const r=await fetch(run.url+path,{method,headers:{origin:run.url,...(body?{"content-type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});assert.equal(r.status,expected,await r.clone().text());return r.json();};
+ const space=(await call("/api/spaces"))[0].id;
+ const make=(kind,data,expected=201,permission="organizar")=>call("/api/nucleo-local/record","POST",{kind,data,permission},expected);
+ const undo=(token,expected=200)=>call("/api/nucleo-local/undo","POST",{token},expected);
+ const cardData={spaceId:space,title:"Tarefa teste",type:"tarefa"};
+ const baseline=(await call("/api/cards")).length;
+ await make("cards",cardData,403,"consulta");
+ await make("cards",cardData,400,"bad");
+ await make("spaces",{name:"Bloqueado"},400);
+ assert.equal((await call("/api/cards")).length,baseline);
+ const card=await make("cards",cardData);
+ await call("/api/messages","POST",{items:[{role:"assistant",content:"Criado",meta:{undoToken:card.undoToken}}]},201);
+ assert.equal((await call("/api/cards/"+card.record.id)).title,"Tarefa teste");
+ const exported=await call("/api/export");assert.ok(!JSON.stringify(exported).includes(card.undoToken));
+ const transaction=await make("transactions",{kind:"entrada",amountCents:123,description:"Fictícia"});
+ const work=await make("work",{hours:2,rateCents:1000});
+ await run.close();run=null;run=await startDesktop({distDir,dataDir,port:0});
+ await undo(card.undoToken);await call("/api/cards/"+card.record.id,"GET",undefined,404);
+ await undo(card.undoToken,409);
+ assert.equal((await call("/api/messages"))[0].meta.undoDone,true);
+ await undo(transaction.undoToken);assert.equal((await call("/api/overview")).balanceCents,0);
+ await undo(work.undoToken);assert.equal((await call("/api/overview")).workHours,0);
+ const changed=await make("cards",cardData);
+ await call("/api/cards/"+changed.record.id,"PATCH",{title:"Editado"});
+ await undo(changed.undoToken,409);assert.equal((await call("/api/cards/"+changed.record.id)).title,"Editado");
+ const linked=await make("cards",cardData);
+ await call("/api/links","POST",{fromId:linked.record.id,toId:changed.record.id},201);
+ await undo(linked.undoToken,409);
+ const attached=await make("cards",cardData);
+ const upload=await fetch(run.url+"/api/files?card="+attached.record.id,{method:"POST",headers:{origin:run.url,"content-type":"text/plain","x-file-name":"a.txt"},body:"teste"});
+ assert.equal(upload.status,201);await undo(attached.undoToken,409);
+ const called=await make("cards",cardData);await call("/api/calls","POST",{cardId:called.record.id,number:"000"},201);await undo(called.undoToken,409);
+ const ordinary=await call("/api/cards","POST",cardData,201);
+ await undo("00000000-0000-0000-0000-000000000000",404);
+ assert.equal((await call("/api/cards/"+ordinary.id)).id,ordinary.id);
+ const logs=await call("/api/logs");assert.ok(logs.some(l=>l.message==="Criação local desfeita pelo usuário"));
+ }finally{if(run)await run.close();rmSync(folder,{recursive:true,force:true});}
+});

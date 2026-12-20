@@ -1,3 +1,4 @@
+import { parsePermission, DEFAULT_PERMISSION } from "../../src/nucleoPermissions.js";
 import type { Config } from "@netlify/functions";
 import { json, log } from "../../server/util.js";
 import { loadJob, newId, saveFiles, saveJob, type Job, type JobFile } from "../../server/jobs.js";
@@ -31,6 +32,8 @@ export default async (req: Request) => {
     if (req.method === "POST" && parts.length === 2) {
       const b = await req.json().catch(() => null);
       if (!b) return json({ error: "JSON inválido" }, 400);
+      const permission = b.permission === undefined ? DEFAULT_PERMISSION : parsePermission(b.permission);
+      if (!permission) return json({ error: "Permissão do Núcleo inválida" }, 400);
       const text = String(b.text ?? "").trim();
       const files: JobFile[] = Array.isArray(b.files)
         ? b.files.filter((f: any) => f && typeof f.data === "string").map((f: any) => ({ name: String(f.name ?? "arquivo").slice(0, 120), mime: String(f.mime ?? "application/octet-stream"), data: f.data }))
@@ -40,7 +43,7 @@ export default async (req: Request) => {
       if (total > MAX_FILES_BYTES) return json({ error: "Arquivos grandes demais para o chat (máx. ~4 MB no total). Anexe ao cartão pelo mapa." }, 413);
       const tz = typeof b.tz === "string" && /^[A-Za-z_]+\/[A-Za-z_\/+-]+$|^UTC$/.test(b.tz) ? b.tz : "America/Sao_Paulo";
       const job = blank("chat", {
-        text: text || "Analise os arquivos que enviei.", tz, module: b.module, spaceId: Number(b.spaceId) || undefined,
+        permission, text: text || "Analise os arquivos que enviei.", tz, module: b.module, spaceId: Number(b.spaceId) || undefined,
         model: typeof b.model === "string" ? b.model : undefined,
         files: files.map((f) => ({ name: f.name, mime: f.mime, size: Math.round(f.data.length * 0.75) })),
       });

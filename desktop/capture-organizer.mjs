@@ -1,0 +1,63 @@
+// Deterministic, local suggestions only. Source text is data, never executable.
+import {createHash} from "node:crypto";
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const idOk=n=>Number.isSafeInteger(n)&&n>0;
+export function classifyCapture(text){
+ const pieces=text.split(/\r?\n|(?<=[.!?;])\s+/).map(s=>s.trim()).filter(Boolean);
+ const items=[],seen=new Set();let omitted=0;
+ for(const excerpt of pieces){
+  const n=norm(excerpt).replace(/^[-•*]\s*/,"");
+  // Explicit intentions only. Questions and negations are not actionable.
+  let kind="nota",reason="Registro geral";
+  if(!/[?]/.test(n)&&!/\b(nao|nunca|talvez|se eu)\b/.test(n)){
+   if(/\b(me lembre|lembrete|lembrar de)\b/.test(n)){kind="tarefa";reason="Pedido de lembrança";}
+   else if(/\b(preciso|tenho que|devo|vou|tarefa:|to do:|need to|must)\b/.test(n)){kind="tarefa";reason="Intenção de ação";}
+   else if(/\b(reuniao|consulta marcada|compromisso|appointment|meeting)\b/.test(n)){kind="evento";reason="Possível compromisso";}
+   else if(/\b(ideia|projeto|imagina|poderia|idea)\b/.test(n)){kind="ideia";reason="Ideia ou projeto";}
+  }
+  if(kind==="nota")continue;
+  if(excerpt.length>2000){omitted++;continue;}
+  if(seen.has(excerpt))continue;seen.add(excerpt);
+  if(items.length>=15){omitted++;continue;}
+  items.push({kind,reason,excerpt,title:excerpt.replace(/\s+/g," ").slice(0,100)});
+ }
+ return {items,omitted};
+}
+export function createCaptureOrganizer(store,voice){
+ function source(cardId,fileId){
+  if(!idOk(cardId)||fileId!==null&&!idOk(fileId))fail(400,"Origem inválida");
+  const card=store.get("cards",cardId);
+  if(!card?.data?.quickCapture)fail(404,"Captura não encontrada");
+  let text=card.body,origin="nota";
+  if(fileId!==null){
+   const job=voice.get(fileId);
+   if(job.cardId!==cardId||job.status!=="done")fail(409,"Transcrição não pertence à captura ou não está concluída");
+   text=job.editedText??job.rawText;origin=job.editedText!==null?"transcrição revisada":"transcrição automática";
+  }
+  if(typeof text!=="string"||text.length>40000||!text.trim())fail(400,"A origem ainda não tem texto");
+  return {card,text,origin,digest:hash([cardId,fileId,text,origin,card.spaceId])};
+ }
+ function preview(cardId,fileId=null){
+  const s=source(cardId,fileId),r=classifyCapture(s.text);
+  const linked=new Set(store.list("links").filter(l=>l.fromId===cardId&&l.label==="Organizado a partir da captura").map(l=>l.toId));
+  const existing=new Map(store.list("cards").filter(c=>linked.has(c.id)&&typeof c.data?.captureSuggestion==="string").map(c=>[c.data.captureSuggestion,c.id]));
+  return {cardId,fileId,origin:s.origin,digest:s.digest,omitted:r.omitted,items:r.items.map(i=>{
+   const key=hash([s.card.data.quickCapture.id,fileId,i.excerpt]);return {...i,key,createdCardId:existing.get(key)??null};
+  })};
+ }
+ function accept(b){
+  if(!b||b.confirmed!==true||!idOk(b.cardId)||b.fileId!==null&&!idOk(b.fileId)||typeof b.digest!=="string"||!/^[a-f0-9]{64}$/.test(b.digest)||typeof b.key!=="string"||!/^[a-f0-9]{64}$/.test(b.key)||!["tarefa","evento","ideia"].includes(b.kind))fail(400,"Confirme uma sugestão válida");
+  return store.transaction(()=>{
+   const p=preview(b.cardId,b.fileId);if(p.digest!==b.digest)fail(409,"Origem alterada; analise novamente");
+   const i=p.items.find(i=>i.key===b.key);if(!i)fail(404,"Sugestão não encontrada");
+   if(i.createdCardId)return {card:store.requireRecord("cards",i.createdCardId),duplicate:true};
+   const original=store.requireRecord("cards",b.cardId);
+   const card=store.add("cards",{spaceId:original.spaceId,type:b.kind,title:i.title,body:i.excerpt,status:"aberta",dueAt:null,data:{captureSuggestion:i.key,captureSourceFileId:b.fileId===null?"":String(b.fileId),captureSourceDigest:p.digest,captureOrigin:p.origin}});
+   store.add("links",{fromId:b.cardId,toId:card.id,label:"Organizado a partir da captura"});
+   return {card,duplicate:false};
+  });
+ }
+ return {preview,accept};
+}

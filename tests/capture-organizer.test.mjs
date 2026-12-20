@@ -1,0 +1,60 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,mkdir,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {randomUUID} from "node:crypto";
+import {startDesktop} from "../desktop/server.mjs";
+import {classifyCapture} from "../desktop/capture-organizer.mjs";
+test("Organizador local: intenções explícitas, texto literal, perguntas e negações, limites",()=>{
+ const input="Preciso ligar para o gerente. Ideia: criar uma horta. Reunião com equipe. Me lembre de comprar pão. Não preciso ligar. Será que vou sair? Informação geral.";
+ const r=classifyCapture(input);
+ assert.deepEqual(r.items.map(i=>i.kind),["tarefa","ideia","evento","tarefa"]);
+ assert.equal(r.items[0].excerpt,"Preciso ligar para o gerente.");
+ assert.equal(classifyCapture("Vou comprar pão. Vou comprar pão.").items.length,1);
+ assert.equal(classifyCapture(Array.from({length:18},(_,i)=>"Preciso testar "+i+".").join(" ")).omitted,3);
+ assert.equal(classifyCapture("Preciso "+ "x".repeat(2000)).omitted,1);
+});
+test("HTTP SQLite: sugestões sem escrita, confirmação, integridade, deduplicação e reinício",async()=>{
+ const d=await mkdtemp(join(tmpdir(),"pb-organizer-"));let run;
+ try{
+  const distDir=join(d,"dist"),dataDir=join(d,"data");await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html><head></head></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0});run=await start();
+  const call=async(path,method="GET",b,status=200,site="same-origin")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"sec-fetch-site":site,...(b?{"content-type":"application/json"}:{})},body:b?JSON.stringify(b):undefined});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const text="Preciso comprar ferramentas. Ideia: projeto solar.";
+  const {card}=await call("/api/quick-capture","POST",{captureId:randomUUID(),category:"Trabalho",text},201);
+  const path="/api/capture-organizer/",args={cardId:card.id,fileId:null};
+  const p=await call(path+"preview","POST",args);assert.equal(p.items.length,2);
+  assert.equal((await call("/api/cards")).length,1);
+  const b={...args,key:p.items[0].key,digest:p.digest,kind:"tarefa",confirmed:true};
+  await call(path+"accept","POST",{...b,confirmed:false},400);
+  await call(path+"accept","POST",{...b,kind:"shell"},400);
+  await call(path+"accept","POST",b,403,"cross-site");
+  await call(path+"accept","POST",{...b,key:"0".repeat(64)},404);
+  const result=await call(path+"accept","POST",b,201);
+  assert.equal(result.card.body,p.items[0].excerpt);assert.equal(result.card.dueAt,null);assert.equal(result.card.spaceId,card.spaceId);
+  assert.equal((await call(path+"accept","POST",b)).card.id,result.card.id);
+  assert.equal((await call("/api/cards/"+card.id)).body,text);
+  assert.equal((await call("/api/cards/"+card.id)).links[0].other.id,result.card.id);
+  await run.close();run=await start();
+  assert.equal((await call(path+"preview","POST",args)).items[0].createdCardId,result.card.id);
+  await call("/api/cards/"+card.id,"PATCH",{body:"Vou revisar o projeto."});
+  await call(path+"accept","POST",b,409);
+  assert.equal((await call("/api/cards")).length,2);
+  await call("/api/cards/"+card.id,"DELETE");
+  await call(path+"preview","POST",args,404);
+  assert.equal((await call("/api/cards/"+result.card.id)).body,result.card.body);
+ }finally{if(run)await run.close();await rm(d,{recursive:true,force:true});}
+});
+test("Transcrição revisada prevalece; sugestão obsoleta não cria cartões",async()=>{
+ const {createCaptureOrganizer}=await import("../desktop/capture-organizer.mjs");
+ const card={id:1,spaceId:2,body:"Minha nota",data:{quickCapture:{id:"test"}}};
+ let job={fileId:3,cardId:1,status:"done",rawText:"Preciso comprar serra.",editedText:null};
+ const store={get:()=>card,list:()=>[],transaction:fn=>fn(),add:()=>assert.fail("Não deve criar")};
+ const o=createCaptureOrganizer(store,{get:()=>job});
+ const p=o.preview(1,3);assert.equal(p.origin,"transcrição automática");assert.equal(p.items.length,1);
+ job={...job,editedText:"Ideia: criar uma oficina."};
+ assert.equal(o.preview(1,3).origin,"transcrição revisada");
+ assert.throws(()=>o.accept({cardId:1,fileId:3,digest:p.digest,key:p.items[0].key,kind:"tarefa",confirmed:true}),e=>e.status===409);
+ job={...job,cardId:8};assert.throws(()=>o.preview(1,3),e=>e.status===409);
+});

@@ -58,3 +58,6 @@ Página móvel isolada via ponte localhost 4190 (desativada por padrão), paream
 
 ## VOICE-001 — Alpha 17
 Adaptador Whisper.cpp CPU/FFmpeg local, fila de transcrição SQLite opcional, revisão sem substituir original, busca literal no Núcleo, prioridade de recursos compartilhada com Autopilot/Ollama. Instalação manual de binários/modelo ainda exigida; FFmpeg real comprovado, Whisper simulado em testes. Próximos: instalação verificável do motor, avaliação no Windows real, organização sugerida em tarefas/ideias e chat móvel autenticado. Ver VOICE-001.md.
+
+## CAPTURE-003 — Alpha 18
+Organizador offline de capturas e transcrições. Regras determinísticas, prévia sem escrita, confirmação por cartão, trecho literal e vínculo para mapa de origem, deduplicação e validação de versão da fonte. Sem datas/alertas presumidos, sem IA generativa, sem execução de comandos do texto. Ver docs/CAPTURE-003.md.

@@ -1,3 +1,4 @@
+import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.17";
+const VERSION = "2.1-desktop-alpha.18";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -359,6 +360,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort});
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
   const voice=createVoiceJobs({store:s,engine:voiceEngine??createLocalVoice({dataDir:resolve(dataDir)}),pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
+  const organizer=createCaptureOrganizer(s,voice);
   const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();voice.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
@@ -385,6 +387,13 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="capture-organizer"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de organização inválida");
+        const b=await jsonBody(req);
+        if(parts[2]==="preview")return json(res,organizer.preview(b?.cardId,b?.fileId??null));
+        if(parts[2]==="accept"){const r=organizer.accept(b);return json(res,r,r.duplicate?200:201);}
+        fail(404,"Operação inválida");
+      }
       if(kind==="voice"){
         const operation=parts[2];
         if(parts.length!==3)fail(404,"Operação de voz inválida");

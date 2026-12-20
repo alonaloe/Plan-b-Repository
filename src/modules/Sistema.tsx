@@ -4,7 +4,8 @@ import { api, type Improvement, type JobView, type Lesson, type LogEntry, type M
 import { MODEL_LABEL, useApp } from "../store";
 import { Field, PageHead, fmtDate, useData, useToast } from "../ui";
 import { speak } from "../voice";
-import { canInstall, install, isInstalled } from "../pwa";
+import { canInstall, install, isInstalled, registerSW } from "../pwa";
+import { prepareOfflineData } from "../prepareOffline";
 import { downloadDesktop, productionUrl } from "../desktop";
 import { useNet } from "../net";
 import { onOutbox, syncOutbox } from "../offline";
@@ -237,6 +238,19 @@ export default function Sistema() {
   const [open, setOpen] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [, force] = useState(0);
+  const net = useNet();
+  const [preparing, setPreparing] = useState(false);
+  const [offlineStatus, setOfflineStatus] = useState("");
+  async function prepareOffline() {
+    setPreparing(true);
+    setOfflineStatus("Verificando arquivos do programa…");
+    try {
+      if (!await registerSW()) throw new Error("Cache do programa ainda não ativo. Abra novamente com internet.");
+      const r = await prepareOfflineData((n, total) => setOfflineStatus(`Guardando dados: ${n}/${total}`));
+      setOfflineStatus(r.done === r.total ? `Cópia de leituras preparada (${r.done}). Desconecte a internet e teste reabrir o programa. Anexos continuam na nuvem.` : `Cópia parcial: ${r.done}/${r.total}. Mantenha a internet e tente novamente.`);
+    } catch (e) { setOfflineStatus((e as Error).message); }
+    finally { setPreparing(false); }
+  }
 
   async function addMemory(e: React.FormEvent) {
     e.preventDefault();
@@ -306,6 +320,10 @@ export default function Sistema() {
               <button className="btn btn-accent" onClick={() => downloadDesktop().catch((e) => toast((e as Error).message, "erro"))}><Download size={15} /> Baixar pasta (.zip)</button>
             </div>
             <p className="muted xs">Abre: <span className="mono">{productionUrl()}</span> · Na primeira abertura, entre na sua conta Netlify dentro da janela.</p>
+            <div className="kicker" style={{ marginTop: 14 }}>Preparar para uso offline</div>
+            <p className="muted small">Guarde os dados dos módulos neste aparelho antes de desconectar. O Núcleo offline usa comandos locais; os modelos online precisam de internet.</p>
+            <button className="btn btn-ghost" disabled={preparing || !net.online} onClick={prepareOffline}><Download size={15} /> {preparing ? "Preparando…" : "Preparar cópia offline"}</button>
+            {offlineStatus && <p role="status" className="muted small">{offlineStatus}</p>}
             <div className="kicker" style={{ marginTop: 14 }}>Ou instale direto pelo navegador</div>
             {isInstalled() ? <p className="ok-text"><CheckCircle2 size={14} /> Você está usando o Plan-B instalado, em janela própria.</p> : canInstall() ? (
               <button className="btn btn-accent" onClick={async () => { await install(); force((n) => n + 1); }}><MonitorDown size={15} /> Instalar o Plan-B neste dispositivo</button>

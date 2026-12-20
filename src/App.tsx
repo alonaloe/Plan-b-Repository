@@ -93,7 +93,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
       set(3, { state: "ok", info: voiceSupported() ? "voz pronta" : "voz indisponível neste navegador" });
       set(4, { state: "run" });
       const sw = await registerSW();
-      set(4, { state: "ok", info: sw ? "atualização automática ativa" : "modo navegador" });
+      set(4, { state: "ok", info: sw ? "cache do programa ativo" : "cache ainda não confirmado" });
       await pause(260);
       sessionStorage.setItem("pb.booted", "1");
       setLeaving(true);
@@ -218,6 +218,7 @@ export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const net = useNet();
   const toast = useToast();
+  const bootReady = useCallback((s: Space[]) => { setSpaces(s); setBooted(true); }, []);
 
   const reloadSettings = useCallback(() => { api.get<Cfg>("/api/settings").then((c) => setSettings({ ...DEFAULT_SETTINGS, ...c })).catch(() => {}); }, []);
   const saveSettings = useCallback(async (patch: Partial<Cfg>) => {
@@ -293,7 +294,7 @@ export default function App() {
   const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings]);
   const visible = MODULES.filter((m) => m.id === "central" || m.id === "nucleo" || m.id === "sistema" || !settings.hiddenModules.includes(m.id));
 
-  if (!booted) return <Boot onReady={(s) => { setSpaces(s); setBooted(true); }} />;
+  if (!booted) return <Boot onReady={bootReady} />;
 
   const page = (() => {
     switch (nav.module) {

@@ -60,7 +60,7 @@ export async function windowsInventory(kind,signal){
  if(!Object.hasOwn(scripts,kind))throw Error("Inventário inválido");
  signal?.throwIfAborted();
  const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
- const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-Command",scripts[kind]],{windowsHide:true,timeout:8000,maxBuffer:256*1024,signal,encoding:"utf8"});
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-Command",scripts[kind]],{windowsHide:true,timeout:25000,maxBuffer:256*1024,signal,encoding:"utf8"});
  const raw=JSON.parse(stdout.trim());
  if(!Array.isArray(raw))throw Error("Resposta inesperada do Windows");
  return raw.slice(0,kind==="windows"?100:200).filter(r=>Number.isInteger(r.Id)&&r.Id>=0&&typeof r.ProcessName==="string").map(r=>({

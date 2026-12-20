@@ -46,3 +46,5 @@ O `netlify dev` emula as Functions, o banco, os Blobs e o AI Gateway localmente.
 ## Publicação
 
 Cada alteração na branch `main` é publicada automaticamente pelo Netlify (`npm run build`, pasta `dist`). As migrações do banco são aplicadas no deploy.
+
+O GitHub Actions também executa `npm ci`, `npm run typecheck` e `npm run build` em cada pull request para `main` e em cada push para `main`. O deploy completo continua no Netlify porque as funções, o banco de dados, os Blobs e o AI Gateway dependem dos serviços da Netlify.

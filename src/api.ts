@@ -136,8 +136,10 @@ export type Settings = {
   hiddenModules: string[]; model: "maximo" | "equilibrado" | "rapido"; webSearch: boolean; autoEvolve: boolean;
   lastEvolution?: { at: string; summary: string; counts?: Record<string, number> };
 };
+import type { ToolEvent } from "./nucleoEvents";
 export type JobView = {
   id: string; kind: "chat" | "evolve"; status: "queued" | "running" | "paused" | "done" | "error";
+  events?: ToolEvent[];
   steps: Array<{ label: string; at: number }>; partial: string; thinking: string; model?: string;
   result?: any; error?: string; updatedAt: number;
 };
@@ -148,3 +150,4 @@ export type Overview = {
   balanceCents: number; incomeCents: number; expenseCents: number;
   workHours: number; workOwedCents: number; overdue: number; today: number;
 };
+

@@ -1,3 +1,4 @@
+import type { ToolEvent } from "../src/nucleoEvents.js";
 import { getStore } from "@netlify/blobs";
 
 /** Uma execução do Núcleo (conversa ou evolução). Fica no Netlify Blobs para o navegador acompanhar ao vivo. */
@@ -9,6 +10,7 @@ export type Job = {
   status: "queued" | "running" | "paused" | "done" | "error";
   input: { text: string; tz: string; module?: string; spaceId?: number; model?: string; files?: Array<{ name: string; mime: string; size: number }> };
   steps: Step[];
+  events?: ToolEvent[];
   partial: string;
   thinking: string;
   model?: string;
@@ -79,3 +81,4 @@ export function progressWriter(job: Job, everyMs = 650) {
     },
   };
 }
+

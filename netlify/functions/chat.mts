@@ -16,7 +16,7 @@ import { evolve } from "../../server/evolve.js";
 const MAX_FILES_BYTES = 4_300_000;
 
 function publicJob(j: Job) {
-  return { id: j.id, kind: j.kind, status: j.status, steps: j.steps, partial: j.partial, thinking: j.thinking, model: j.model, result: j.result, error: j.error, updatedAt: j.updatedAt };
+  return { id: j.id, kind: j.kind, status: j.status, steps: j.steps, events: j.events ?? [], partial: j.partial, thinking: j.thinking, model: j.model, result: j.result, error: j.error, updatedAt: j.updatedAt };
 }
 
 function blank(kind: Job["kind"], input: Job["input"]): Job {
@@ -85,3 +85,4 @@ export default async (req: Request) => {
 };
 
 export const config: Config = { path: ["/api/chat", "/api/chat/*"] };
+

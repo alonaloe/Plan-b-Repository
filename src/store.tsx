@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { Settings, Space } from "./api";
 
-export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "musica" | "paineis" | "apps" | "sistema";
+export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "mamon" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "musica" | "paineis" | "apps" | "sistema";
 export type Nav = { module: ModuleId; spaceId?: number; panelId?: number; cardId?: number; appId?: number };
 
 export type AppState = {

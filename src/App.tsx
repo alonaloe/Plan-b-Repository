@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car } from "lucide-react";
+import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie } from "lucide-react";
 import { api, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
 import { CARD_TYPES, PANEL_ICONS, ToastProvider, useData, useToast } from "./ui";
@@ -11,6 +11,7 @@ import { onOutbox, syncOfflineChat, syncOutbox } from "./offline";
 /* Todos os módulos no mesmo pacote: depois de aberto uma vez, o Plan-B inteiro funciona sem internet. */
 import Central from "./modules/Central";
 import Mapas from "./modules/Mapas";
+import Mamon from "./modules/Mamon";
 import Veiculos from "./modules/Veiculos";
 import Geografia from "./modules/Geografia";
 import Contatos from "./modules/Contatos";
@@ -26,7 +27,7 @@ const MODULES: Array<{ id: ModuleId; label: string; icon: typeof Network; mobile
   { id: "central", label: "Central", icon: LayoutDashboard, mobile: true },
   { id: "nucleo", label: "Núcleo", icon: Sparkles, mobile: true },
   { id: "mapas", label: "Mapas", icon: Network, mobile: true },
-  ...(isDesktop ? [{id:"geografia" as const,label:"Geografia e Google",icon:MapPin},{id:"veiculos" as const,label:"Veículos e seguros",icon:Car}] : []),
+  ...(isDesktop ? [{id:"geografia" as const,label:"Geografia e Google",icon:MapPin},{id:"veiculos" as const,label:"Veículos e seguros",icon:Car},{id:"mamon" as const,label:"Mamon",icon:ChartPie}] : []),
   { id: "contatos", label: "Contatos", icon: Phone, mobile: true },
   { id: "obrigacoes", label: "Obrigações", icon: ListChecks },
   { id: "financas", label: "Finanças", icon: Wallet },
@@ -303,6 +304,7 @@ export default function App() {
     switch (nav.module) {
       case "nucleo": return null;
       case "mapas": return <Mapas />;
+      case "mamon": return isDesktop ? <Mamon /> : <Central />;
       case "veiculos": return isDesktop ? <Veiculos /> : <Central />;
       case "geografia": return isDesktop ? <Geografia /> : <Central />;
       case "contatos": return <Contatos />;

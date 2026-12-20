@@ -40,3 +40,6 @@ Integração Google Agenda Desktop por OAuth com PKCE e escopo calendar.events.r
 
 ## VEH-001 — Alpha 11
 Garagem, manutenção, documentos, apólices e anúncios manuais com comparação por moeda e vencimentos, vínculos com cartões/anexos, mapa geográfico e lançamentos existentes. Persistência e restauração SQLite/JSON com referências remapeadas. Sem integração direta com Marketplace/seguradoras, cotações ou transações automáticas; teste físico pendente. Ver VEH-001.md.
+
+## MAMON-001 — Alpha 12
+Leitura integral do relatório SoFi de 18/12/2026 e conversa compartilhada; requisitos consolidados em MAMON-001.md. Mamon Desktop: patrimônio manual por moeda, catálogo 40 itens, observações de taxas datadas com elegibilidade, simulador de cenários, fonte e validade, exemplos históricos separados; não executa operações. Pendentes extratos, conciliação, cotações, risco e integração autorizada. Teste físico pendente.

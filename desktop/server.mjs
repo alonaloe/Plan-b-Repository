@@ -1,4 +1,5 @@
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
+import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay} from "./mamon-bridge.mjs";
 import { createGoogleCalendar } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.12";
+const VERSION = "2.1-desktop-alpha.13";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -27,6 +28,7 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0},
   financeAccounts: {name:"",provider:"",kind:"ativo",currency:"USD",balanceCents:0,asOf:"",notes:""},
   rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
   vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null},
@@ -146,6 +148,11 @@ function createStore(dataDir) {
   const meta = key => { const r=db.prepare("SELECT value FROM meta WHERE key=?").get(key);return r?JSON.parse(r.value):undefined; };
   const setMeta = (key,value) => db.prepare("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key,JSON.stringify(value));
   function validate(kind,row) {
+    if(kind==="financeMovements"){
+      if(!Number.isSafeInteger(row.accountId)||row.accountId<1||typeof row.key!=="string"||!(/^[a-f0-9]{64}$/).test(row.key)||!validDay(row.date)||typeof row.description!=="string"||!row.description.trim()||row.description.length>500||!Number.isSafeInteger(row.amountCents)||Math.abs(row.amountCents)>100000000000||row.amountCents===0)fail(400,"Lançamento de extrato inválido");
+      requireRecord("financeAccounts",row.accountId);
+      if(list("financeMovements").some(r=>r.accountId===row.accountId&&r.key===row.key))fail(409,"ID de extrato já cadastrado");
+    }
     if(kind==="financeAccounts"||kind==="rateObservations"){
       const date=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
       const cents=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000000000000;
@@ -195,12 +202,14 @@ function createStore(dataDir) {
   }
   function save(kind,id,body) {
     const old=requireRecord(kind,id),row={...old,...pick(kind,body),updatedAt:now()};
+    if(kind==="financeAccounts"&&(row.currency!==old.currency||row.kind!==old.kind)&&list("financeMovements").some(r=>r.accountId===id))fail(409,"Conta com extrato não pode mudar tipo ou moeda");
     if(kind==="vehicleRecords"&&row.kind!==old.kind)fail(400,"Tipo do registro não pode ser alterado");
     validate(kind,row);
     db.prepare("UPDATE records SET data=? WHERE kind=? AND id=?").run(JSON.stringify(row),kind,id);return row;
   }
   function remove(kind,id) {
     requireRecord(kind,id);
+    if(kind==="financeAccounts"&&list("financeMovements").some(r=>r.accountId===id))fail(409,"Conta com extratos importados não pode ser excluída");
     const vehicleLink={vehicleRecords:"vehicleId",cards:"cardId",geoPlaces:"geoId",transactions:"transactionId"}[kind];
     if(vehicleLink)for(const r of list("vehicleRecords").filter(r=>r[vehicleLink]===id))save("vehicleRecords",r.id,{[vehicleLink]:null});
     if(kind==="spaces"){if(list("spaces").length<=1)fail(400,"Mantenha pelo menos um mapa");for(const r of list("cards").filter(r=>r.spaceId===id))remove("cards",r.id);}
@@ -299,14 +308,14 @@ function createStore(dataDir) {
     const fingerprint=createHash("sha256").update(JSON.stringify(b)).digest("hex");
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
     return transaction(()=>{
-      const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map()};
-      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords","financeAccounts","rateObservations"]){
+      const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map(),financeAccounts:new Map()};
+      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords","financeAccounts","rateObservations","financeMovements"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
         for(const row of kind==="vehicleRecords"?[...records].sort((a,b)=>Number(b?.kind==="veiculo")-Number(a?.kind==="veiculo")):records){
           if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");
           const copy={...row};
           if(kind==="messages"&&plain(copy.meta)){const {undoToken,undoDone,...meta}=copy.meta;copy.meta=meta;}
-          for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"],["vehicleId","vehicleRecords"],["geoId","geoPlaces"],["transactionId","transactions"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(["cardId","vehicleId","geoId","transactionId"].includes(field))copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
+          for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"],["vehicleId","vehicleRecords"],["geoId","geoPlaces"],["transactionId","transactions"],["accountId","financeAccounts"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(["cardId","vehicleId","geoId","transactionId"].includes(field))copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
           let r=kind==="spaces"?list("spaces").find(s=>s.name.toLowerCase()===String(copy.name).toLowerCase()):null;
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
         }
@@ -327,7 +336,7 @@ async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse
 function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
 function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
 
-export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllamaClient(),google=createGoogleCalendar()}){
+export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper()}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s;
@@ -362,6 +371,32 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="mamon-statement"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de extrato inválida");
+        const b=await jsonBody(req);if(!plain(b)||!Number.isSafeInteger(b.accountId)||b.accountId<1)fail(400,"Selecione uma conta");
+        const account=s.requireRecord("financeAccounts",b.accountId),existing=s.list("financeMovements").filter(r=>r.accountId===account.id);
+        if(parts[2]==="list")return json(res,{rows:existing.slice(0,2000),total:existing.length,currency:account.currency});
+        if(parts[2]==="reconcile")return json(res,{...reconcile(existing,b.from,b.to,b.openingCents,b.closingCents),currency:account.currency});
+        if(!["preview","import"].includes(parts[2]))fail(404,"Operação não encontrada");
+        if(account.kind!=="ativo")fail(400,"Esta versão importa apenas extratos de ativos");
+        const parsed=parseStatement(b.csv);
+        const {fresh,...preview}=statementPreview(account.id,parsed,existing);
+        if(parts[2]==="preview")return json(res,preview);
+        if(b.confirmed!==true||b.digest!==preview.digest)fail(400,"Confirme a prévia exata");
+        if(preview.conflicts)fail(409,"IDs com dados diferentes; revise o extrato antes de importar");
+        s.transaction(()=>{for(const row of fresh)s.add("financeMovements",{...row,accountId:account.id});});
+        return json(res,preview,201);
+      }
+      if(kind==="alpaca-paper"){
+        if(parts.length!==3||q.size)fail(404,"Rota inválida");
+        if(parts[2]==="status"&&method==="GET")return json(res,alpaca.status());
+        if(method!=="POST")fail(405,"Método não permitido");
+        const b=await jsonBody(req);if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a consulta Alpaca Paper");
+        if(parts[2]==="connect")return json(res,await alpaca.connect(b.key,b.secret));
+        if(parts[2]==="read")return json(res,await alpaca.read());
+        if(parts[2]==="disconnect"){alpaca.clear();return json(res,alpaca.status());}
+        fail(404,"Somente leitura de conta e posições Paper disponível");
+      }
       if(kind==="google-calendar"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         const action=parts[2];
@@ -459,6 +494,7 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
         if(method==="DELETE"){s.db.prepare("DELETE FROM files WHERE id=?").run(id);return json(res,{ok:true});}
       }
       if(kind==="chat"||kind==="nucleo-run"||kind==="feedback")fail(501,"Recurso de IA na nuvem indisponível no modo local");
+      if(kind==="financeMovements")fail(405,"Use a importação e conciliação de extratos");
       if(!Object.hasOwn(schema,kind))fail(404,"Operação local não implementada");
       if(kind==="panels"&&tail==="rows"){s.requireRecord("panels",id);if(method==="GET")return json(res,s.list("rows").filter(r=>r.panelId===id));if(method==="POST")return json(res,s.add("rows",{...await jsonBody(req),panelId:id}),201);}
       if(kind==="apps"&&id&&tail==="state"&&method==="PUT"){s.save("apps",id,{state:await jsonBody(req)});return json(res,{ok:true});}
@@ -483,7 +519,7 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;google.clear();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;google.clear();alpaca.clear();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

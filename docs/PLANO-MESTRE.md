@@ -43,3 +43,6 @@ Garagem, manutenção, documentos, apólices e anúncios manuais com comparaçã
 
 ## MAMON-001 — Alpha 12
 Leitura integral do relatório SoFi de 18/12/2026 e conversa compartilhada; requisitos consolidados em MAMON-001.md. Mamon Desktop: patrimônio manual por moeda, catálogo 40 itens, observações de taxas datadas com elegibilidade, simulador de cenários, fonte e validade, exemplos históricos separados; não executa operações. Pendentes extratos, conciliação, cotações, risco e integração autorizada. Teste físico pendente.
+
+## MAMON-002 — Alpha 13
+Importação CSV normalizada de extratos, confirmação, hash de IDs, deduplicação/conflitos, histórico por conta, conciliação de intervalo e backup. Adaptador de leitura Alpaca Paper usa API oficial fixa com chaves fornecidas pelo titular temporariamente; testes de protocolo simulados. Sem conexão efetiva ao titular, ordens, cotação/monitoramento automático ou outros conectores. Ver MAMON-002.md.

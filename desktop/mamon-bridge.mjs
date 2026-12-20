@@ -1,0 +1,80 @@
+import {createHash} from "node:crypto";
+const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+const hash=s=>createHash("sha256").update(s).digest("hex");
+export const validDay=s=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+const validCents=n=>Number.isSafeInteger(n)&&Math.abs(n)<=100000000000;
+export function parseStatement(text){
+ if(typeof text!=="string"||Buffer.byteLength(text)>1024*1024||!text.trim())fail(400,"CSV vazio ou maior que 1 MiB");
+ const rows=[];let row=[],field="",state="start";text=text.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n").replace(/\r/g,"\n");
+ const end=()=>{row.push(field);field="";state="start";};
+ const line=()=>{end();if(row.some(v=>v!==""))rows.push(row);row=[];if(rows.length>2001)fail(400,"Máximo de 2 mil lançamentos");};
+ for(const c of text){
+  if(state==="quoted"){if(c==='"')state="after";else field+=c;continue;}
+  if(state==="after"){if(c==='"'){field+='"';state="quoted";continue;}if(c===","){end();continue;}if(c==="\n"){line();continue;}fail(400,"CSV com aspas inválidas");}
+  if(c==='"'){if(state!=="start")fail(400,"CSV com aspas inválidas");state="quoted";continue;}
+  if(c===","){end();continue;}if(c==="\n"){line();continue;}field+=c;state="bare";
+ }
+ if(state==="quoted")fail(400,"CSV com aspas não fechadas");if(row.length||field||state==="after")line();
+ const header=rows.shift()?.map(v=>v.trim().toLowerCase());
+ if(JSON.stringify(header)!==JSON.stringify(["id","date","description","amount"]))fail(400,"Cabeçalho obrigatório: id,date,description,amount");
+ if(!rows.length)fail(400,"Nenhum lançamento");
+ const distinct=new Set();
+ return rows.map((r,i)=>{
+  const [externalId,date,description,amount]=r.map(s=>s.trim());
+  if(r.length!==4||!externalId||externalId.length>200||!validDay(date)||!description||description.length>500||!/^[-+]?\d+(\.\d{1,2})?$/.test(amount))fail(400,"Linha "+(i+2)+" inválida");
+  const amountCents=Math.round(Number(amount)*100);if(!validCents(amountCents)||amountCents===0)fail(400,"Valor inválido na linha "+(i+2));
+  const key=hash(externalId);if(distinct.has(key))fail(400,"ID repetido no CSV; cada lançamento requer identificador estável");distinct.add(key);
+  return {key,date,description,amountCents};
+ });
+}
+export function statementPreview(accountId,parsed,existing){
+ const old=new Map(existing.filter(r=>r.accountId===accountId).map(r=>[r.key,r]));
+ let duplicates=0,conflicts=0;const fresh=[];
+ for(const r of parsed){const e=old.get(r.key);if(!e)fresh.push(r);else if(e.date===r.date&&e.description===r.description&&e.amountCents===r.amountCents)duplicates++;else conflicts++;}
+ const totalCents=parsed.reduce((n,r)=>n+r.amountCents,0);
+ return {digest:hash(JSON.stringify([accountId,parsed])),count:parsed.length,added:fresh.length,duplicates,conflicts,totalCents,preview:parsed.slice(0,50),fresh};
+}
+export function reconcile(rows,from,to,openingCents,closingCents){
+ if(!validDay(from)||!validDay(to)||from>to||!validCents(openingCents)||!validCents(closingCents))fail(400,"Período ou saldos inválidos");
+ const selected=rows.filter(r=>r.date>=from&&r.date<=to);
+ const credits=selected.filter(r=>r.amountCents>0).reduce((s,r)=>s+r.amountCents,0),debits=-selected.filter(r=>r.amountCents<0).reduce((s,r)=>s+r.amountCents,0);
+ const expectedCents=openingCents+credits-debits,differenceCents=closingCents-expectedCents;
+ return {count:selected.length,credits,debits,openingCents,closingCents,expectedCents,differenceCents,matched:differenceCents===0};
+}
+
+const BASE="https://paper-api.alpaca.markets";
+const num=v=>typeof v==="string"&&/^-?\d+(\.\d+)?$/.test(v)&&v.length<=40?v:null;
+async function responseJSON(r){
+ if(!r.ok){await r.body?.cancel().catch(()=>{});fail(r.status===401||r.status===403?401:503,"Alpaca Paper recusou a consulta; confira as credenciais e a disponibilidade.");}
+ const reader=r.body?.getReader();if(!reader)fail(503,"Resposta Alpaca vazia");
+ let size=0;const chunks=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2*1024*1024){await reader.cancel();fail(503,"Resposta Alpaca grande demais");}chunks.push(Buffer.from(value));}}finally{reader.releaseLock();}
+ try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{fail(503,"Resposta Alpaca inválida");}
+}
+export function createAlpacaPaper({fetchImpl=fetch,clock=Date.now}={}){
+ let session=null,busy=false,epoch=0,lastRead=null;
+ const clear=()=>{session=null;lastRead=null;epoch++;};
+ function status(){if(session&&session.until<=clock())clear();return {connected:!!session,busy,lastRead,expiresAt:session?new Date(session.until).toISOString():null,mode:"paper-read-only"};}
+ async function get(path,credentials){
+  if(!["/v2/account","/v2/positions"].includes(path))fail(400,"Rota não permitida");
+  let response;try{response=await fetchImpl(BASE+path,{method:"GET",redirect:"error",signal:AbortSignal.timeout(15000),headers:{accept:"application/json","APCA-API-KEY-ID":credentials.key,"APCA-API-SECRET-KEY":credentials.secret}});}catch{fail(503,"Alpaca Paper indisponível");}
+  return responseJSON(response);
+ }
+ async function snapshot(credentials){
+  const account=await get("/v2/account",credentials);
+  if(!account||!num(account.equity)||!num(account.cash)||!num(account.buying_power)||typeof account.currency!=="string")fail(503,"Conta Paper inválida");
+  const positions=await get("/v2/positions",credentials);
+  if(!Array.isArray(positions)||positions.length>1000)fail(503,"Posições Paper inválidas");
+  const visible=positions.map(p=>({symbol:typeof p.symbol==="string"?p.symbol.slice(0,50):"",qty:num(p.qty),marketValue:num(p.market_value),unrealizedPL:num(p.unrealized_pl)}));
+  return {account:{currency:account.currency.slice(0,8),equity:account.equity,cash:account.cash,buyingPower:account.buying_power},positions:visible,at:new Date(clock()).toISOString(),mode:"paper-read-only"};
+ }
+ async function connect(key,secret){
+  status();if(busy||session)fail(409,"Desconecte ou aguarde a consulta atual");
+  if(typeof key!=="string"||!/^PK[A-Za-z0-9_-]{8,120}$/.test(key)||typeof secret!=="string"||!/^[A-Za-z0-9_-]{10,200}$/.test(secret))fail(400,"Use somente credenciais do ambiente Alpaca Paper (chave PK).");
+  busy=true;const at=epoch;try{const credentials={key,secret};const data=await snapshot(credentials);if(at!==epoch)fail(409,"Conexão cancelada");session={...credentials,until:clock()+3600000};lastRead=data.at;return data;}finally{busy=false;}
+ }
+ async function read(){
+  status();if(!session)fail(401,"Conecte as credenciais Paper primeiro");if(busy)fail(409,"Consulta em andamento");
+  const at=epoch,current=session;busy=true;try{const data=await snapshot(current);if(at!==epoch||current.until<=clock())fail(401,"Sessão encerrada");lastRead=data.at;return data;}catch(e){if(e.status===401&&at===epoch)clear();throw e;}finally{busy=false;}
+ }
+ return {status,connect,read,clear};
+}

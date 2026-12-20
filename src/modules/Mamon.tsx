@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {ChartPie,Plus,Save,Trash2,Calculator,Wallet} from "lucide-react";
+import {MamonConnections,MamonStatements} from "./MamonBridge";
 import {api} from "../api";
 import {useApp} from "../store";
 import {catalog,currencies,moneyInput,summarize,estimateAnnual,freshness,compound,rateProducts,type Account,type Rate,type Currency} from "../mamon";
@@ -17,7 +18,7 @@ const historical:Rate[]=[
 
 export default function Mamon(){
  const {go}=useApp();
- const [tab,setTab]=useState<"accounts"|"rates"|"sim"|"catalog">("accounts"),[accounts,setAccounts]=useState<Account[]>([]),[rates,setRates]=useState<Rate[]>([]),[a,setA]=useState(freshAccount),[r,setR]=useState(freshRate),[aid,setAid]=useState<number|null>(null),[rid,setRid]=useState<number|null>(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
+ const [tab,setTab]=useState<"accounts"|"rates"|"sim"|"catalog"|"statements"|"connections">("accounts"),[accounts,setAccounts]=useState<Account[]>([]),[rates,setRates]=useState<Rate[]>([]),[a,setA]=useState(freshAccount),[r,setR]=useState(freshRate),[aid,setAid]=useState<number|null>(null),[rid,setRid]=useState<number|null>(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
  const [capital,setCapital]=useState("1000"),[simCurrency,setSimCurrency]=useState<Currency>("USD"),[historicalOn,setHistoricalOn]=useState(false),[initial,setInitial]=useState("1000"),[monthly,setMonthly]=useState("100"),[annual,setAnnual]=useState("4"),[years,setYears]=useState("10");
  const lock=useRef(false);
  async function refresh(){const [x,y]=await Promise.all([api.get<Account[]>("/api/financeAccounts"),api.get<Rate[]>("/api/rateObservations")]);setAccounts(x);setRates(y);}
@@ -35,7 +36,9 @@ export default function Mamon(){
  try{const i=moneyInput(initial),m=moneyInput(monthly);if(i!==null&&m!==null&&/^-?\d+(\.\d{1,2})?$/.test(annual)&&/^\d+$/.test(years))projection=compound(i,m,Math.round(Number(annual)*100),Number(years));}catch{}
  return <div style={{display:"grid",gap:15}}>
   <div><h1 className="display"><ChartPie size={23}/> Mamon · Finance AI</h1><p className="muted">Patrimônio manual, catálogo financeiro, observações de taxas e laboratório de cenários.</p></div>
-  <div className="seg" style={{flexWrap:"wrap"}}>{([["accounts","Contas"],["rates","Taxas"],["sim","Simulador"],["catalog","Catálogo"]] as const).map(([k,label])=><button key={k} className={tab===k?"on":""} disabled={busy} onClick={()=>{setTab(k);setMsg("");}}>{label}</button>)}</div>
+  <div className="seg" style={{flexWrap:"wrap"}}>{([["accounts","Contas"],["rates","Taxas"],["sim","Simulador"],["catalog","Catálogo"],["statements","Extratos"],["connections","Conexões"]] as const).map(([k,label])=><button key={k} className={tab===k?"on":""} disabled={busy} onClick={()=>{setTab(k);setMsg("");}}>{label}</button>)}</div>
+  {tab==="statements"&&<MamonStatements accounts={accounts}/>}
+  {tab==="connections"&&<MamonConnections/>}
   {tab==="accounts"&&<>
    <div style={grid}>{summarize(accounts).map(x=><section key={x.currency} className="panel" style={pane}><strong>{x.currency} · {x.count} contas</strong><span className="muted">Patrimônio líquido informado</span><h2>{fmt(x.net,x.currency)}</h2><span>Ativos {fmt(x.assets,x.currency)} · Passivos {fmt(x.debts,x.currency)}</span></section>)}</div>
    <p className="muted small">Saldos informados manualmente, sem conexão bancária. Moedas separadas, sem conversão de câmbio. Lançamentos da aba Finanças não são somados automaticamente.</p>

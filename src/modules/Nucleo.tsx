@@ -15,6 +15,54 @@ type AutoSummary = { history: string; windowsInventory: boolean; recent: {comple
 type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; limitReached: boolean; at: string };
 
 type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
+type LocalModel = {name:string;size:number};
+type ContextRef = {id:number;title:string;source:string;start:number;excerpt:string;digest:string};
+type LocalAiReply = {model:string;text:string;references:Array<{id:number;title:string;source:string}>;truncated:boolean};
+
+function LocalAiPanel({screen}:{screen?:ScreenCapture}){
+  const [models,setModels]=useState<LocalModel[]>([]),[model,setModel]=useState("");
+  const [prompt,setPrompt]=useState(screen?"Descreva o que está visível nesta tela e indique, sem executar, os próximos passos.":""),[query,setQuery]=useState("");
+  const [refs,setRefs]=useState<ContextRef[]>([]),[selected,setSelected]=useState<number[]>([]);
+  const [localOnly,setLocalOnly]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[reply,setReply]=useState<LocalAiReply|null>(null);
+  const lock=useRef(false),controller=useRef<AbortController|null>(null);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setError("");try{await fn();}catch(e){setError(e instanceof Error?e.message:"IA local indisponível");}finally{lock.current=false;setBusy(false);}}
+  async function refresh(){
+    const r=await api.get<{models:LocalModel[]}>("/api/local-ai/models");setModels(r.models);setModel(old=>r.models.some(m=>m.name===old)?old:r.models[0]?.name??"");if(!r.models.length)setError("Nenhum modelo GGUF local encontrado. Instale um modelo no Ollama primeiro.");
+  }
+  async function ask(){
+    if(!model||!localOnly||!prompt.trim()||lock.current)return;
+    if(!confirm(`Enviar esta pergunta${screen?" e a imagem capturada":selected.length?` e ${selected.length} trechos selecionados`:""} ao Ollama local? Nenhuma ação será executada.`))return;
+    setReply(null);
+    await task(async()=>{
+      const abort=new AbortController();controller.current=abort;
+      try{
+        const r=await fetch("/api/local-ai/chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:abort.signal,body:JSON.stringify({model,prompt,refs:refs.filter(x=>selected.includes(x.id)).map(({id,start,digest})=>({id,start,digest})),...(screen?{image:screen}:{}),confirmed:true,localOnlyConfirmed:true})});
+        const data=await r.json();if(!r.ok)throw Error(data.error||"Consulta local não concluída");setReply(data as LocalAiReply);
+      }finally{controller.current=null;}
+    });
+  }
+  return <details className="net-strip" style={{display:"block"}}>
+    <summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>{screen?"Analisar imagem com IA local":"Núcleo · IA generativa local"}</strong></summary>
+    <div style={{display:"grid",gap:8,marginTop:10}}>
+      <p className="small muted">Requer Ollama e modelo GGUF instalado no computador. Nenhum download é iniciado automaticamente. Para imagem, escolha modelo com visão.</p>
+      <button className="chip" disabled={busy} onClick={()=>void task(refresh)}>Detectar modelos instalados</button>
+      {models.length>0&&<select className="input" aria-label="Modelo IA local" disabled={busy} value={model} onChange={e=>setModel(e.target.value)}>{models.map(m=><option key={m.name} value={m.name}>{m.name} ({(m.size/1e9).toFixed(1)} GB)</option>)}</select>}
+      <label className="small"><input type="checkbox" checked={localOnly} disabled={busy} onChange={e=>setLocalOnly(e.target.checked)}/> Confirmei que o Ollama está configurado em modo somente local, sem recursos de nuvem.</label>
+      <textarea className="input" aria-label="Pergunta ao modelo local" placeholder="Pergunte ao Núcleo local" value={prompt} onChange={e=>setPrompt(e.target.value)} disabled={busy} maxLength={6000} rows={3}/>
+      {!screen&&<>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input className="input" aria-label="Buscar trechos da memória" placeholder="Buscar termos na memória" value={query} maxLength={200} disabled={busy} onChange={e=>setQuery(e.target.value)}/><button className="chip" disabled={busy||!query.trim()} onClick={()=>void task(async()=>{setSelected([]);setRefs(await api.post<ContextRef[]>("/api/local-ai/context",{query}));})}>Pesquisar contexto</button></div>
+        {refs.map(ref=><label key={ref.id} style={{display:"grid",gap:3}}><span><input type="checkbox" checked={selected.includes(ref.id)} disabled={busy||(!selected.includes(ref.id)&&selected.length>=3)} onChange={e=>setSelected(old=>e.target.checked?[...old,ref.id]:old.filter(id=>id!==ref.id))}/> {ref.title} · {ref.source}</span><span className="muted small" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:110,overflow:"auto"}}>{ref.excerpt}</span></label>)}
+      </>}
+      <button className="chip" disabled={busy||!model||!localOnly||!prompt.trim()} onClick={()=>void ask()}>Consultar IA local</button>
+      {busy&&<button className="chip" disabled={!controller.current} onClick={()=>controller.current?.abort()}>Cancelar consulta</button>}
+      {error&&<p role="alert" className="small">{error}</p>}
+      {reply&&<div style={{display:"grid",gap:5}}><strong>{reply.model}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{reply.text}</div>{reply.references.length>0&&<p className="muted small">Contexto enviado: {reply.references.map(r=>r.title+" (#"+r.id+")").join(" · ")}</p>}{reply.truncated&&<p className="small muted">Resposta atingiu o limite de geração.</p>}<button className="chip" onClick={()=>setReply(null)}>Limpar resposta</button></div>}
+      <p className="muted small" aria-live="polite">{busy?"Processando localmente…":"Modo consultivo; a resposta não executa ações nem é gravada no histórico automaticamente."}</p>
+    </div>
+  </details>;
+}
+
 function AutoControlPanel() {
   const [summary,setSummary] = useState<AutoSummary | null>(null);
   const [screen,setScreen] = useState<ScreenCapture | null>(null);
@@ -57,6 +105,7 @@ function AutoControlPanel() {
         <p className="small muted">Monitor principal {screen.screenWidth} × {screen.screenHeight} · {new Date(screen.at).toLocaleTimeString("pt-BR")} · clique na imagem para consultar coordenadas, sem mover o mouse.</p>
         <img alt="Captura local do monitor principal" src={"data:image/png;base64,"+screen.png} style={{width:"100%",height:"auto",maxWidth:960,cursor:"crosshair",borderRadius:6}} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();const x=screen.x+Math.min(screen.screenWidth-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*screen.screenWidth)));const y=screen.y+Math.min(screen.screenHeight-1,Math.max(0,Math.floor((e.clientY-r.top)/r.height*screen.screenHeight)));setPoint({x,y});}}/>
         {point&&<p className="small">Coordenadas aproximadas do monitor: <strong>{point.x}, {point.y}</strong>. Use a opção Mover no console AutoControl.</p>}
+        <LocalAiPanel key={screen.at} screen={screen}/>
       </div>}
 
       {result && <p className="small"><strong>{result.limitReached ? "Pelo menos " : ""}{result.count}</strong> {result.kind==="processes" ? "processos" : "janelas principais visíveis à sessão"} · {new Date(result.at).toLocaleTimeString("pt-BR")}</p>}
@@ -96,7 +145,7 @@ function ConversationArchivePanel(){
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input className="input" aria-label="Pesquisar arquivo de conversas" placeholder="Pesquisar título, origem ou texto" value={query} onChange={e=>setQuery(e.target.value)} maxLength={200}/><button className="chip" disabled={busy} onClick={()=>void task(()=>search())}>Pesquisar / listar</button></div>
       {items.map(item=><div key={item.id} style={{display:"grid",gap:4}}><button className="chip" disabled={busy} onClick={()=>void task(async()=>{setOpened(await api.get<{title:string;text:string}>("/api/conversationArchives/"+item.id));})}>{item.title} · {item.source}</button><span className="muted small">{item.preview}</span><button className="chip" disabled={busy} onClick={()=>{if(confirm("Excluir esta conversa arquivada?"))void task(async()=>{await api.del("/api/conversationArchives/"+item.id);await search();});}}>Excluir arquivo</button></div>)}
       {opened&&<><strong>{opened.title}</strong><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:260,overflow:"auto"}}>{opened.text}</pre></>}
-      <p aria-live="polite" className="muted small">{busy?"Processando localmente…":message||"Arquivos permanecem no computador e não são enviados a modelos."}</p>
+      <p aria-live="polite" className="muted small">{busy?"Processando localmente…":message||"Arquivos permanecem no computador; somente trechos escolhidos podem ser enviados ao modelo local."}</p>
     </div>
   </details>;
 }
@@ -446,6 +495,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
       </div>
       {isDesktop && !compact && <AutoControlPanel />}
       {isDesktop && !compact && <ConversationArchivePanel />}
+      {isDesktop && !compact && <LocalAiPanel />}
       <div className="nucleo-list" ref={listRef}>
         {msgs === null && <div className="muted pad">Carregando conversa…</div>}
         {msgs?.length === 0 && (

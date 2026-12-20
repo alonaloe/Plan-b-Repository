@@ -5,6 +5,7 @@ import {useApp} from "../store";
 import MobileBridge from "./MobileBridge";
 import VoicePanel from "./VoicePanel";
 import CaptureOrganizer from "./CaptureOrganizer";
+import PersonalRecall from "./PersonalRecall";
 type Attachment={id:number;name:string;mime:string;size:number};
 type Captured={card:Card;attachments:Attachment[];duplicate?:boolean};
 const categories=["Ideia","Trabalho","Família","Projeto","Pessoal","Outro"];
@@ -50,6 +51,7 @@ export default function QuickCapture(){
  <p className="small muted">Até 3 minutos de gravação e 5 MiB por áudio. O áudio original é armazenado localmente. A transcrição opcional usa o motor local abaixo. Salve antes de fechar esta tela. Backup integral do Launcher inclui áudio; exportação JSON não.</p>
  {message&&<p role="status">{message}</p>}
  </section>
+ <PersonalRecall/>
  <VoicePanel audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
  <MobileBridge onImport={()=>{void refresh();bump();}}/>
  <section className="panel" style={panel}><h2>Últimas capturas ({history.length})</h2>{!history.length&&<p className="small muted">Nenhuma captura registrada.</p>}

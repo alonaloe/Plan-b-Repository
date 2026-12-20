@@ -61,3 +61,6 @@ Adaptador Whisper.cpp CPU/FFmpeg local, fila de transcrição SQLite opcional, r
 
 ## CAPTURE-003 — Alpha 18
 Organizador offline de capturas e transcrições. Regras determinísticas, prévia sem escrita, confirmação por cartão, trecho literal e vínculo para mapa de origem, deduplicação e validação de versão da fonte. Sem datas/alertas presumidos, sem IA generativa, sem execução de comandos do texto. Ver docs/CAPTURE-003.md.
+
+## RECALL-001 — Alpha 19
+Memória pessoal offline: pesquisa de cartões, capturas e transcrições revisadas, filtros por assunto, categoria, período e prazos; atalhos de consulta no Núcleo e painel em Captura rápida. Ver docs/RECALL-001.md.

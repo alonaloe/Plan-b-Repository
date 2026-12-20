@@ -3,6 +3,7 @@
 import { canUseTool, type PermissionMode } from "./nucleoPermissions";
 import { api, type Card, type Overview, type Space } from "./api";
 import { cacheGet } from "./offline";
+import {parseRecall,formatRecall,type RecallResult} from "./personalRecall";
 import { isDesktop } from "./net";
 import type { ModuleId, Nav } from "./store";
 
@@ -119,6 +120,11 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     return { text: `AutoControl local — somente leitura. ${history} ${r.windowsInventory ? "Para consultar contagens de processos/janelas ou capturar o monitor principal, use o painel AutoControl e confirme a operação. A imagem fica no navegador local e pode ser analisada sob demanda por modelo Ollama com visão instalado." : "Inventário disponível somente no Windows."} O console AutoControl.cmd também oferece controle local de mouse, teclado e abertura de programas após ativação da sessão. Não posso confirmar se o console está aberto.`, actions: [{tool:"ler_diagnosticos", summary:"Resumo local do AutoControl consultado"}], changed:false };
   }
 
+  const recall = parseRecall(raw);
+  if(recall && isDesktop){
+    const r=await api.post<RecallResult>("/api/personal-recall",recall);
+    return {text:formatRecall(r),actions:[{tool:"buscar",summary:"Memória pessoal consultada localmente"}],changed:false};
+  }
   const voiceQuery=raw.match(/^buscar transcri[cç][aã]o(?:es|ões)?\s*:\s*(.+)$/i)||raw.match(/^buscar transcri[cç][oõ]es\s*:\s*(.+)$/i);
   if(voiceQuery){
     if(!isDesktop)return {text:"Transcrições locais estão disponíveis no Desktop.",actions,changed:false};

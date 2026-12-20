@@ -1,3 +1,4 @@
+import {searchPersonalMemory} from "./personal-recall.mjs";
 import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.18";
+const VERSION = "2.1-desktop-alpha.19";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -387,6 +388,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="personal-recall"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Somente pesquisa de memória local");
+        return json(res,searchPersonalMemory(s,await jsonBody(req)));
+      }
       if(kind==="capture-organizer"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de organização inválida");
         const b=await jsonBody(req);

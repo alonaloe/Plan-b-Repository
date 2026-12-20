@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.10";
+const VERSION = "2.1-desktop-alpha.11";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -27,6 +27,7 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null},
   geoPlaces: {name:"",category:"Outro",address:"",latitude:null,longitude:null,notes:"",cardId:null},
   conversationArchives: { title:"", source:"", text:"", digest:"" },
   messages: { role:"user",content:"",actions:[],meta:{} },
@@ -143,6 +144,17 @@ function createStore(dataDir) {
   const meta = key => { const r=db.prepare("SELECT value FROM meta WHERE key=?").get(key);return r?JSON.parse(r.value):undefined; };
   const setMeta = (key,value) => db.prepare("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key,JSON.stringify(value));
   function validate(kind,row) {
+    if(kind==="vehicleRecords"){
+      if(!["veiculo","seguro","manutencao","anuncio","documento"].includes(row.kind)||typeof row.title!=="string"||!row.title.trim()||row.title.length>200||!["ativo","pendente","concluido","arquivado"].includes(row.status))fail(400,"Registro de veículo inválido");
+      for(const [key,max] of Object.entries({make:80,model:100,vin:40,plate:40,provider:200,url:2000,notes:5000}))if(typeof row[key]!=="string"||row[key].length>max)fail(400,"Campo inválido: "+key);
+      if(row.year!==null&&(!Number.isInteger(row.year)||row.year<1886||row.year>2200))fail(400,"Ano inválido");
+      if(row.odometer!==null&&(!Number.isSafeInteger(row.odometer)||row.odometer<0)||!["mi","km"].includes(row.unit))fail(400,"Odômetro inválido");
+      if(row.amountCents!==null&&(!Number.isSafeInteger(row.amountCents)||row.amountCents<0||row.amountCents>100000000000)||!["USD","BRL","EUR","CAD"].includes(row.currency))fail(400,"Valor ou moeda inválida");
+      for(const key of ["date","dueDate"])if(typeof row[key]!=="string"||row[key]&&!(/^\d{4}-\d{2}-\d{2}$/.test(row[key])&&Number.isFinite(Date.parse(row[key]))&&new Date(row[key]).toISOString().slice(0,10)===row[key]))fail(400,"Data inválida");
+      if(row.url){let u;try{u=new URL(row.url);}catch{fail(400,"Link inválido");}if(u.protocol!=="https:"||u.username||u.password)fail(400,"Use um link HTTPS sem credenciais");}
+      if(row.kind==="veiculo"&&row.vehicleId!==null)fail(400,"Veículo principal não pode ter outro veículo pai");
+      for(const [field,target] of [["vehicleId","vehicleRecords"],["cardId","cards"],["geoId","geoPlaces"],["transactionId","transactions"]])if(row[field]!==null){if(!Number.isSafeInteger(row[field])||row[field]<1)fail(400,"Vínculo inválido");const related=requireRecord(target,row[field]);if(field==="vehicleId"&&related.kind!=="veiculo")fail(400,"Associe somente a um veículo principal");}
+    }
     if(kind==="geoPlaces"){
       if(typeof row.name!=="string"||!row.name.trim()||row.name.length>160||typeof row.address!=="string"||row.address.length>500||typeof row.notes!=="string"||row.notes.length>4000||!["Casa","Trabalho","Saúde","Serviços","Comércio","Veículos","Espiritualidade","Viagem","Outro"].includes(row.category))fail(400,"Local geográfico inválido");
       if(!((row.latitude===null&&row.longitude===null)||(typeof row.latitude==="number"&&Number.isFinite(row.latitude)&&Math.abs(row.latitude)<=90&&typeof row.longitude==="number"&&Number.isFinite(row.longitude)&&Math.abs(row.longitude)<=180)))fail(400,"Latitude e longitude devem ser informadas juntas e estar dentro dos limites");
@@ -167,11 +179,15 @@ function createStore(dataDir) {
     return {...row,id:Number(r.lastInsertRowid)};
   }
   function save(kind,id,body) {
-    const row={...requireRecord(kind,id),...pick(kind,body),updatedAt:now()}; validate(kind,row);
+    const old=requireRecord(kind,id),row={...old,...pick(kind,body),updatedAt:now()};
+    if(kind==="vehicleRecords"&&row.kind!==old.kind)fail(400,"Tipo do registro não pode ser alterado");
+    validate(kind,row);
     db.prepare("UPDATE records SET data=? WHERE kind=? AND id=?").run(JSON.stringify(row),kind,id);return row;
   }
   function remove(kind,id) {
     requireRecord(kind,id);
+    const vehicleLink={vehicleRecords:"vehicleId",cards:"cardId",geoPlaces:"geoId",transactions:"transactionId"}[kind];
+    if(vehicleLink)for(const r of list("vehicleRecords").filter(r=>r[vehicleLink]===id))save("vehicleRecords",r.id,{[vehicleLink]:null});
     if(kind==="spaces"){if(list("spaces").length<=1)fail(400,"Mantenha pelo menos um mapa");for(const r of list("cards").filter(r=>r.spaceId===id))remove("cards",r.id);}
     if(kind==="cards"){for(const place of list("geoPlaces").filter(p=>p.cardId===id))save("geoPlaces",place.id,{cardId:null});for(const r of list("links").filter(r=>r.fromId===id||r.toId===id))remove("links",r.id);db.prepare("DELETE FROM files WHERE card_id=?").run(id);for(const r of list("calls").filter(r=>r.cardId===id))save("calls",r.id,{cardId:null});}
     if(kind==="panels")for(const r of list("rows").filter(r=>r.panelId===id))remove("rows",r.id);
@@ -268,14 +284,14 @@ function createStore(dataDir) {
     const fingerprint=createHash("sha256").update(JSON.stringify(b)).digest("hex");
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
     return transaction(()=>{
-      const maps={spaces:new Map(),cards:new Map(),panels:new Map()};
-      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces"]){
+      const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map()};
+      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
-        for(const row of records){
+        for(const row of kind==="vehicleRecords"?[...records].sort((a,b)=>Number(b?.kind==="veiculo")-Number(a?.kind==="veiculo")):records){
           if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");
           const copy={...row};
           if(kind==="messages"&&plain(copy.meta)){const {undoToken,undoDone,...meta}=copy.meta;copy.meta=meta;}
-          for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(field==="cardId")copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
+          for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"],["vehicleId","vehicleRecords"],["geoId","geoPlaces"],["transactionId","transactions"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(["cardId","vehicleId","geoId","transactionId"].includes(field))copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
           let r=kind==="spaces"?list("spaces").find(s=>s.name.toLowerCase()===String(copy.name).toLowerCase()):null;
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
         }

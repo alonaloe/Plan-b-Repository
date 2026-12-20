@@ -28,7 +28,7 @@ Data: 20/12/2026. Base examinada: main 6331267 (produção), OFF-001 752c8c4 (PR
 3. SEC-001: autenticação, autorização e isolamento antes de dados reais/integrações; SYNC-001: protocolo autenticado, IDs estáveis, tombstones, conflitos e idempotência.
 4. AUTO-001: implementado agente Windows mínimo, somente leitura, com autorização de pasta, parada e relatório (ver AUTO-001.md). AUTO-002: painel e consulta do Núcleo local com dados minimizados, ver AUTO-002.md. Ampliar após validação física e consentimento.
 5. MEM-001: arquivo local de conversas em texto com origem, dedupe, busca e backup; MEM-002 adiciona parsing de exportações ChatGPT (ramo ativo) e mensagens genéricas, prévia de omissões e dedupe. Faltam arquivos maiores, anexos, relações e integração de IA externa; AI-001: catálogo e conectores reais, modelo local escolhido conforme hardware.
-6. GEO-001, GOOGLE-001: locais e camadas, OAuth e recursos oficiais; VEH-001: cadastros/seguro/listings manuais.
+6. GEO-001: cadastro, marcadores, filtro, vínculo com cartão e mapa mundial offline; GOOGLE-001: hub de 12 serviços e Maps URLs oficiais; OAuth e sincronização pendentes; VEH-001: cadastros/seguro/listings manuais.
 7. FIN-001: importação/conciliação; MAMON-001: simulador e dados de mercado licenciados; nenhum pagamento ou operação real nesta fase.
 8. PILOT-001: rotinas persistentes com níveis de autonomia, aprovação, limites e botão de parada.
 

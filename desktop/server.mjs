@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.8";
+const VERSION = "2.1-desktop-alpha.9";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -26,6 +26,7 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  geoPlaces: {name:"",category:"Outro",address:"",latitude:null,longitude:null,notes:"",cardId:null},
   conversationArchives: { title:"", source:"", text:"", digest:"" },
   messages: { role:"user",content:"",actions:[],meta:{} },
   apps: { name:"",description:"",icon:"layout-grid",html:"",state:{},versions:[] },
@@ -141,6 +142,11 @@ function createStore(dataDir) {
   const meta = key => { const r=db.prepare("SELECT value FROM meta WHERE key=?").get(key);return r?JSON.parse(r.value):undefined; };
   const setMeta = (key,value) => db.prepare("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key,JSON.stringify(value));
   function validate(kind,row) {
+    if(kind==="geoPlaces"){
+      if(typeof row.name!=="string"||!row.name.trim()||row.name.length>160||typeof row.address!=="string"||row.address.length>500||typeof row.notes!=="string"||row.notes.length>4000||!["Casa","Trabalho","Saúde","Serviços","Comércio","Veículos","Espiritualidade","Viagem","Outro"].includes(row.category))fail(400,"Local geográfico inválido");
+      if(!((row.latitude===null&&row.longitude===null)||(typeof row.latitude==="number"&&Number.isFinite(row.latitude)&&Math.abs(row.latitude)<=90&&typeof row.longitude==="number"&&Number.isFinite(row.longitude)&&Math.abs(row.longitude)<=180)))fail(400,"Latitude e longitude devem ser informadas juntas e estar dentro dos limites");
+      if(row.cardId!==null){if(!Number.isSafeInteger(row.cardId)||row.cardId<1)fail(400,"Cartão inválido");requireRecord("cards",row.cardId);}
+    }
     if (kind==="spaces" || kind==="panels" || kind==="apps" || kind==="chords") {if(typeof row.name!=="string" || !row.name.trim()) fail(400,"Nome obrigatório");}
     if (kind==="cards" || kind==="songs" || kind==="improvements") {if(typeof row.title!=="string" || !row.title.trim()) fail(400,"Título obrigatório");}
     if (kind==="cards") requireRecord("spaces",row.spaceId);
@@ -166,7 +172,7 @@ function createStore(dataDir) {
   function remove(kind,id) {
     requireRecord(kind,id);
     if(kind==="spaces"){if(list("spaces").length<=1)fail(400,"Mantenha pelo menos um mapa");for(const r of list("cards").filter(r=>r.spaceId===id))remove("cards",r.id);}
-    if(kind==="cards"){for(const r of list("links").filter(r=>r.fromId===id||r.toId===id))remove("links",r.id);db.prepare("DELETE FROM files WHERE card_id=?").run(id);for(const r of list("calls").filter(r=>r.cardId===id))save("calls",r.id,{cardId:null});}
+    if(kind==="cards"){for(const place of list("geoPlaces").filter(p=>p.cardId===id))save("geoPlaces",place.id,{cardId:null});for(const r of list("links").filter(r=>r.fromId===id||r.toId===id))remove("links",r.id);db.prepare("DELETE FROM files WHERE card_id=?").run(id);for(const r of list("calls").filter(r=>r.cardId===id))save("calls",r.id,{cardId:null});}
     if(kind==="panels")for(const r of list("rows").filter(r=>r.panelId===id))remove("rows",r.id);
     db.prepare("DELETE FROM records WHERE kind=? AND id=?").run(kind,id);
   }
@@ -262,7 +268,7 @@ function createStore(dataDir) {
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
     return transaction(()=>{
       const maps={spaces:new Map(),cards:new Map(),panels:new Map()};
-      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages"]){
+      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
         for(const row of records){
           if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");

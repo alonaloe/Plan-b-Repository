@@ -1,69 +1,71 @@
-/* Plan-B service worker v3: guarda o programa inteiro para abrir sem internet.
-   Dados: o próprio app guarda uma cópia local (IndexedDB) e sincroniza depois. */
-const CACHE = "planb-shell-v3";
+/* Plan-B: cache completo e versionado, gerado pelo build.
+   Somente arquivos do programa. Dados e credenciais não entram neste cache. */
+const BUILD = "__PLANB_BUILD_ID__";
+const FILES = /* __PLANB_FILES__ */ [];
+const CACHE = "planb-shell-" + BUILD;
 const FONTS = "planb-fonts-v1";
+const PATHS = new Set(FILES);
 
 async function precache() {
+  if (!FILES.includes("/") || !FILES.some(p => p.startsWith("/assets/"))) throw new Error("Build offline incompleto");
   const c = await caches.open(CACHE);
-  const res = await fetch("/", { cache: "no-store", credentials: "same-origin" });
-  if (!res.ok) return;
-  const html = await res.clone().text();
-  await c.put("/", res);
-  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
-  await Promise.all(["/icon.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", ...assets].map((u) => c.add(u).catch(() => {})));
+  try {
+    for (const path of FILES) {
+      const response = await fetch(path, { cache: "reload", credentials: "same-origin" });
+      const type = response.headers.get("content-type") || "";
+      if (!response.ok || response.redirected || (path === "/" ? !type.includes("text/html") : type.includes("text/html"))) {
+        throw new Error("Arquivo offline indisponível: " + path);
+      }
+      if (path === "/") {
+        const html = await response.clone().text();
+        if (!FILES.some(p => p.startsWith("/assets/") && html.includes(p))) throw new Error("HTML não corresponde ao build");
+      }
+      await c.put(path, response);
+    }
+  } catch (error) {
+    await caches.delete(CACHE);
+    throw error;
+  }
 }
 
-self.addEventListener("install", (e) => {
-  e.waitUntil(precache().catch(() => {}));
-  self.skipWaiting();
-});
-self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== FONTS).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
-});
+// Não ativa a versão nova antes que TODOS os arquivos estejam disponíveis.
+// Sem skipWaiting: uma janela aberta continua na versão anterior até fechar.
+self.addEventListener("install", e => e.waitUntil(precache()));
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(k => k.startsWith("planb-shell-") && k !== CACHE).map(k => caches.delete(k)));
+  await self.clients.claim();
+})()));
 
-self.addEventListener("fetch", (e) => {
+self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-
-  // fontes do Google: guarda na primeira vez
   if (url.origin === "https://fonts.googleapis.com" || url.origin === "https://fonts.gstatic.com") {
-    e.respondWith(caches.open(FONTS).then(async (c) => {
+    e.respondWith((async () => {
+      const c = await caches.open(FONTS);
       const hit = await c.match(req);
       if (hit) return hit;
-      try { const r = await fetch(req); if (r.ok || r.type === "opaque") c.put(req, r.clone()); return r; } catch { return hit || Response.error(); }
-    }));
-    return;
-  }
-  if (url.origin !== location.origin || url.pathname.startsWith("/api") || url.pathname.startsWith("/.netlify")) return;
-
-  // páginas: rede primeiro (versão nova), cópia guardada sem internet
-  if (req.mode === "navigate") {
-    e.respondWith((async () => {
-      try {
-        const r = await fetch(req);
-        const type = r.headers.get("content-type") || "";
-        if (r.ok && type.includes("text/html")) {
-          const copy = r.clone();
-          caches.open(CACHE).then(async (c) => {
-            await c.put("/", copy.clone());
-            // guarda também os arquivos da versão nova
-            const html = await copy.text();
-            for (const m of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) if (!(await c.match(m[1]))) c.add(m[1]).catch(() => {});
-          });
-        }
-        return r;
-      } catch {
-        return (await caches.match("/")) || Response.error();
-      }
+      const r = await fetch(req);
+      if (r.ok || r.type === "opaque") await c.put(req, r.clone()).catch(() => {});
+      return r;
     })());
     return;
   }
-  // arquivos do programa (nomes com hash) e ícones: cache primeiro
-  if (url.pathname.startsWith("/assets/") || /\.(png|svg|webmanifest)$/.test(url.pathname)) {
-    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((r) => {
-      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-      return r;
-    })));
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api") || url.pathname.startsWith("/.netlify")) return;
+
+  // HTML e assets pertencem sempre à mesma versão, inclusive após reiniciar.
+  if (req.mode === "navigate") {
+    e.respondWith((async () => {
+      const c = await caches.open(CACHE);
+      return (await c.match("/")) || fetch(req);
+    })());
+    return;
+  }
+  if (PATHS.has(url.pathname)) {
+    e.respondWith((async () => {
+      const c = await caches.open(CACHE);
+      return (await c.match(url.pathname)) || fetch(req);
+    })());
   }
 });

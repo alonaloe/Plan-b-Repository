@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/prepare-offline.mjs",
     "typecheck": "tsc --noEmit",
+    "test:offline": "node --test tests/offline-shell.test.mjs",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

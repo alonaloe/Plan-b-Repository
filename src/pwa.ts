@@ -22,5 +22,15 @@ export async function install() {
 
 export function registerSW() {
   if (!("serviceWorker" in navigator) || import.meta.env.DEV) return Promise.resolve(false);
-  return navigator.serviceWorker.register("/sw.js").then(() => true).catch(() => false);
+  return navigator.serviceWorker.register("/sw.js").then(async () => {
+    // Registrar não significa que a instalação terminou. Nunca anunciar o cache
+    // como pronto antes de existir um worker ativo.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        navigator.serviceWorker.ready.then(() => true),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 15000); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  }).catch(() => false);
 }

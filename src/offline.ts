@@ -22,13 +22,15 @@ function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) 
   return idb().then((d) => new Promise<T>((resolve, reject) => {
     const t = d.transaction(store, mode);
     const req = fn(t.objectStore(store));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    t.oncomplete = () => resolve(req.result);
+    t.onabort = () => reject(t.error ?? new Error("Operação local cancelada"));
+    t.onerror = () => reject(t.error ?? req.error);
   }));
 }
 
 export const cacheGet = <T,>(key: string) => tx<{ data: T; at: number } | undefined>("cache", "readonly", (s) => s.get(key)).then((r) => r?.data).catch(() => undefined);
 export const cachePut = (key: string, data: unknown) => tx("cache", "readwrite", (s) => s.put({ data, at: Date.now() }, key)).catch(() => {});
+export const outboxSize = () => tx<number>("outbox", "readonly", (s) => s.count());
 const cacheKeys = () => tx<IDBValidKey[]>("cache", "readonly", (s) => s.getAllKeys()).catch(() => [] as IDBValidKey[]);
 
 /* ---------- Fila de alterações ---------- */
@@ -83,10 +85,12 @@ export async function enqueue(method: string, path: string, body?: unknown) {
 }
 
 function remap(v: any, map: Map<number, number>): any {
-  if (typeof v === "number" && v < 0 && map.has(v)) return map.get(v);
-  if (Array.isArray(v)) return v.map((x) => remap(x, map));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, remap(x, map)]));
-  return v;
+  // Só referências relacionais de nível superior; não alterar valores
+  // financeiros, notas ou campos definidos pelo usuário dentro de data.
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  const fields = new Set(["id", "spaceId", "cardId", "fromId", "toId", "panelId", "appId"]);
+  return Object.fromEntries(Object.entries(v).map(([k, x]) =>
+    [k, fields.has(k) && typeof x === "number" && map.has(x) ? map.get(x) : x]));
 }
 
 let syncing: Promise<number> | null = null;
@@ -99,7 +103,7 @@ export function syncOutbox(): Promise<number> {
     let sent = 0;
     for (const it of items) {
       const path = it.path.replace(/\/(-\d+)(?=\/|$|\?)/g, (m, n) => (map.has(Number(n)) ? `/${map.get(Number(n))}` : m));
-      if (/\/-\d+(\/|$|\?)/.test(path)) { await tx("outbox", "readwrite", (s) => s.delete(it.id!)); continue; } // item que nunca chegou a existir
+      if (/\/-\d+(\/|$|\?)/.test(path)) break; // mantém o item para recuperação
       let res: Response;
       try {
         res = await fetch(path, {
@@ -110,15 +114,37 @@ export function syncOutbox(): Promise<number> {
       } catch {
         break; // a internet caiu de novo: tenta depois
       }
-      if (res.ok && it.tempId) {
-        const j = await res.json().catch(() => null);
-        if (j?.id) map.set(it.tempId, j.id);
+      // 401/403, erros de validação e páginas de login nunca confirmam uma gravação.
+      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) break;
+      const j = await res.json().catch(() => null);
+      if (!j || typeof j !== "object") break;
+      if (it.tempId) {
+        if (!Number.isSafeInteger(j?.id) || j.id <= 0) break;
+        map.set(it.tempId, j.id);
       }
-      // 4xx: o servidor recusou (ex.: item apagado) — descarta para não travar a fila
-      if (res.ok || (res.status >= 400 && res.status < 500)) {
-        await tx("outbox", "readwrite", (s) => s.delete(it.id!));
-        sent++;
-      } else break;
+      // Persiste a substituição dos IDs na fila ANTES de remover a criação.
+      // Assim, uma queda de rede entre criar e editar não perde a referência.
+      const d = await idb();
+      await new Promise<void>((resolve, reject) => {
+        const t = d.transaction("outbox", "readwrite");
+        const s = t.objectStore("outbox");
+        const cursor = s.openCursor();
+        cursor.onsuccess = () => {
+          const c = cursor.result;
+          if (!c) return;
+          const pending = c.value as OutItem;
+          if (pending.id === it.id) c.delete();
+          else if (it.tempId) {
+            const nextPath = pending.path.replace(/\/(-\d+)(?=\/|$|\?)/g, (m, n) => map.has(Number(n)) ? "/" + map.get(Number(n)) : m);
+            c.update({ ...pending, path: nextPath, body: remap(pending.body, map) });
+          }
+          c.continue();
+        };
+        t.oncomplete = () => resolve();
+        t.onabort = () => reject(t.error ?? new Error("Fila local não confirmada"));
+        t.onerror = () => reject(t.error);
+      });
+      sent++;
     }
     await refreshCount();
     return sent;
@@ -138,6 +164,9 @@ export async function syncOfflineChat() {
   const items = offlineChat.all();
   if (!items.length) return 0;
   const r = await fetch("/api/messages", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }) });
-  if (r.ok) offlineChat.clear();
-  return r.ok ? items.length : 0;
+  if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return 0;
+  // Não apaga novas mensagens adicionadas enquanto o envio estava em andamento.
+  const remaining = offlineChat.all().slice(items.length);
+  localStorage.setItem(CHAT_KEY, JSON.stringify(remaining));
+  return items.length;
 }

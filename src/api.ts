@@ -43,7 +43,7 @@ async function request<T>(method: string, path: string, data?: unknown): Promise
   if (method === "GET") {
     try {
       const r = await raw<T>("GET", path);
-      cachePut(path, r);
+      await cachePut(path, r);
       return r;
     } catch (e) {
       if (e instanceof OfflineError) {

@@ -201,7 +201,7 @@ ONLINE E OFFLINE
     (gastei, recebi, lembre de, anote, trabalhei N horas, salve o contato, abra...).
     As alterações ficam na fila e sobem sozinhas quando a internet voltar.
   - A tela sempre mostra se o Núcleo está ONLINE ou OFFLINE.
-  - Abra pelo menos uma vez com internet para ele guardar a cópia local.
+  - Abra pelo menos uma vez com internet. Em Sistema, clique em "Preparar cópia\n    offline" e aguarde o resultado. Feche, desconecte a internet e abra de novo\n    para testar. Anexos e modelos de IA online precisam de conexão.
 
 ATUALIZAÇÕES
   Não precisa baixar de novo: cada nova versão publicada chega sozinha ao abrir.

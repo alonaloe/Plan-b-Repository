@@ -16,26 +16,26 @@ export function summarize(list,at){
  vehiclesExpired:vehicles.filter(v=>v.dueDate<today).length,vehiclesDueSoon:vehicles.filter(v=>v.dueDate>=today&&v.dueDate<=week).length,
  expiredRates:rates.filter(r=>r.validUntil<today).length};
 }
-export function createAutopilot({store,clock=Date.now}){
+export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
  let config={...defaults,...store.meta("autopilotConfig")};
  if(typeof config.enabled!=="boolean"||!intervals.includes(config.intervalMinutes))config={...defaults};
  let history=store.meta("autopilotHistory")??[];
  if(!Array.isArray(history))history=[];
- let next=config.enabled?clock():null,lastError=null;
- function status(){return {enabled:config.enabled,intervalMinutes:config.intervalMinutes,nextAt:next===null?null:new Date(next).toISOString(),history:history.slice(0,30),lastError};}
+ let next=config.enabled?clock():null,lastError=null,deferred=null;
+ function status(){return {enabled:config.enabled,intervalMinutes:config.intervalMinutes,nextAt:next===null?null:new Date(next).toISOString(),history:history.slice(0,30),lastError,deferred};}
  function run(trigger="manual"){
   const at=clock(),report={at:new Date(at).toISOString(),trigger,counts:summarize(store.list,at)};
   const updated=[report,...history].slice(0,30);
-  store.setMeta("autopilotHistory",updated);history=updated;lastError=null;
+  store.setMeta("autopilotHistory",updated);history=updated;lastError=null;deferred=null;
   next=config.enabled?at+config.intervalMinutes*60000:null;
   return status();
  }
  function configure(input){
   if(!input||typeof input.enabled!=="boolean"||!intervals.includes(input.intervalMinutes)||input.confirmed!==true||Object.keys(input).some(k=>!["enabled","intervalMinutes","confirmed"].includes(k)))fail(400,"Confirme a configuração do Autopilot");
   const newConfig={enabled:input.enabled,intervalMinutes:input.intervalMinutes};
-  store.setMeta("autopilotConfig",newConfig);config=newConfig;next=config.enabled?clock():null;
+  store.setMeta("autopilotConfig",newConfig);config=newConfig;deferred=null;next=config.enabled?clock():null;
   return status();
  }
- function tick(){if(next!==null&&clock()>=next){try{run("scheduled");}catch{lastError="Última verificação programada falhou.";next=clock()+config.intervalMinutes*60000;}}}
+ function tick(){if(next!==null&&clock()>=next){try{const reasons=pressure();if(reasons.length){deferred={at:new Date(clock()).toISOString(),reasons};next=clock()+60000;return;}run("scheduled");}catch{lastError="Última verificação programada falhou.";next=clock()+config.intervalMinutes*60000;}}}
  return {status,run,configure,tick};
 }

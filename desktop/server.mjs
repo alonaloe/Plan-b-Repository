@@ -1,3 +1,5 @@
+import {saveCapture} from "./quick-capture.mjs";
+import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
 import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay} from "./mamon-bridge.mjs";
@@ -11,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.14";
+const VERSION = "2.1-desktop-alpha.15";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -350,8 +352,9 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
   let networkMode="offline";
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
-  const autopilot=createAutopilot({store:s});
-  const timer=setInterval(()=>autopilot.tick(),10000);timer.unref();
+  const health=createHostHealth({dataDir:resolve(dataDir)});
+  const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
+  const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
       if(req.headers.host!==new URL(origin).host)fail(403,"Host não autorizado");
@@ -377,6 +380,23 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="quick-capture"){
+        if(parts.length===4&&parts[2]==="audio"&&method==="GET"&&!q.size&&/^\d+$/.test(parts[3])){
+          const f=s.db.prepare("SELECT * FROM files WHERE id=?").get(Number(parts[3]));
+          if(!f||!["audio/webm","audio/ogg","audio/mp4","audio/wav"].includes(f.mime)||!s.get("cards",f.card_id)?.data?.quickCapture)fail(404,"Áudio não encontrado");
+          res.writeHead(200,{"content-type":f.mime,"content-length":f.content.length,"cache-control":"no-store","Content-Security-Policy":"default-src 'none'; sandbox"});return res.end(Buffer.from(f.content));
+        }
+        if(parts.length!==2||q.size)fail(404,"Rota inválida");
+        if(method==="GET")return json(res,s.list("cards").filter(c=>c.data?.quickCapture).slice(0,200).map(card=>({card,attachments:s.files(card.id)})));
+        if(method==="POST"){const r=saveCapture(s,await jsonBody(req));return json(res,r,r.duplicate?200:201);}
+        fail(405,"Método não permitido");
+      }
+      if(kind==="desktop-health"){
+        if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local de saúde do servidor");
+        const audit=await autoControlSummary(auditDir);
+        const a=autopilot.status();
+        return json(res,{host:health.status(),networkMode,localAiBusy:aiRunning,autocontrol:{history:audit.history,recent:audit.recent,last:audit.last},autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:a.deferred,lastReport:a.history[0]??null}});
+      }
       if(kind==="desktop-mode"){
         if(parts.length!==2||q.size)fail(404,"Rota inválida");
         if(method==="GET")return json(res,modeStatus());

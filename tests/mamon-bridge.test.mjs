@@ -40,6 +40,7 @@ test("HTTP/SQLite: importação confirmada, dedupe e backup de extratos; Paper s
   const changed={...body,csv:csv.replace("100.25","100.26")},conflict=await call(base+"preview","POST",changed);assert.equal(conflict.conflicts,1);await call(base+"import","POST",{...changed,digest:conflict.digest,confirmed:true},409);
   await call("/api/financeMovements","GET",undefined,405);await call("/api/financeAccounts/"+account.id,"DELETE",undefined,409);await call("/api/financeAccounts/"+account.id,"PATCH",{currency:"BRL"},409);
   assert.equal((await call(base+"reconcile","POST",{accountId:account.id,from:"2026-12-01",to:"2026-12-02",openingCents:10000,closingCents:17500})).matched,true);
+  await call("/api/desktop-mode","POST",{mode:"online",confirmed:true});
   const paper="/api/alpaca-paper/";await call(paper+"connect","POST",{key:"PK_TEST12345",secret:"fake_secret_test_123"},400);
   await call(paper+"connect","POST",{key:"PK_TEST12345",secret:"fake_secret_test_123",confirmed:true});await call(paper+"orders","POST",{confirmed:true},404);
   const backup=await call("/api/export");assert.equal(backup.financeMovements.length,2);assert.equal(JSON.stringify(backup).includes("fake_secret_test_123"),false);assert.equal(backup.transactions.length,0);

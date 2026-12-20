@@ -46,3 +46,6 @@ Leitura integral do relatório SoFi de 18/12/2026 e conversa compartilhada; requ
 
 ## MAMON-002 — Alpha 13
 Importação CSV normalizada de extratos, confirmação, hash de IDs, deduplicação/conflitos, histórico por conta, conciliação de intervalo e backup. Adaptador de leitura Alpaca Paper usa API oficial fixa com chaves fornecidas pelo titular temporariamente; testes de protocolo simulados. Sem conexão efetiva ao titular, ordens, cotação/monitoramento automático ou outros conectores. Ver MAMON-002.md.
+
+## PILOT-001 — Alpha 14
+Seletor Desktop Offline/Permitir online por sessão, mantendo SQLite e bloqueando os conectores Google Agenda/Alpaca Paper em offline, cancelando requisições e sessões locais. Autopilot de monitoramento local com rotina durável, pausa, verificação manual, relatórios de contagens, consulta pelo Núcleo. Não executa comandos externos, pagamentos, ordens ou sincronização, nem roda após encerrar o servidor. Ver PILOT-001.md. Teste físico e conexões reais pendentes.

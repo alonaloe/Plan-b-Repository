@@ -27,12 +27,12 @@ async function boundedJson(response){
  try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{fail(503,"Resposta Google inválida.");}
 }
 export function createGoogleCalendar({fetchImpl=fetch,clock=Date.now}={}){
- let pending=null,session=null,events=new Map(),epoch=0,busy=false,hasMore=false,lastRead=null;
- const clear=()=>{epoch++;pending=null;session=null;events.clear();hasMore=false;lastRead=null;};
+ let pending=null,session=null,events=new Map(),epoch=0,busy=false,hasMore=false,lastRead=null,controller=new AbortController();
+ const clear=()=>{controller.abort();controller=new AbortController();epoch++;pending=null;session=null;events.clear();hasMore=false;lastRead=null;};
  const expire=()=>{if(pending&&pending.until<=clock())pending=null;if(session&&session.until<=clock()){session=null;events.clear();lastRead=null;hasMore=false;epoch++;}};
  const status=()=>{expire();return {connected:!!session,pending:!!pending,expiresAt:session?new Date(session.until).toISOString():null,lastRead,hasMore,busy};};
  async function request(url,options){
-  try{return await fetchImpl(url,{...options,redirect:"error",signal:AbortSignal.timeout(15000)});}catch{fail(503,"Não foi possível conectar ao Google. Confira a internet.");}
+  try{return await fetchImpl(url,{...options,redirect:"error",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});}catch{fail(503,"Não foi possível conectar ao Google. Confira a internet.");}
  }
  function begin(credentials,origin){
   expire();if(busy||session)fail(409,"Desconecte a sessão atual antes de iniciar outra.");

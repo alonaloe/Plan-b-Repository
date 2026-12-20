@@ -39,6 +39,7 @@ test("Google Agenda: HTTP local, callback externo isolado, cópia idempotente e 
   const distDir=join(root,"dist"),dataDir=join(root,"data");await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html><head></head></html>");
   run=await startDesktop({distDir,dataDir,port:0,google});
   const call=async(path,method="GET",body,status=200,site="same-origin")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"sec-fetch-site":site,...(body?{"content-type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  await call("/api/desktop-mode","POST",{mode:"online",confirmed:true});
   const base="/api/google-calendar/";await call(base+"connect","POST",{confirmed:true,credentials},403,"cross-site");await call(base+"events","POST",{confirmed:true},401);await call(base+"connect","POST",{credentials},400);
   const started=await call(base+"connect","POST",{confirmed:true,credentials});const u=new URL(started.url),state=u.searchParams.get("state");
   const callback=async(s)=>fetch(run.url+"/oauth/google/callback?"+query(s),{headers:{"sec-fetch-site":"cross-site"}});

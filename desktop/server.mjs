@@ -1,3 +1,4 @@
+import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
 import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay} from "./mamon-bridge.mjs";
 import { createGoogleCalendar } from "./google-calendar.mjs";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.13";
+const VERSION = "2.1-desktop-alpha.14";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -345,13 +346,19 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
   const autoControl=createAutoControl({auditDir});
   let origin;
   let aiRunning=false;
+  // Explicit, per-process consent. Never infer connectivity from local server health.
+  let networkMode="offline";
+  const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
+  const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
+  const autopilot=createAutopilot({store:s});
+  const timer=setInterval(()=>autopilot.tick(),10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
       if(req.headers.host!==new URL(origin).host)fail(403,"Host não autorizado");
       const callbackUrl=new URL(req.url,origin);
       if(callbackUrl.pathname==="/oauth/google/callback"&&req.method==="GET"){
         // Only this one exact endpoint accepts cross-site navigation. OAuth validates single-use state.
-        let ok=false;try{ok=await google.callback(callbackUrl.searchParams);}catch{}
+        let ok=false;try{requireOnline();ok=await google.callback(callbackUrl.searchParams);}catch{}
         res.writeHead(ok?200:400,{"content-type":"text/html; charset=utf-8","cache-control":"no-store","Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"});
         return res.end("<!doctype html><html lang=pt-BR><meta charset=utf-8><title>Plan-B Google Agenda</title><h1>"+(ok?"Google Agenda conectado":"Autorização não concluída")+"</h1><p>Retorne ao Plan-B e atualize o estado da conexão. Você pode fechar esta janela.</p></html>");
       }
@@ -370,6 +377,25 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="desktop-mode"){
+        if(parts.length!==2||q.size)fail(404,"Rota inválida");
+        if(method==="GET")return json(res,modeStatus());
+        if(method!=="POST")fail(405,"Método não permitido");
+        const b=await jsonBody(req);
+        if(!plain(b)||!["offline","online"].includes(b.mode)||b.confirmed!==true||Object.keys(b).some(k=>!["mode","confirmed"].includes(k)))fail(400,"Confirme o modo de conexão");
+        networkMode=b.mode;
+        if(networkMode==="offline"){google.clear();alpaca.clear();}
+        return json(res,modeStatus());
+      }
+      if(kind==="autopilot"){
+        if(parts.length!==3||q.size)fail(404,"Rota inválida");
+        if(parts[2]==="status"&&method==="GET")return json(res,autopilot.status());
+        if(method!=="POST")fail(405,"Método não permitido");
+        const b=await jsonBody(req);
+        if(parts[2]==="configure")return json(res,autopilot.configure(b));
+        if(parts[2]==="run"&&plain(b)&&b.confirmed===true&&Object.keys(b).length===1)return json(res,autopilot.run());
+        fail(400,"Operação Autopilot inválida");
+      }
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
       if(kind==="mamon-statement"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de extrato inválida");
@@ -392,8 +418,8 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
         if(parts[2]==="status"&&method==="GET")return json(res,alpaca.status());
         if(method!=="POST")fail(405,"Método não permitido");
         const b=await jsonBody(req);if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a consulta Alpaca Paper");
-        if(parts[2]==="connect")return json(res,await alpaca.connect(b.key,b.secret));
-        if(parts[2]==="read")return json(res,await alpaca.read());
+        if(parts[2]==="connect"){requireOnline();return json(res,await alpaca.connect(b.key,b.secret));}
+        if(parts[2]==="read"){requireOnline();return json(res,await alpaca.read());}
         if(parts[2]==="disconnect"){alpaca.clear();return json(res,alpaca.status());}
         fail(404,"Somente leitura de conta e posições Paper disponível");
       }
@@ -404,10 +430,10 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
         if(method!=="POST")fail(405,"Método não permitido");
         let b;try{b=JSON.parse((await readBody(req,64*1024)).toString());}catch(e){if(e.status)throw e;fail(400,"JSON inválido");}
         if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a operação Google");
-        if(action==="connect")return json(res,google.begin(b.credentials,origin));
-        if(action==="events")return json(res,await google.list());
-        if(action==="disconnect")return json(res,await google.disconnect());
-        if(action==="import"){
+        if(action==="connect"){requireOnline();return json(res,google.begin(b.credentials,origin));}
+        if(action==="events"){requireOnline();return json(res,await google.list());}
+        if(action==="disconnect"){if(networkMode==="offline"){google.clear();return json(res,{revoked:null});}return json(res,await google.disconnect());}
+        if(action==="import"){requireOnline();
           if(typeof b.key!=="string"||!Number.isSafeInteger(b.spaceId)||b.spaceId<1)fail(400,"Evento ou mapa inválido");
           const e=google.selected(b.key);
           const result=s.transaction(()=>{
@@ -516,10 +542,10 @@ export async function startDesktop({distDir,dataDir,port=4187,ollama=createOllam
       fail(405,"Método não permitido");
     }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Erro no servidor local"},e.status??500);else res.end();if(!e.status)console.error(e);}
   });
-  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{try{s.db.close();}finally{releaseLock();}throw e;});
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;google.clear();alpaca.clear();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(timer);google.clear();alpaca.clear();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

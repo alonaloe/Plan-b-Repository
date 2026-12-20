@@ -37,3 +37,6 @@ Adaptador consultivo Ollama local (loopback fixo), detecção de modelo GGUF, co
 
 ## GOOGLE-002 — Alpha 10
 Integração Google Agenda Desktop por OAuth com PKCE e escopo calendar.events.readonly, credenciais e tokens temporários apenas na memória do processo, consulta sob demanda da agenda principal e cópia seletiva idempotente de eventos em cartões offline. Não é sincronização bidirecional; conta real, múltiplas contas, demais serviços, armazenamento seguro durável e integração direta com Núcleo permanecem pendentes. Ver GOOGLE-002.md.
+
+## VEH-001 — Alpha 11
+Garagem, manutenção, documentos, apólices e anúncios manuais com comparação por moeda e vencimentos, vínculos com cartões/anexos, mapa geográfico e lançamentos existentes. Persistência e restauração SQLite/JSON com referências remapeadas. Sem integração direta com Marketplace/seguradoras, cotações ou transações automáticas; teste físico pendente. Ver VEH-001.md.

@@ -5,7 +5,7 @@ const root=resolve("desktop-release/Plan-B");
 rmSync(root,{recursive:true,force:true});
 mkdirSync(join(root,"desktop"),{recursive:true});
 cpSync("dist",join(root,"dist"),{recursive:true});
-for(const f of ["server.mjs","diagnostic.mjs","lock.mjs","maintenance.mjs","launcher.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
+for(const f of ["server.mjs","diagnostic.mjs","lock.mjs","maintenance.mjs","launcher.mjs","autocontrol.mjs","autocontrol-cli.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
 cpSync("desktop/LEIA-ME.txt",join(root,"LEIA-ME.txt"));
 // Windows CI uses the official setup-node distribution. Distribute the
 // unmodified executable with its license; Linux builds retain Node fallback.
@@ -21,5 +21,6 @@ const pre='@echo off\nsetlocal\ncd /d "%~dp0"\nset "NODE=runtime\\node.exe"\nif 
 cmd("Plan-B.cmd",pre+'"%NODE%" desktop\\launcher.mjs start\nif errorlevel 1 pause\n');
 cmd("Launcher.cmd",pre+'"%NODE%" desktop\\launcher.mjs menu\nif errorlevel 1 pause\n');
 cmd("Diagnostico.cmd",pre+'"%NODE%" desktop\\launcher.mjs diagnostic\npause\n');
+cmd("AutoControl.cmd",pre+'"%NODE%" desktop\\launcher.mjs autocontrol\nif errorlevel 1 pause\n');
 const m=makeManifest(root);verifyPackage(root);
 console.log("Pacote criado:",root,m.id);

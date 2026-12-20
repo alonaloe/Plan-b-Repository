@@ -1,0 +1,180 @@
+/* Núcleo local: entende comandos simples em português quando não há internet.
+   As alterações entram na fila e sobem para a nuvem quando a conexão voltar. */
+import { api, type Card, type Overview, type Space } from "./api";
+import { cacheGet } from "./offline";
+import type { ModuleId, Nav } from "./store";
+
+export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean };
+
+const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+const MODULE_WORDS: Array<[RegExp, ModuleId]> = [
+  [/\b(central|inicio|painel principal)\b/, "central"],
+  [/\b(mapas?)\b/, "mapas"],
+  [/\b(contatos?|discador|ligac)/, "contatos"],
+  [/\b(obrigac|tarefas|agenda)/, "obrigacoes"],
+  [/\b(financ|dinheiro|gastos|contas)/, "financas"],
+  [/\b(trabalho|horas)\b/, "trabalho"],
+  [/\b(musica|cifras?|violao|acordes?)\b/, "musica"],
+  [/\b(studio|paineis|painel)\b/, "paineis"],
+  [/\b(apps?|aplicativos?|programas?)\b/, "apps"],
+  [/\b(sistema|configurac|launcher|diagnostic)/, "sistema"],
+];
+
+/** "38,74" · "R$ 1.234,56" · "112.90" · "50" → centavos */
+export function parseAmount(s: string): number | null {
+  const m = s.match(/(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+  if (!m) return null;
+  let v = m[1];
+  if (v.includes(",")) v = v.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, "");
+  const n = Math.round(parseFloat(v) * 100);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Entende "amanhã às 9h", "hoje 14:30", "dia 20", "segunda". */
+export function parseWhen(s: string): Date | null {
+  const t = strip(s);
+  const now = new Date();
+  let d: Date | null = null;
+  if (/\bdepois de amanha\b/.test(t)) d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+  else if (/\bamanha\b/.test(t)) d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  else if (/\bhoje\b/.test(t)) d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dia = t.match(/\bdia (\d{1,2})(?:\/(\d{1,2}))?\b/);
+  if (dia) {
+    const month = dia[2] ? Number(dia[2]) - 1 : now.getMonth();
+    d = new Date(now.getFullYear(), month, Number(dia[1]));
+    if (d < new Date(now.getFullYear(), now.getMonth(), now.getDate())) d.setMonth(d.getMonth() + (dia[2] ? 12 : 1));
+  }
+  const dias = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+  const wd = dias.findIndex((w) => new RegExp(`\\b${w}\\b`).test(t));
+  if (!d && wd >= 0) {
+    const diff = (wd - now.getDay() + 7) % 7 || 7;
+    d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+  }
+  const h = t.match(/\b(?:as|a|ate)?\s*(\d{1,2})(?:h|:)(\d{2})?\b/) ?? t.match(/\bas (\d{1,2})\b/);
+  if (h) {
+    d ??= new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    d.setHours(Number(h[1]), Number(h[2] ?? 0), 0, 0);
+    if (d < now && !/\bhoje\b/.test(t) && !dia && wd < 0 && !/amanha/.test(t)) d.setDate(d.getDate() + 1);
+  } else if (d) d.setHours(9, 0, 0, 0);
+  return d;
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+function guessCategory(t: string) {
+  const c: Array<[RegExp, string]> = [
+    [/mercado|supermercado|padaria|comida|lanche|restaurante|ifood|almoco|jantar/, "Alimentação"],
+    [/gasolina|combustivel|uber|onibus|estacionamento|pedagio|carro|oficina/, "Transporte"],
+    [/aluguel|luz|agua|internet|condominio|gas\b/, "Casa"],
+    [/farmacia|remedio|medico|consulta|dentista/, "Saúde"],
+    [/salario|pagamento|cliente|servico/, "Trabalho"],
+  ];
+  return c.find(([r]) => r.test(t))?.[1] ?? "Geral";
+}
+
+export async function localNucleo(text: string, spaces: Space[]): Promise<LocalReply> {
+  const raw = text.trim();
+  const t = strip(raw);
+  const actions: LocalReply["actions"] = [];
+  const firstSpace = spaces[0]?.id;
+
+  // abrir telas e mapas
+  const open = t.match(/^(?:abr[aei]r?|mostr[ae]r?|ir para|va para|vai para|entr[ae] n[oa])\s+(?:o |a |os |as )?(.+)$/);
+  if (open) {
+    const target = open[1];
+    const sp = spaces.find((s) => target.includes(strip(s.name)));
+    if (sp) return { text: `Abrindo o mapa ${sp.name}.`, actions: [{ tool: "abrir", summary: `Abrindo o mapa ${sp.name}` }], navigate: { module: "mapas", spaceId: sp.id }, changed: false };
+    const mod = MODULE_WORDS.find(([r]) => r.test(target));
+    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
+    if (mod) return { text: `Abrindo ${LABEL[mod[1]] ?? mod[1]}.`, actions: [{ tool: "abrir", summary: `Abrindo ${LABEL[mod[1]] ?? mod[1]}` }], navigate: { module: mod[1] }, changed: false };
+  }
+
+  // finanças
+  const spent = t.match(/^(?:gastei|paguei|comprei|saiu)\b/);
+  const got = t.match(/^(?:recebi|ganhei|entrou|caiu)\b/);
+  if (spent || got) {
+    const cents = parseAmount(raw);
+    if (cents) {
+      const desc = raw.replace(/^\S+\s*/, "").replace(/(r\$\s*)?\d[\d.,]*\s*(reais|real|dolares)?/i, "").replace(/^\s*(de|em|no|na|com|do|da|pelo|pela)\s+/i, "").replace(/\s+hoje\s*$/i, "").trim() || (got ? "Entrada" : "Gasto");
+      const kind = got ? "entrada" : "saida";
+      await api.post("/api/transactions", { kind, amountCents: cents, description: cap(desc), category: guessCategory(strip(desc)), status: "pago", date: new Date().toISOString() });
+      const s = `${kind === "entrada" ? "Entrada" : "Saída"} de ${brl(cents)}: ${cap(desc)}`;
+      actions.push({ tool: "registrar_transacao", summary: s });
+      return { text: `Registrado: ${s}.`, actions, changed: true };
+    }
+  }
+
+  // horas de trabalho
+  const work = t.match(/^trabalhei\s+(\d+(?:[.,]\d+)?)\s*(?:h|horas?)/);
+  if (work) {
+    const hours = parseFloat(work[1].replace(",", "."));
+    const rate = t.match(/(?:a|por)\s+(\d+(?:[.,]\d{1,2})?)\s*(?:reais|por hora|\/h|a hora)?/);
+    const client = raw.match(/\b(?:para|pra|na|no)\s+(?:a |o )?([A-ZÀ-Ú][\wÀ-ú ]+)$/)?.[1]?.trim() ?? "";
+    await api.post("/api/work", { hours, rateCents: rate ? Math.round(parseFloat(rate[1].replace(",", ".")) * 100) : 0, client, note: "", paid: false, date: new Date().toISOString() });
+    const s = `${hours}h registradas${client ? ` para ${client}` : ""}`;
+    actions.push({ tool: "registrar_horas", summary: s });
+    return { text: `${s}.`, actions, changed: true };
+  }
+
+  // contatos
+  const contact = raw.match(/^(?:salv[ae]r?|adicion[ae]r?|cri[ae]r?)\s+(?:o\s+)?contato\s+(?:d[eo]a?\s+)?(.+?)(?:,?\s*(?:telefone|tel|numero|número|cel)\s*:?\s*([+\d][\d\s().-]{6,}))?$/i);
+  if (contact) {
+    const name = contact[1].replace(/[,.]$/, "").trim();
+    const phone = contact[2]?.trim();
+    await api.post("/api/cards", { spaceId: firstSpace, type: "contato", title: cap(name), body: "", data: phone ? { phone } : {} });
+    const s = `Contato criado: ${cap(name)}${phone ? ` (${phone})` : ""}`;
+    actions.push({ tool: "criar_cartao", summary: s });
+    return { text: `${s}.`, actions, changed: true };
+  }
+
+  // tarefas e lembretes
+  const remind = raw.match(/^(?:me\s+)?(?:lembr[ae](?:-me)?(?:\s+de|\s+que)?|lembrete:?|tarefa:?|preciso|tenho que)\s+(.+)$/i);
+  if (remind) {
+    const when = parseWhen(remind[1]);
+    const title = cap(remind[1]
+      .replace(/(^|\s)(depois de amanh[ãa]|amanh[ãa]|hoje)(?=\s|$|[,.])/gi, " ")
+      .replace(/(^|\s)(?:[àa]s?|at[ée])\s*\d{1,2}(?:h\d{0,2}|:\d{2})?(?=\s|$|[,.])/gi, " ")
+      .replace(/(^|\s)\d{1,2}(?:h\d{0,2}|:\d{2})(?=\s|$|[,.])/gi, " ")
+      .replace(/(^|\s)dia \d{1,2}(\/\d{1,2})?(?=\s|$|[,.])/gi, " ")
+      .replace(/(^|\s)(n[ao] |na próxima |nesta )?(segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo)(-feira)?(?=\s|$|[,.])/gi, " ")
+      .replace(/\s{2,}/g, " ").trim().replace(/[,.]$/, "")) || "Lembrete";
+    await api.post("/api/cards", { spaceId: firstSpace, type: "tarefa", title, body: "", dueAt: when?.toISOString() ?? null });
+    const s = `Tarefa criada: ${title}${when ? ` (${when.toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })})` : ""}`;
+    actions.push({ tool: "criar_cartao", summary: s });
+    return { text: `${s}.`, actions, changed: true };
+  }
+
+  // notas e ideias
+  const note = raw.match(/^(anot[ae]r?|nota|ideia|anotação)\s*:?\s+(.+)$/i);
+  if (note) {
+    const type = /^ideia/i.test(note[1]) ? "ideia" : "nota";
+    const body = note[2].trim();
+    await api.post("/api/cards", { spaceId: firstSpace, type, title: cap(body.slice(0, 70)), body });
+    const s = `${type === "ideia" ? "Ideia" : "Nota"} guardada: ${cap(body.slice(0, 60))}`;
+    actions.push({ tool: "criar_cartao", summary: s });
+    return { text: `${s}.`, actions, changed: true };
+  }
+
+  // consultas a partir do que está guardado no aparelho
+  if (/\b(tarefas|o que tenho|agenda|compromissos)\b/.test(t)) {
+    const ov = await cacheGet<Overview>("/api/overview");
+    const tasks = (ov?.tasks ?? []) as Card[];
+    if (!tasks.length) return { text: "Não encontrei tarefas abertas na cópia guardada neste aparelho.", actions, changed: false };
+    return { text: `Suas próximas tarefas (cópia local):\n${tasks.slice(0, 6).map((x) => `- ${x.title}${x.dueAt ? ` — ${new Date(x.dueAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`).join("\n")}`, actions, changed: false };
+  }
+  if (/\b(saldo|quanto (eu )?tenho)\b/.test(t)) {
+    const ov = await cacheGet<Overview>("/api/overview");
+    if (ov) return { text: `Pela última sincronização, seu saldo é ${brl(ov.balanceCents)} (entradas ${brl(ov.incomeCents)}, saídas ${brl(ov.expenseCents)}).`, actions, changed: false };
+  }
+
+  // não entendeu: guarda para não perder
+  await api.post("/api/cards", { spaceId: firstSpace, type: "nota", title: cap(raw.slice(0, 70)), body: `${raw}\n\n(anotado pelo Núcleo sem internet)` });
+  actions.push({ tool: "criar_cartao", summary: `Nota guardada: ${cap(raw.slice(0, 60))}` });
+  return {
+    text: "Estou sem internet, então trabalho no modo local. Guardei sua mensagem como nota para não perder. Sem conexão eu entendo: gastei/recebi valores, lembre de…, anote…, ideia…, trabalhei N horas, salve o contato…, abra (tela ou mapa), tarefas e saldo.",
+    actions, changed: true,
+  };
+}

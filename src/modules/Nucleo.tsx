@@ -1,0 +1,372 @@
+import { useEffect, useRef, useState } from "react";
+import { Mic, MicOff, Send, Volume2, VolumeX, Trash2, Repeat, Wand2, Paperclip, X, ThumbsUp, ThumbsDown, Copy, FileText, Globe, WifiOff, Cpu, Check } from "lucide-react";
+import { api, OfflineError, type JobView, type Message } from "../api";
+import { MODEL_LABEL, useApp, type Nav } from "../store";
+import { listen, speak, stopSpeaking, voiceSupported } from "../voice";
+import { useToast } from "../ui";
+import { useNet, ping } from "../net";
+import { Markdown } from "../md";
+import { localNucleo } from "../localNucleo";
+import { offlineChat } from "../offline";
+
+export type OrbState = "idle" | "listening" | "thinking" | "speaking";
+
+export function Orb({ state, size = 44, offline }: { state: OrbState; size?: number; offline?: boolean }) {
+  return (
+    <div className={`orb orb-${state} ${offline ? "orb-offline" : ""}`} style={{ width: size, height: size }} aria-hidden>
+      <span className="orb-ring r1" />
+      <span className="orb-ring r2" />
+      <span className="orb-ring r3" />
+      <span className="orb-core" />
+    </div>
+  );
+}
+
+const SUGGESTIONS = [
+  "Crie o mapa da Bank Energy e adicione o gerente Ricardo Matos, telefone 508 555 0143",
+  "Monte um app de controle de hábitos com check diário e sequência de dias",
+  "Gastei 38,74 no mercado hoje",
+  "Analise meu uso do Plan-B e sugira 3 melhorias para o sistema",
+  "Mude a cor do sistema para um verde-água e me chame de Alon",
+  "Quais são minhas tarefas desta semana?",
+];
+
+type Pending = { name: string; mime: string; data: string; size: number; preview?: string };
+const MAX_TOTAL = 4_000_000;
+
+async function fileToPending(f: File): Promise<Pending> {
+  if (/^image\/(png|jpeg|webp|gif|heic|heif)$/.test(f.type) || f.type.startsWith("image/")) {
+    // reduz fotos grandes (ex.: página do caderno) para caber e ler bem
+    const url = URL.createObjectURL(f);
+    const img = await new Promise<HTMLImageElement>((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = err; i.src = url; });
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    const dataUrl = c.toDataURL("image/jpeg", 0.86);
+    const data = dataUrl.split(",")[1];
+    return { name: f.name.replace(/\.\w+$/, "") + ".jpg", mime: "image/jpeg", data, size: Math.round(data.length * 0.75), preview: dataUrl };
+  }
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  const mime = f.type || (/\.(md|txt|csv)$/i.test(f.name) ? "text/plain" : "application/octet-stream");
+  return { name: f.name, mime, data: btoa(bin), size: f.size };
+}
+
+async function getJob(id: string): Promise<JobView> {
+  const r = await fetch(`/api/chat/${id}`, { credentials: "same-origin", cache: "no-store" });
+  if (!r.ok) throw new Error(`Erro ${r.status}`);
+  return r.json();
+}
+async function runInline(id: string): Promise<JobView> {
+  const r = await fetch(`/api/chat/${id}/inline`, { method: "POST", credentials: "same-origin" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? `Erro ${r.status}`);
+  return j;
+}
+
+/** Acompanha a execução do Núcleo ao vivo até o fim. */
+export async function followJob(id: string, onUpdate: (j: JobView) => void): Promise<JobView> {
+  fetch("/api/nucleo-run", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
+  const started = Date.now();
+  let inline: Promise<JobView> | null = null;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 700));
+    let j: JobView;
+    try { j = await getJob(id); } catch (e) { if (Date.now() - started > 15 * 60_000) throw e; continue; }
+    onUpdate(j);
+    if (j.status === "done" || j.status === "error") return j;
+    // se a execução em segundo plano não começou, o Núcleo trabalha por aqui mesmo, em partes
+    const stuck = (j.status === "queued" && Date.now() - started > 7000) || (j.status === "paused" && Date.now() - j.updatedAt > 3000);
+    if (stuck && !inline) {
+      inline = runInline(id).then((x) => { onUpdate(x); return x; }).finally(() => { inline = null; });
+    }
+    if (Date.now() - started > 16 * 60_000) throw new Error("O Núcleo demorou demais para responder.");
+  }
+}
+
+function Bubble({ m, onRate }: { m: Message; onRate: (m: Message, r: 1 | -1, comment?: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [fix, setFix] = useState("");
+  const [copied, setCopied] = useState(false);
+  const rated = m.meta?.rating;
+  return (
+    <div className={`bubble bubble-${m.role} ${m.meta?.offline ? "bubble-offline" : ""}`}>
+      {m.meta?.files?.length ? <div className="bubble-files">{m.meta.files.map((f, i) => <span key={i} className="chip"><FileText size={12} /> {f.name}</span>)}</div> : null}
+      {m.role === "assistant" ? <Markdown text={m.content} /> : <div className="bubble-text">{m.content}</div>}
+      {m.actions?.length > 0 && !m.actions.every((a) => m.content.includes(a.summary)) && (
+        <ul className="bubble-actions">
+          {m.actions.map((a, i) => <li key={i}>{a.summary}</li>)}
+        </ul>
+      )}
+      {m.role === "assistant" && (
+        <div className="bubble-foot">
+          {m.meta?.offline ? <span className="muted"><WifiOff size={11} /> modo local</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
+          <div className="spacer" />
+          <button className="icon-btn xs" title="Copiar" onClick={() => { navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>
+          {m.id > 0 && (
+            <>
+              <button className={`icon-btn xs ${rated === 1 ? "on" : ""}`} title="Boa resposta" onClick={() => onRate(m, 1)}><ThumbsUp size={13} /></button>
+              <button className={`icon-btn xs ${rated === -1 ? "on-bad" : ""}`} title="Resposta ruim — ensinar o Núcleo" onClick={() => setAsking((a) => !a)}><ThumbsDown size={13} /></button>
+            </>
+          )}
+        </div>
+      )}
+      {asking && (
+        <form className="teach" onSubmit={(e) => { e.preventDefault(); onRate(m, -1, fix.trim()); setAsking(false); setFix(""); }}>
+          <input className="input" autoFocus value={fix} onChange={(e) => setFix(e.target.value)} placeholder="O que eu deveria ter feito? (vira uma lição)" />
+          <button className="btn btn-accent btn-sm">Ensinar</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: boolean; prefill?: string; onPrefillUsed?: () => void }) {
+  const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings } = useApp();
+  const toast = useToast();
+  const net = useNet();
+  const [msgs, setMsgs] = useState<Message[] | null>(null);
+  const [text, setText] = useState("");
+  const [state, setState] = useState<OrbState>("idle");
+  const [live, setLive] = useState<JobView | null>(null);
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [model, setModel] = useState<string>(() => localStorage.getItem("pb.modelo") ?? "");
+  const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem("pb.voz") !== "0");
+  const [handsFree, setHandsFree] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const stopRef = useRef<() => void>(() => {});
+  const listRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const navRef = useRef<Nav>(nav);
+  navRef.current = nav;
+  const handsFreeRef = useRef(handsFree);
+  handsFreeRef.current = handsFree;
+  const activeModel = (model || settings.model) as keyof typeof MODEL_LABEL;
+
+  const loadMsgs = () => api.get<Message[]>("/api/messages").then((server) => {
+    const local = offlineChat.all().map((m, i) => ({ id: -1 - i, role: m.role, content: m.content, actions: m.actions ?? [], meta: { offline: true }, createdAt: m.createdAt }) as Message);
+    setMsgs([...server, ...local]);
+  }).catch(() => setMsgs([]));
+  useEffect(() => { loadMsgs(); }, [net.online]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  }, [msgs, state, live?.partial, live?.steps.length]);
+  useEffect(() => {
+    localStorage.setItem("pb.voz", voiceOn ? "1" : "0");
+    if (!voiceOn) stopSpeaking();
+  }, [voiceOn]);
+  useEffect(() => { localStorage.setItem("pb.modelo", model); }, [model]);
+  useEffect(() => {
+    if (prefill) { send(prefill); onPrefillUsed?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill]);
+
+  async function addFiles(list: FileList | File[]) {
+    const next = [...files];
+    for (const f of Array.from(list)) {
+      try {
+        const p = await fileToPending(f);
+        if (next.reduce((n, x) => n + x.size, 0) + p.size > MAX_TOTAL) { toast("Limite de ~4 MB por mensagem. Para arquivos grandes, anexe direto no cartão.", "erro"); break; }
+        next.push(p);
+      } catch { toast(`Não consegui ler ${f.name}`, "erro"); }
+    }
+    setFiles(next);
+  }
+
+  function finish(reply: Message, navigate?: Nav | null, changed?: boolean) {
+    setMsgs((m) => [...(m ?? []), reply]);
+    if (changed) { bump(); reloadSpaces(); }
+    if (navigate) go(navigate);
+    if (voiceOn) {
+      setState("speaking");
+      speak(reply.content, () => {
+        setState("idle");
+        if (handsFreeRef.current) startListening();
+      });
+    } else setState("idle");
+  }
+
+  async function sendLocal(t: string) {
+    const r = await localNucleo(t, spaces);
+    const now = new Date().toISOString();
+    offlineChat.add({ role: "user", content: t, createdAt: now });
+    offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now });
+    finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta: { offline: true }, createdAt: now }, r.navigate, r.changed);
+  }
+
+  async function send(raw: string) {
+    const t = raw.trim();
+    if ((!t && !files.length) || state === "thinking") return;
+    const sending = files;
+    setText("");
+    setFiles([]);
+    stopSpeaking();
+    const temp: Message = { id: -Date.now(), role: "user", content: t || "(arquivos)", actions: [], meta: sending.length ? { files: sending.map((f) => ({ name: f.name, mime: f.mime })) } : undefined, createdAt: new Date().toISOString() };
+    setMsgs((m) => [...(m ?? []), temp]);
+    setState("thinking");
+    try {
+      if (!net.online) {
+        if (sending.length) toast("Sem internet os arquivos não podem ser analisados; enviei só o texto.", "erro");
+        await sendLocal(t);
+        return;
+      }
+      let created: { id: string };
+      try {
+        created = await api.post<{ id: string }>("/api/chat", {
+          text: t, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, module: navRef.current.module, spaceId: navRef.current.spaceId,
+          model: model || undefined, files: sending.map(({ name, mime, data }) => ({ name, mime, data })),
+        });
+      } catch (e) {
+        if (e instanceof OfflineError) { await sendLocal(t); ping(); return; }
+        throw e;
+      }
+      setLive({ id: created.id, kind: "chat", status: "queued", steps: [], partial: "", thinking: "", updatedAt: Date.now() });
+      const job = await followJob(created.id, setLive);
+      setLive(null);
+      if (job.status === "error") throw new Error(job.error ?? "O Núcleo não conseguiu terminar.");
+      const r = job.result as { message: Message; navigate: Nav | null; changed: boolean; settingsChanged: boolean };
+      if (r.settingsChanged) reloadSettings();
+      finish(r.message, r.navigate, r.changed);
+    } catch (e) {
+      setLive(null);
+      setState("idle");
+      const msg = (e as Error).message;
+      setMsgs((m) => [...(m ?? []), { id: -Date.now() - 1, role: "assistant", content: msg, actions: [], createdAt: new Date().toISOString() }]);
+      toast(msg, "erro");
+    }
+  }
+
+  async function rate(m: Message, rating: 1 | -1, comment?: string) {
+    setMsgs((x) => x?.map((y) => (y.id === m.id ? { ...y, meta: { ...y.meta, rating } } : y)) ?? x);
+    try {
+      const r = await api.post<{ lesson: unknown }>("/api/feedback", { messageId: m.id, rating, comment });
+      toast(r.lesson ? "Lição aprendida. O Núcleo vai seguir isso daqui pra frente." : rating > 0 ? "Obrigado! Isso ajuda o Núcleo a melhorar." : "Avaliação registrada.");
+    } catch (e) { toast((e as Error).message, "erro"); }
+  }
+
+  function startListening() {
+    if (!voiceSupported()) return toast("Use Chrome ou Edge para comandos de voz.", "erro");
+    stopSpeaking();
+    setState("listening");
+    stopRef.current = listen({
+      onPartial: (p) => setText(p),
+      onFinal: (f) => send(f),
+      onEnd: () => setState((s) => (s === "listening" ? "idle" : s)),
+      onError: (e) => toast(e, "erro"),
+    });
+  }
+  function toggleMic() {
+    if (state === "listening") stopRef.current();
+    else startListening();
+  }
+  async function clear() {
+    if (!confirm("Apagar o histórico da conversa com o Núcleo? A memória e as lições continuam.")) return;
+    await api.del("/api/messages");
+    offlineChat.clear();
+    setMsgs([]);
+  }
+
+  const lastStep = live?.steps[live.steps.length - 1]?.label;
+  const status = { idle: "Pronto", listening: "Ouvindo…", thinking: lastStep ? `${lastStep}…` : "Pensando…", speaking: "Falando" }[state];
+  const name = settings.assistantName || "Núcleo";
+
+  return (
+    <div className={`nucleo ${compact ? "nucleo-compact" : ""} ${drag ? "nucleo-drag" : ""}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
+      {!compact && (
+        <div className="nucleo-hero">
+          <Orb state={state} size={92} offline={!net.online} />
+          <div>
+            <div className="kicker">{name} · inteligência central</div>
+            <h1>Fale, e o Plan-B faz.</h1>
+            <p className="muted">Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho.</p>
+          </div>
+        </div>
+      )}
+      <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
+        {net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
+          : <><WifiOff size={13} /> <strong>Offline</strong> · modo local: comandos simples, sincroniza quando a internet voltar{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
+        <div className="spacer" />
+        {net.online && (
+          <div className="seg seg-xs" title="Modelo de IA">
+            {(["maximo", "equilibrado", "rapido"] as const).map((k) => (
+              <button key={k} className={activeModel === k ? "on" : ""} onClick={() => setModel(k === settings.model ? "" : k)}>{{ maximo: "Máximo", equilibrado: "Equilibrado", rapido: "Rápido" }[k]}</button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="nucleo-list" ref={listRef}>
+        {msgs === null && <div className="muted pad">Carregando conversa…</div>}
+        {msgs?.length === 0 && (
+          <div className="suggestions">
+            <div className="kicker">Experimente dizer</div>
+            {SUGGESTIONS.slice(0, compact ? 4 : 6).map((s) => (
+              <button key={s} className="suggestion" onClick={() => send(s)}><Wand2 size={14} /> {s}</button>
+            ))}
+          </div>
+        )}
+        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} />)}
+        {state === "thinking" && (
+          <div className="bubble bubble-assistant live">
+            {live && live.steps.length > 0 && (
+              <ul className="live-steps">
+                {live.steps.slice(-6).map((s, i, a) => <li key={s.at + s.label} className={i === a.length - 1 && !live.partial ? "now" : ""}>{s.label}</li>)}
+              </ul>
+            )}
+            {live?.partial ? <Markdown text={live.partial} /> : (
+              <div className="thinking-row">
+                <span className="dots"><span /><span /><span /></span>
+                {live?.thinking ? <span className="thought">{live.thinking.slice(-160)}</span> : <span className="muted small">{live?.status === "queued" ? "Preparando…" : "Pensando…"}</span>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="nucleo-input">
+        <div className="nucleo-status">
+          <Orb state={state} size={18} offline={!net.online} />
+          <span className="grow ellipsis">{status}</span>
+          <button className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree((h) => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho">
+            <Repeat size={13} /> {compact ? "" : "Conversa contínua"}
+          </button>
+          <button className={`chip ${voiceOn ? "chip-on" : ""}`} onClick={() => setVoiceOn((v) => !v)} title="Ler as respostas em voz alta">
+            {voiceOn ? <Volume2 size={13} /> : <VolumeX size={13} />} Voz
+          </button>
+          {!compact && <button className="chip" onClick={clear} title="Limpar conversa"><Trash2 size={13} /></button>}
+        </div>
+        {files.length > 0 && (
+          <div className="pending-files">
+            {files.map((f, i) => (
+              <span key={i} className="pending-file">
+                {f.preview ? <img src={f.preview} alt="" /> : <FileText size={14} />}
+                <span className="ellipsis">{f.name}</span>
+                <button className="icon-btn xs" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} aria-label="Remover"><X size={12} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        <form className="nucleo-form" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+          <button type="button" className={`mic ${state === "listening" ? "mic-on" : ""}`} onClick={toggleMic} aria-label={state === "listening" ? "Parar de ouvir" : "Falar"}>
+            {state === "listening" ? <MicOff size={18} /> : <Mic size={18} />}
+          </button>
+          <button type="button" className="attach" onClick={() => fileRef.current?.click()} aria-label="Anexar foto, PDF ou arquivo" title="Anexar foto, PDF ou texto"><Paperclip size={17} /></button>
+          <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,text/*,.md,.csv,.json,.txt" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          <textarea
+            value={text}
+            rows={1}
+            placeholder={net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => { const imgs = Array.from(e.clipboardData.files); if (imgs.length) { e.preventDefault(); addFiles(imgs); } }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
+          />
+          <button className="send" disabled={(!text.trim() && !files.length) || state === "thinking"} aria-label="Enviar"><Send size={17} /></button>
+        </form>
+      </div>
+    </div>
+  );
+}

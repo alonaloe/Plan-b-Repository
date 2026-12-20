@@ -7,7 +7,7 @@ const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const positiveId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 export type ToolEvent = {
-  seq: number; tool: string; status: "confirmed" | "failed"; summary: string;
+  seq: number; tool: string; status: "confirmed" | "failed" | "blocked"; summary: string;
   refresh: boolean; settingsChanged: boolean; navigate?: Nav;
 };
 
@@ -43,6 +43,10 @@ export function createToolEvent(seq: number, tool: string, label: string, action
   return event;
 }
 
+export function blockedToolEvent(seq: number, tool: string, label: string): ToolEvent {
+  return {seq, tool, status:"blocked", summary:label + " — permissão insuficiente", refresh:false, settingsChanged:false};
+}
+
 /** Consume server snapshots once, in sequence. Ignore malformed or gapped
  * data; a later full snapshot can fill a missing entry. Failed events cannot
  * request navigation or writes. */
@@ -52,9 +56,9 @@ export function consumeToolEvents(raw: unknown, previous: number): {events: Tool
   if (!Array.isArray(raw)) return {events,cursor};
   for (const value of raw) {
     if (!object(value) || !positiveId(value.seq) || value.seq <= cursor) continue;
-    if (value.seq !== cursor + 1 || typeof value.tool !== "string" || typeof value.summary !== "string" || !["confirmed","failed"].includes(String(value.status)) || typeof value.refresh !== "boolean" || typeof value.settingsChanged !== "boolean") break;
+    if (value.seq !== cursor + 1 || typeof value.tool !== "string" || typeof value.summary !== "string" || !["confirmed","failed","blocked"].includes(String(value.status)) || typeof value.refresh !== "boolean" || typeof value.settingsChanged !== "boolean") break;
     const ok = value.status === "confirmed";
-    const event: ToolEvent = {seq:value.seq,tool:value.tool.slice(0,100),summary:value.summary.slice(0,500),status:ok?"confirmed":"failed",refresh:ok&&value.refresh,settingsChanged:ok&&value.settingsChanged};
+    const event: ToolEvent = {seq:value.seq,tool:value.tool.slice(0,100),summary:value.summary.slice(0,500),status:ok?"confirmed":value.status==="blocked"?"blocked":"failed",refresh:ok&&value.refresh,settingsChanged:ok&&value.settingsChanged};
     const nav = ok ? validatedNav(value.navigate) : undefined;
     if (nav) event.navigate = nav;
     events.push(event); cursor = event.seq;

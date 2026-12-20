@@ -1,7 +1,7 @@
 name: Plan-B Desktop Windows
 on:
   push:
-    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events]
+    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events, chatgpt/core-002-permissions]
   workflow_dispatch:
 permissions:
   contents: read

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.1";
+const VERSION = "2.1-desktop-alpha.2";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -40,6 +40,7 @@ function createStore(dataDir) {
   mkdirSync(dataDir,{recursive:true});
   const db = new DatabaseSync(join(dataDir,"plan-b.sqlite"));
   db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS records_kind ON records(kind); CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL, created_at TEXT NOT NULL)");
+  db.exec("CREATE TABLE IF NOT EXISTS nucleo_undo (token TEXT PRIMARY KEY, kind TEXT NOT NULL, record_id INTEGER NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT)");
   const list = kind => db.prepare("SELECT id,data FROM records WHERE kind=? ORDER BY id DESC").all(kind).map(r=>({...JSON.parse(r.data),id:r.id}));
   const get = (kind,id) => { const r=db.prepare("SELECT id,data FROM records WHERE kind=? AND id=?").get(kind,id);return r?{...JSON.parse(r.data),id:r.id}:null; };
   const requireRecord = (kind,id) => get(kind,Number(id)) || fail(404,"Registro não encontrado");
@@ -81,6 +82,38 @@ function createStore(dataDir) {
   const spaces=()=>list("spaces").map(s=>({...s,cardCount:list("cards").filter(c=>c.spaceId===s.id).length})).reverse();
   const panels=()=>list("panels").map(p=>({...p,rowCount:list("rows").filter(r=>r.panelId===p.id).length})).reverse();
   const files=cardId=>db.prepare("SELECT id,card_id AS cardId,name,mime,length(content) AS size,created_at AS createdAt FROM files WHERE card_id=? ORDER BY id DESC").all(cardId);
+  const digest = row => createHash("sha256").update(JSON.stringify(row)).digest("hex");
+  const localKinds = new Set(["cards","transactions","work"]);
+  function createNucleoRecord(b){
+    if(!plain(b)||!["consulta","organizar","administrar"].includes(b.permission)||!localKinds.has(b.kind)||!plain(b.data))fail(400,"Pedido do Núcleo inválido");
+    if(b.permission==="consulta"){
+      add("logs",{level:"aviso",source:"permissões do Núcleo",message:"Criação local bloqueada",detail:JSON.stringify({kind:b.kind,permission:b.permission})});
+      fail(403,"Modo Consulta não permite criar registros");
+    }
+    return transaction(()=>{
+      const row=add(b.kind,b.data),token=randomUUID();
+      db.prepare("INSERT INTO nucleo_undo(token,kind,record_id,digest,created_at) VALUES(?,?,?,?,?)").run(token,b.kind,row.id,digest(row),now());
+      add("logs",{level:"info",source:"ações do Núcleo",message:"Registro local criado",detail:JSON.stringify({kind:b.kind,id:row.id,permission:b.permission})});
+      return {record:row,undoToken:token};
+    });
+  }
+  function undoNucleoRecord(b){
+    if(!plain(b)||typeof b.token!=="string"||!(/^[0-9a-f-]{36}$/i.test(b.token)))fail(400,"Identificador de reversão inválido");
+    return transaction(()=>{
+      const op=db.prepare("SELECT * FROM nucleo_undo WHERE token=?").get(b.token);
+      if(!op||!localKinds.has(op.kind))fail(404,"Reversão não encontrada neste banco");
+      if(op.used_at)fail(409,"Esta ação já foi desfeita");
+      const row=get(op.kind,op.record_id);
+      if(!row||digest(row)!==op.digest)fail(409,"Registro alterado ou removido desde a criação; revise manualmente");
+      if(op.kind==="cards"&&(files(row.id).length||list("links").some(l=>l.fromId===row.id||l.toId===row.id)||list("calls").some(c=>c.cardId===row.id)))fail(409,"Cartão possui anexos, conexões ou chamadas; revise manualmente");
+      // Never invoke cascading deletion; only the exact newly created row.
+      db.prepare("DELETE FROM records WHERE kind=? AND id=?").run(op.kind,row.id);
+      db.prepare("UPDATE nucleo_undo SET used_at=? WHERE token=?").run(now(),b.token);
+      add("logs",{level:"info",source:"ações do Núcleo",message:"Criação local desfeita pelo usuário",detail:JSON.stringify({kind:op.kind,id:row.id})});
+      for(const m of list("messages").filter(m=>m.meta?.undoToken===b.token))save("messages",m.id,{meta:{...m.meta,undoDone:true}});
+      return {ok:true,kind:op.kind,id:row.id};
+    });
+  }
   function overview(){
     const all=list("cards"), tasks=all.filter(c=>c.type==="tarefa"&&c.status==="aberta"), tx=list("transactions"), paid=tx.filter(t=>t.status==="pago"), work=list("work");
     const total=kind=>paid.filter(t=>t.kind===kind).reduce((n,t)=>n+t.amountCents,0);
@@ -89,7 +122,7 @@ function createStore(dataDir) {
   }
   function exportData(){
     const b={formato:"plan-b-backup-v2",versao:VERSION,exportadoEm:now(),attachments:[],settings:Object.entries(settings()).map(([key,value])=>({key,value}))};
-    for(const kind of Object.keys(schema))b[exportNames[kind]??kind]=list(kind);
+    for(const kind of Object.keys(schema))b[exportNames[kind]??kind]=list(kind).map(row=>{if(kind!=="messages"||!plain(row.meta))return row;const {undoToken,undoDone,...meta}=row.meta;return {...row,meta};});
     return b;
   }
   function importData(b){
@@ -103,6 +136,7 @@ function createStore(dataDir) {
         for(const row of records){
           if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");
           const copy={...row};
+          if(kind==="messages"&&plain(copy.meta)){const {undoToken,undoDone,...meta}=copy.meta;copy.meta=meta;}
           for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(field==="cardId")copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
           let r=kind==="spaces"?list("spaces").find(s=>s.name.toLowerCase()===String(copy.name).toLowerCase()):null;
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
@@ -113,7 +147,7 @@ function createStore(dataDir) {
       return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0};
     });
   }
-  return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData};
+  return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData,createNucleoRecord,undoNucleoRecord};
 }
 
 async function readBody(req,max=12*1024*1024){
@@ -145,6 +179,7 @@ export async function startDesktop({distDir,dataDir,port=4187}){
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
       if(kind==="ping"&&method==="GET")return json(res,{ok:true,mode:"local",version:VERSION,instance:s.meta("instance")});
       if(kind==="status"&&method==="GET")return json(res,{ok:true,version:VERSION,dbMs:0,cards:s.list("cards").length,spaces:s.list("spaces").length,memories:s.list("memories").length,errors:s.list("logs").filter(x=>x.level==="erro").length});
       if(kind==="overview"&&method==="GET")return json(res,s.overview());

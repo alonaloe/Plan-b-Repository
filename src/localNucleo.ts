@@ -1,11 +1,12 @@
 /* Núcleo local: entende comandos simples em português quando não há internet.
    As alterações entram na fila e sobem para a nuvem quando a conexão voltar. */
+import { canUseTool, type PermissionMode } from "./nucleoPermissions";
 import { api, type Card, type Overview, type Space } from "./api";
 import { cacheGet } from "./offline";
 import { isDesktop } from "./net";
 import type { ModuleId, Nav } from "./store";
 
-export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean };
+export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean; undoToken?: string };
 
 const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -76,7 +77,20 @@ function guessCategory(t: string) {
   return c.find(([r]) => r.test(t))?.[1] ?? "Geral";
 }
 
-export async function localNucleo(text: string, spaces: Space[]): Promise<LocalReply> {
+export async function localNucleo(text: string, spaces: Space[], permission: PermissionMode = "consulta"): Promise<LocalReply> {
+  let undoToken: string | undefined;
+  const blocked = Symbol("permission-blocked");
+  const create = async (kind: "cards" | "transactions" | "work", data: unknown) => {
+    const tool = kind === "cards" ? "criar_cartao" : kind === "transactions" ? "registrar_transacao" : "registrar_horas";
+    if (!canUseTool(permission, tool)) throw blocked;
+    if (isDesktop) {
+      const r = await api.post<{undoToken:string}>("/api/nucleo-local/record",{kind,data,permission});
+      undoToken = r.undoToken;
+    } else {
+      await api.post("/api/" + kind, data);
+    }
+  };
+  try {
   const raw = text.trim();
   const t = strip(raw);
   const actions: LocalReply["actions"] = [];
@@ -101,10 +115,10 @@ export async function localNucleo(text: string, spaces: Space[]): Promise<LocalR
     if (cents) {
       const desc = raw.replace(/^\S+\s*/, "").replace(/(r\$\s*)?\d[\d.,]*\s*(reais|real|dolares)?/i, "").replace(/^\s*(de|em|no|na|com|do|da|pelo|pela)\s+/i, "").replace(/\s+hoje\s*$/i, "").trim() || (got ? "Entrada" : "Gasto");
       const kind = got ? "entrada" : "saida";
-      await api.post("/api/transactions", { kind, amountCents: cents, description: cap(desc), category: guessCategory(strip(desc)), status: "pago", date: new Date().toISOString() });
+      await create("transactions", { kind, amountCents: cents, description: cap(desc), category: guessCategory(strip(desc)), status: "pago", date: new Date().toISOString() });
       const s = `${kind === "entrada" ? "Entrada" : "Saída"} de ${brl(cents)}: ${cap(desc)}`;
       actions.push({ tool: "registrar_transacao", summary: s });
-      return { text: `Registrado: ${s}.`, actions, changed: true };
+      return { text: `Registrado: ${s}.`, actions, changed: true, undoToken };
     }
   }
 
@@ -114,10 +128,10 @@ export async function localNucleo(text: string, spaces: Space[]): Promise<LocalR
     const hours = parseFloat(work[1].replace(",", "."));
     const rate = t.match(/(?:a|por)\s+(\d+(?:[.,]\d{1,2})?)\s*(?:reais|por hora|\/h|a hora)?/);
     const client = raw.match(/\b(?:para|pra|na|no)\s+(?:a |o )?([A-ZÀ-Ú][\wÀ-ú ]+)$/)?.[1]?.trim() ?? "";
-    await api.post("/api/work", { hours, rateCents: rate ? Math.round(parseFloat(rate[1].replace(",", ".")) * 100) : 0, client, note: "", paid: false, date: new Date().toISOString() });
+    await create("work", { hours, rateCents: rate ? Math.round(parseFloat(rate[1].replace(",", ".")) * 100) : 0, client, note: "", paid: false, date: new Date().toISOString() });
     const s = `${hours}h registradas${client ? ` para ${client}` : ""}`;
     actions.push({ tool: "registrar_horas", summary: s });
-    return { text: `${s}.`, actions, changed: true };
+    return { text: `${s}.`, actions, changed: true, undoToken };
   }
 
   // contatos
@@ -125,10 +139,10 @@ export async function localNucleo(text: string, spaces: Space[]): Promise<LocalR
   if (contact) {
     const name = contact[1].replace(/[,.]$/, "").trim();
     const phone = contact[2]?.trim();
-    await api.post("/api/cards", { spaceId: firstSpace, type: "contato", title: cap(name), body: "", data: phone ? { phone } : {} });
+    await create("cards", { spaceId: firstSpace, type: "contato", title: cap(name), body: "", data: phone ? { phone } : {} });
     const s = `Contato criado: ${cap(name)}${phone ? ` (${phone})` : ""}`;
     actions.push({ tool: "criar_cartao", summary: s });
-    return { text: `${s}.`, actions, changed: true };
+    return { text: `${s}.`, actions, changed: true, undoToken };
   }
 
   // tarefas e lembretes
@@ -142,10 +156,10 @@ export async function localNucleo(text: string, spaces: Space[]): Promise<LocalR
       .replace(/(^|\s)dia \d{1,2}(\/\d{1,2})?(?=\s|$|[,.])/gi, " ")
       .replace(/(^|\s)(n[ao] |na próxima |nesta )?(segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo)(-feira)?(?=\s|$|[,.])/gi, " ")
       .replace(/\s{2,}/g, " ").trim().replace(/[,.]$/, "")) || "Lembrete";
-    await api.post("/api/cards", { spaceId: firstSpace, type: "tarefa", title, body: "", dueAt: when?.toISOString() ?? null });
+    await create("cards", { spaceId: firstSpace, type: "tarefa", title, body: "", dueAt: when?.toISOString() ?? null });
     const s = `Tarefa criada: ${title}${when ? ` (${when.toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })})` : ""}`;
     actions.push({ tool: "criar_cartao", summary: s });
-    return { text: `${s}.`, actions, changed: true };
+    return { text: `${s}.`, actions, changed: true, undoToken };
   }
 
   // notas e ideias
@@ -153,10 +167,10 @@ export async function localNucleo(text: string, spaces: Space[]): Promise<LocalR
   if (note) {
     const type = /^ideia/i.test(note[1]) ? "ideia" : "nota";
     const body = note[2].trim();
-    await api.post("/api/cards", { spaceId: firstSpace, type, title: cap(body.slice(0, 70)), body });
+    await create("cards", { spaceId: firstSpace, type, title: cap(body.slice(0, 70)), body });
     const s = `${type === "ideia" ? "Ideia" : "Nota"} guardada: ${cap(body.slice(0, 60))}`;
     actions.push({ tool: "criar_cartao", summary: s });
-    return { text: `${s}.`, actions, changed: true };
+    return { text: `${s}.`, actions, changed: true, undoToken };
   }
 
   // consultas a partir do que está guardado no aparelho
@@ -172,10 +186,14 @@ export async function localNucleo(text: string, spaces: Space[]): Promise<LocalR
   }
 
   // não entendeu: guarda para não perder
-  await api.post("/api/cards", { spaceId: firstSpace, type: "nota", title: cap(raw.slice(0, 70)), body: `${raw}\n\n(anotado pelo Núcleo sem internet)` });
+  await create("cards", { spaceId: firstSpace, type: "nota", title: cap(raw.slice(0, 70)), body: `${raw}\n\n(anotado pelo Núcleo sem internet)` });
   actions.push({ tool: "criar_cartao", summary: `Nota guardada: ${cap(raw.slice(0, 60))}` });
   return {
     text: "Estou sem internet, então trabalho no modo local. Guardei sua mensagem como nota para não perder. Sem conexão eu entendo: gastei/recebi valores, lembre de…, anote…, ideia…, trabalhei N horas, salve o contato…, abra (tela ou mapa), tarefas e saldo.",
-    actions, changed: true,
+    actions, changed: true, undoToken,
   };
+  } catch (e) {
+    if (e !== blocked) throw e;
+    return {text:"Modo Consulta: nenhuma alteração foi feita nos registros. Se quiser criar uma tarefa, nota, contato ou lançamento, selecione Organizar antes de enviar uma nova mensagem.",actions:[],changed:false};
+  }
 }

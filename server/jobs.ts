@@ -1,3 +1,4 @@
+import type { PermissionMode } from "../src/nucleoPermissions.js";
 import type { ToolEvent } from "../src/nucleoEvents.js";
 import { getStore } from "@netlify/blobs";
 
@@ -8,7 +9,7 @@ export type Job = {
   id: string;
   kind: "chat" | "evolve";
   status: "queued" | "running" | "paused" | "done" | "error";
-  input: { text: string; tz: string; module?: string; spaceId?: number; model?: string; files?: Array<{ name: string; mime: string; size: number }> };
+  input: { permission?: PermissionMode; text: string; tz: string; module?: string; spaceId?: number; model?: string; files?: Array<{ name: string; mime: string; size: number }> };
   steps: Step[];
   events?: ToolEvent[];
   partial: string;

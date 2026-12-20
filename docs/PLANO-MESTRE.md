@@ -31,3 +31,6 @@ Data: 20/12/2026. Base examinada: main 6331267 (produção), OFF-001 752c8c4 (PR
 6. GEO-001, GOOGLE-001: locais e camadas, OAuth e recursos oficiais; VEH-001: cadastros/seguro/listings manuais.
 7. FIN-001: importação/conciliação; MAMON-001: simulador e dados de mercado licenciados; nenhum pagamento ou operação real nesta fase.
 8. PILOT-001: rotinas persistentes com níveis de autonomia, aprovação, limites e botão de parada.
+
+## AI-001 / MEM-003 — Alpha 8
+Adaptador consultivo Ollama local (loopback fixo), detecção de modelo GGUF, contexto lexical selecionado e análise opcional de imagem com modelos visuais. Testes de protocolo com inferência simulada; validação real de modelo no PC e avaliação de hardware pendentes. Não há ações automáticas, download automático, conexão a contas externas ou garantia de segurança de serviço Ollama mal configurado.

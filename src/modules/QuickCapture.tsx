@@ -3,6 +3,7 @@ import {Mic,Square,Save,Paperclip,NotebookPen} from "lucide-react";
 import {api,type Card} from "../api";
 import {useApp} from "../store";
 import MobileBridge from "./MobileBridge";
+import VoicePanel from "./VoicePanel";
 type Attachment={id:number;name:string;mime:string;size:number};
 type Captured={card:Card;attachments:Attachment[];duplicate?:boolean};
 const categories=["Ideia","Trabalho","Família","Projeto","Pessoal","Outro"];
@@ -15,7 +16,7 @@ export default function QuickCapture(){
  const {bump}=useApp(),[category,setCategory]=useState("Ideia"),[text,setText]=useState(""),[audio,setAudio]=useState<Blob|null>(null),[url,setUrl]=useState(""),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[requesting,setRequesting]=useState(false),[seconds,setSeconds]=useState(0),[message,setMessage]=useState(""),[history,setHistory]=useState<Captured[]>([]);
  const recordingRef=useRef<MediaRecorder|null>(null),streamRef=useRef<MediaStream|null>(null),timerRef=useRef<number|undefined>(undefined),active=useRef(true),captureId=useRef(crypto.randomUUID()),lock=useRef(false);
  async function refresh(){const rows=await api.get<Captured[]>("/api/quick-capture");if(active.current)setHistory(rows);}
- useEffect(()=>{active.current=true;void refresh().catch(()=>setMessage("Não foi possível carregar o histórico."));return()=>{active.current=false;clearInterval(timerRef.current);if(recordingRef.current&&recordingRef.current.state!=="inactive")recordingRef.current.stop();streamRef.current?.getTracks().forEach(t=>t.stop());};},[]);
+ useEffect(()=>{active.current=true;void refresh().catch(()=>setMessage("Não foi possível carregar o histórico."));const poll=window.setInterval(()=>{if(!lock.current)void refresh().catch(()=>{});},10000);return()=>{clearInterval(poll);active.current=false;clearInterval(timerRef.current);if(recordingRef.current&&recordingRef.current.state!=="inactive")recordingRef.current.stop();streamRef.current?.getTracks().forEach(t=>t.stop());};},[]);
  useEffect(()=>{if(!audio){setUrl("");return;}const u=URL.createObjectURL(audio);setUrl(u);return()=>URL.revokeObjectURL(u);},[audio]);
  async function start(){
   if(recording||requesting||busy)return;setMessage("");setRequesting(true);
@@ -45,9 +46,10 @@ export default function QuickCapture(){
  <label className="btn"><Paperclip size={16}/> Anexar áudio<input type="file" accept="audio/webm,audio/ogg,audio/mp4,audio/wav" disabled={recording||requesting||busy} style={{maxWidth:180}} onChange={e=>{const f=e.target.files?.[0];if(f){const mime=f.type.split(";")[0];if(f.size>max||!types.includes(mime))setMessage("Use WebM, Ogg, M4A ou WAV de até 5 MiB.");else{setAudio(new Blob([f],{type:mime}));setMessage("Áudio pronto para salvar.");}}e.target.value="";}}/></label></div>
  {url&&<><audio controls src={url} style={{maxWidth:"100%"}}/><button className="chip" disabled={busy||recording} onClick={()=>setAudio(null)}>Remover áudio do rascunho</button></>}
  <button className="btn btn-accent" disabled={busy||recording||requesting||(!text.trim()&&!audio)} onClick={()=>void save()}><Save size={17}/> {busy?"Salvando…":"Salvar captura"}</button>
- <p className="small muted">Até 3 minutos de gravação e 5 MiB por áudio. O áudio original é armazenado localmente; não é transcrito automaticamente. Salve antes de fechar esta tela. Backup integral do Launcher inclui áudio; exportação JSON não.</p>
+ <p className="small muted">Até 3 minutos de gravação e 5 MiB por áudio. O áudio original é armazenado localmente. A transcrição opcional usa o motor local abaixo. Salve antes de fechar esta tela. Backup integral do Launcher inclui áudio; exportação JSON não.</p>
  {message&&<p role="status">{message}</p>}
  </section>
+ <VoicePanel audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
  <MobileBridge onImport={()=>{void refresh();bump();}}/>
  <section className="panel" style={panel}><h2>Últimas capturas ({history.length})</h2>{!history.length&&<p className="small muted">Nenhuma captura registrada.</p>}
  {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a></div>)}</article>)}</section>

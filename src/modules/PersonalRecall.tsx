@@ -1,3 +1,4 @@
+import SemanticRecall from "./SemanticRecall";
 import PersonalProfile from "./PersonalProfile";
 import MemoryNeighborhood from "./MemoryNeighborhood";
 import MemoryLinks from "./MemoryLinks";
@@ -41,6 +42,7 @@ export default function PersonalRecall(){
    <label><input type="checkbox" checked={filters.openOnly} disabled={busy||filters.kind==="conversation"} onChange={e=>change({openOnly:e.target.checked})}/> Apenas registros abertos</label>
    <button type="submit" className="btn btn-accent" disabled={busy}>{busy?"Pesquisando…":"Pesquisar memória"}</button>
   </form>
+  <SemanticRecall key={JSON.stringify({...filters,query:""})} filters={filters}/>
   {message&&<p role="status">{message}</p>}
   <MemoryLinks key={result?result.items.map(i=>i.digest).join(":"):"empty"} filters={filters} items={result?.items??[]}/>
   {result&&<div style={{display:"grid",gap:10}}>

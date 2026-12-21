@@ -112,3 +112,6 @@ Exploração local de vínculos confirmados a partir de cada resultado de memór
 
 ## PERSONAL-PROFILE-001 — Alpha 35
 Perfil particular editável, importável e exportável em JSON, persistência no SQLite e seleção explícita em consultas Ollama Desktop. Validação por digest e isolamento de autorizações, sem histórico da conta embutido no código. Ver PERSONAL-PROFILE-001.md.
+
+## SEMANTIC-RECALL-001 — Alpha 36
+Pesquisa por significado com embeddings Ollama local, comparação por cosseno de até 60 prévias no escopo escolhido, dez fontes ranqueadas, revalidação, cancelamento, sem índice persistente ou ações automáticas. Ver SEMANTIC-RECALL-001.md.

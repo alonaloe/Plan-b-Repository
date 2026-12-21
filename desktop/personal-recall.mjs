@@ -22,7 +22,7 @@ function excerpt(body,terms){
  const start=positions.length?Math.max(0,Math.min(...positions)-90):0;
  return (start?"…":"")+body.slice(start,start+300)+(start+300<body.length?"…":"");
 }
-export function searchPersonalMemory(store,body,date=new Date()){
+export function searchPersonalMemory(store,body,date=new Date(),internalLimit=30){
  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","kind","period","category","openOnly","includeArchives"].includes(k)))fail(400,"Filtros inválidos");
  const {query="",kind="all",period="all",category="all",openOnly=false,includeArchives=false}=body;
  if(typeof query!=="string"||query.length>200||!kinds.includes(kind)||!periods.includes(period)||!categories.includes(category)||typeof openOnly!=="boolean"||typeof includeArchives!=="boolean"||(period==="dueToday"&&!["task","event"].includes(kind)))fail(400,"Filtros inválidos");
@@ -84,7 +84,7 @@ export function searchPersonalMemory(store,body,date=new Date()){
   }
  }
  results.sort((a,b)=>period==="dueToday"?a._time-b._time||b.cardId-a.cardId:(b._time||0)-(a._time||0)||(b.cardId??b.archiveId)-(a.cardId??a.archiveId)||(b.fileId??0)-(a.fileId??0));
- return {total:results.length,limit:30,unscheduled,today:w.today,from:period==="all"||period==="dueToday"?null:w.from,period,items:results.slice(0,30).map(({_time,...r})=>r)};
+ return {total:results.length,limit:internalLimit,unscheduled,today:w.today,from:period==="all"||period==="dueToday"?null:w.from,period,items:results.slice(0,internalLimit).map(({_time,...r})=>r)};
 }
 
 // Resolve the exact preview again on the server. No caller-provided text is trusted.
@@ -104,4 +104,33 @@ export function resolvePersonalContext(store,filters,refs,date=new Date()){
   const source=[row.source,"cartão #"+row.cardId,row.fileId!==null?"áudio #"+row.fileId:null,row.category?"categoria: "+row.category:null,"mapa: "+row.space,"criado: "+row.createdAt,"estado: "+row.status,row.dueAt?"prazo: "+row.dueAt:null].filter(Boolean).join(" · ");
   return {id,title:row.title,source,excerpt:row.excerpt,cardId:row.cardId,fileId:row.fileId,spaceId:row.spaceId};
  });
+}
+
+
+// Bounded, on-demand semantic retrieval. No persistent vectors or automatic cloud fallback.
+export async function searchSemanticMemory(store,body,embed,signal){
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
+ const scope=searchPersonalMemory(store,body.filters,new Date(),60);
+ if(!scope.items.length)return {total:scope.total,scanned:0,items:[],truncated:false};
+ const inputs=scope.items.map(r=>[r.title,r.excerpt].filter(Boolean).join("\n"));
+ const vectors=[];
+ // One query vector; batches of up to six record previews.
+ const q=await embed(body.model,[body.query.trim()],signal);
+ const normVector=v=>{
+  if(!Array.isArray(v)||v.length<2||v.length>4096||v.some(x=>typeof x!=="number"||!Number.isFinite(x)))fail(503,"Vetor inválido do modelo local");
+  const mag=Math.hypot(...v);if(!Number.isFinite(mag)||mag<=1e-12)fail(503,"Vetor sem magnitude válida");
+  return v.map(x=>x/mag);
+ };
+ if(!Array.isArray(q)||q.length!==1)fail(503,"Resposta de vetores inválida");
+ const query=normVector(q[0]);
+ for(let i=0;i<inputs.length;i+=6){
+  if(signal?.aborted)throw signal.reason;
+  const batch=inputs.slice(i,i+6),out=await embed(body.model,batch,signal);
+  if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
+  for(const v of out){const n=normVector(v);if(n.length!==query.length)fail(503,"Modelo retornou dimensões inconsistentes");vectors.push(n);}
+ }
+ const fresh=searchPersonalMemory(store,body.filters,new Date(),60);
+ if(fresh.total!==scope.total||JSON.stringify(fresh.items.map(r=>r.digest))!==JSON.stringify(scope.items.map(r=>r.digest)))fail(409,"Fontes alteradas durante a pesquisa; tente novamente");
+ const items=scope.items.map((r,i)=>({...r,score:Math.max(-1,Math.min(1,query.reduce((sum,x,j)=>sum+x*vectors[i][j],0)))})).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
+ return {total:scope.total,scanned:scope.items.length,items,truncated:scope.total>scope.items.length};
 }

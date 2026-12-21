@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.23";
+const VERSION = "2.1-desktop-alpha.24";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -358,7 +358,11 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const health=createHostHealth({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort});
+  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,chat:async({model,prompt},signal)=>{
+    if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+    aiRunning=true;
+    try{return await ollama.chat({model,prompt,references:[]},signal);}finally{aiRunning=false;}
+  }});
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
   const voice=createVoiceJobs({store:s,engine:voiceEngine??createLocalVoice({dataDir:resolve(dataDir)}),pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
@@ -430,7 +434,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           return json(res,{...started,networkMode});
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
-        if(action==="pair")return json(res,mobile.issue());
+        if(action==="pair"){
+          if(Object.keys(b).some(k=>!["confirmed","chatModel"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null));
+        }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");
       }

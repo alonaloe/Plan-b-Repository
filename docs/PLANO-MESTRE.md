@@ -76,3 +76,6 @@ Servidor supervisionado opcional com IPC de atividade, fechamento gracioso, rete
 
 ## BRIDGE-001 — Alpha 23
 Continuidade de captura móvel: prova autenticada de contato e identidade, retentativas graduais na página visível, último contato no painel e endereço privado lembrado apenas no navegador do PC. Sem reativação/clique automático, sem exposição pública. Ver BRIDGE-001.md.
+
+## MOBILE-AI-001 — Alpha 24
+Consulta textual ao Ollama do PC pelo celular com permissão específica por pareamento; modelo fixo e sem acesso à memória do usuário, exclusão compartilhada com IA/voz do Desktop e opção de encaminhar resposta ao rascunho de captura. Ver MOBILE-AI-001.md.

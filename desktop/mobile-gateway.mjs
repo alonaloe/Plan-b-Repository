@@ -1,4 +1,4 @@
-// Dedicated upload-only bridge. Never proxy the Desktop API or serve user records.
+// Dedicated capture bridge with optional isolated local consultation. Never proxy Desktop APIs or user records.
 import {createServer} from "node:http";
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from "node:crypto";
 import {readFileSync} from "node:fs";
@@ -25,16 +25,17 @@ async function body(req,max){
  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
 }
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
-export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat}){
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
- const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact})=>({id,name,createdAt,lastSeen,lastContact}))});
- function issue(){
+ const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel})=>({id,name,createdAt,lastSeen,lastContact,chatModel}))});
+ function issue(chatModel=null){
+  if(chatModel!==null&&(typeof chatModel!=="string"||!chat||!chatModel.length||chatModel.length>128))fail(400,"Modelo local inválido");
   if(!localOrigin)fail(409,"Inicie a ponte primeiro");
   if(devices.size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
-  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000};failures=[];
-  return {code,expiresAt:new Date(pair.until).toISOString()};
+  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel};failures=[];
+  return {code,expiresAt:new Date(pair.until).toISOString(),chatModel};
  }
- function revoke(id){if(typeof id!=="string"||!devices.delete(id))fail(404,"Dispositivo não encontrado");return status();}
+ function revoke(id){const d=devices.get(id);if(!d)fail(404,"Dispositivo não encontrado");devices.delete(id);d.chatController?.abort();return status();}
  function auth(req){
   const h=req.headers.authorization;if(typeof h!=="string"||!/^Bearer [A-Za-z0-9_-]{43}$/.test(h))fail(401,"Pareie novamente");
   const secret=h.slice(7),device=[...devices.values()].find(d=>equalHash(secret,d.hash));
@@ -53,7 +54,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
     const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
     res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
    }
-   if(req.method!=="POST"||!["/pair","/capture","/check"].includes(u.pathname))fail(404,"Somente captura móvel");
+   if(req.method!=="POST"||!["/pair","/capture","/check","/chat"].includes(u.pathname))fail(404,"Somente captura móvel");
    if(![localOrigin,externalOrigin].filter(Boolean).includes(req.headers.origin))fail(403,"Origem não autorizada");
    if(u.pathname==="/pair"){
     const now=clock();failures=failures.filter(t=>t>now-60000);if(failures.length>=8)fail(429,"Aguarde um minuto");
@@ -63,26 +64,43 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
      // Code consumption is synchronous; concurrent requests cannot reuse it.
      if(!pair||pair.until<=clock()||typeof b?.code!=="string"||!(/^[A-Za-z0-9_-]{22}$/).test(b.code)||!equalHash(b.code,pair.hash)){failures.push(clock());fail(401,"Código inválido ou vencido");}
      if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||devices.size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
-     pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
-     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[]});
-     return json(res,{token:key,instance:store.meta("instance"),deviceId:id},201);
+     const chatModel=pair.chatModel;pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
+     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,chatRequests:[],chatController:null});
+     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{})},201);
     }finally{inflight--;}
    }
    const device=auth(req),now=clock();device.requests=device.requests.filter(t=>t>now-60000);
    if(device.requests.length>=30||inflight>=3)fail(429,"Aguarde antes de reenviar");
    device.requests.push(now);inflight++;
    try{
-    const b=await body(req,u.pathname==="/check"?1024:8*1024*1024);
+    const b=await body(req,u.pathname==="/check"?1024:u.pathname==="/chat"?16384:8*1024*1024);
     if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
     if(u.pathname==="/check"){
      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");
      device.lastContact=new Date(clock()).toISOString();
      return json(res,{connected:true,instance:store.meta("instance")});
     }
+    if(u.pathname==="/chat"){
+     if(!device.chatModel||!chat)fail(403,"Este dispositivo tem permissão somente de captura");
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["prompt","instance"].includes(k))||b.instance!==store.meta("instance")||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>4000)fail(400,"Pergunta inválida ou computador diferente");
+     device.chatRequests=device.chatRequests.filter(t=>t>now-60000);
+     if(device.chatRequests.length>=5||device.chatController)fail(429,"Aguarde antes de consultar novamente");
+     device.chatRequests.push(now);
+     const ctl=new AbortController();device.chatController=ctl;
+     const cancel=()=>{if(!res.writableEnded)ctl.abort();};res.once("close",cancel);
+     try{
+      const answer=await chat({model:device.chatModel,prompt:b.prompt.trim()},ctl.signal);
+      if(res.destroyed)return;
+      if(ctl.signal.aborted||devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
+      if(answer?.model!==device.chatModel||typeof answer.text!=="string"||!answer.text.trim()||answer.text.length>20000)fail(503,"Resposta local inválida");
+      device.lastContact=new Date(clock()).toISOString();
+      return json(res,{instance:store.meta("instance"),model:device.chatModel,text:answer.text,truncated:answer.truncated===true});
+     }catch(e){if(res.destroyed)return;if(ctl.signal.aborted||devices.get(device.id)!==device)fail(401,"Dispositivo revogado");throw e;}finally{res.off("close",cancel);device.chatController=null;}
+    }
     const r=saveCapture(store,b);device.lastSeen=new Date(clock()).toISOString();device.lastContact=device.lastSeen;
     return json(res,{captureId:b.captureId.toLowerCase(),instance:store.meta("instance"),saved:true,duplicate:r.duplicate},r.duplicate?200:201);
    }finally{inflight--;}
-  }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Ponte indisponível"},e.status??500);else res.end();}
+  }catch(e){if(res.destroyed)return;if(!res.headersSent)json(res,{error:e.status?e.message:"Ponte indisponível"},e.status??500);else res.end();}
  }
  async function start(rawOrigin){
   if(server||starting)fail(409,"Ponte já iniciada");
@@ -94,7 +112,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
  }
  async function stop(){
   if(starting)try{await starting;}catch{}
-  const current=server;server=null;localOrigin=null;externalOrigin=null;pair=null;devices.clear();failures=[];
+  const current=server;server=null;localOrigin=null;externalOrigin=null;pair=null;for(const d of devices.values())d.chatController?.abort();devices.clear();failures=[];
   if(current){await new Promise(resolve=>{current.close(resolve);current.closeAllConnections();});}
   return status();
  }

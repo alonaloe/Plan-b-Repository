@@ -1,0 +1,6 @@
+# Alpha 34 — Navegação pela rede de memória
+- Em Núcleo ou Captura rápida > Memória pessoal, pesquise um assunto e, dentro de um resultado, expanda Explorar conexões salvas. Escolha conexões diretas ou diretas e segundo nível; o grafo retorna fontes ligadas mesmo fora dos termos da pesquisa.
+- O servidor valida o registro de origem contra a prévia pesquisada e percorre exclusivamente vínculos já confirmados, textuais ou semânticos. Deduplica nós e arestas, calcula menor distância, evita ciclos, limita a 25 nós e 50 arestas. A rede não cria relações nem infere fatos transitivos.
+- Arquivos de conversa podem ser excluídos explicitamente da exploração. Registros indisponíveis/alterados não são usados como pontes; seus vínculos continuam no gerenciador para revisão.
+- A interface mostra o título e nível da fonte, a relação registrada e a abertura do cartão/arquivo original. Nenhuma chamada de IA ou rede é feita para explorar. Sem sincronização móvel, busca vetorial global ou exportação JSON dos vínculos.
+- Teste HTTP/SQLite: grafo cíclico, caminhos indiretos, fonte além da pesquisa, filtro de arquivos, exclusão de dados não conectados, rejeição de digest/depth inválidos, corte de fontes alteradas e ausência de escrita. Teste visual no PC proprietário pendente.

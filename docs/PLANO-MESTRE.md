@@ -106,3 +106,6 @@ Sugestão textual de pares em até cinco fontes escolhidas, evidências por pala
 
 ## SEMANTIC-MEMORY-001 — Alpha 33
 Hipóteses de relação pelo significado dos trechos selecionados, inferência Ollama local, referências e citações literais conferidas, ticket temporário e confirmação persistente; migração preserva vínculos textuais. Sem busca vetorial global. Ver SEMANTIC-MEMORY-001.md.
+
+## MEMORY-GRAPH-001 — Alpha 34
+Exploração local de vínculos confirmados a partir de cada resultado de memória, com conexões diretas e segundo nível, deduplicação, fontes fora da pesquisa e filtro explícito de arquivos. Não atravessa fontes alteradas ou excluídas, não infere relações transitivas. Ver MEMORY-GRAPH-001.md.

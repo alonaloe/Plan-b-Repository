@@ -1,3 +1,4 @@
+import MemoryNeighborhood from "./MemoryNeighborhood";
 import MemoryLinks from "./MemoryLinks";
 import {useState} from "react";
 import PersonalMemoryAI from "./PersonalMemoryAI";
@@ -49,6 +50,7 @@ export default function PersonalRecall(){
     {i.excerpt&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{i.excerpt}</p>}
     {i.dueAt&&<span className="small">Prazo: {new Date(i.dueAt).toLocaleString("pt-BR")}{i.overdue?" · vencido":""}</span>}
     <RecallSource archiveId={i.archiveId} cardId={i.cardId} spaceId={i.spaceId}/>
+    <MemoryNeighborhood filters={filters} item={i}/>
    </article>)}
    <p className="small muted">Pesquisa literal; síntese opcional com modelo local. As transcrições automáticas podem conter erros; o texto revisado tem prioridade.</p>
   </div>}

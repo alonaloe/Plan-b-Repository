@@ -82,3 +82,6 @@ Consulta textual ao Ollama do PC pelo celular com permissão específica por par
 
 ## MOBILE-MEMORY-001 — Alpha 25
 Memória pessoal disponível no celular de confiança por permissão específica: busca de prévias, seleção de fontes e resolução de digest no servidor antes de inferência. Consulta isolada e fila offline preservadas. Ver MOBILE-MEMORY-001.md.
+
+## MOBILE-VOICE-001 — Alpha 26
+Permissão específica de transcrição interativa, áudio original preservado no rascunho, Whisper local, revisão e envio explícito à IA. Captura offline, memória e chat textual preservados. Ver MOBILE-VOICE-001.md.

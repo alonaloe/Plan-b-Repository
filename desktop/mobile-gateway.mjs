@@ -3,7 +3,7 @@ import {createServer} from "node:http";
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
-import {saveCapture} from "./quick-capture.mjs";
+import {saveCapture,normalizeCapture} from "./quick-capture.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const token=()=>randomBytes(32).toString("base64url");
@@ -25,16 +25,17 @@ async function body(req,max){
  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
 }
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
-export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory}){
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe}){
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
- const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed}))});
- function issue(chatModel=null,memoryAllowed=false){
+ const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed}))});
+ function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false){
+  if(typeof voiceAllowed!=="boolean"||voiceAllowed&&(!chatModel||!transcribe))fail(400,"Confirme modelo e transcrição de voz");
   if(typeof memoryAllowed!=="boolean"||memoryAllowed&&(!chatModel||!searchMemory))fail(400,"Confirme modelo e acesso à memória");
   if(chatModel!==null&&(typeof chatModel!=="string"||!chat||!chatModel.length||chatModel.length>128))fail(400,"Modelo local inválido");
   if(!localOrigin)fail(409,"Inicie a ponte primeiro");
   if(devices.size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
-  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed};failures=[];
-  return {code,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed};
+  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed,voiceAllowed};failures=[];
+  return {code,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed};
  }
  function revoke(id){const d=devices.get(id);if(!d)fail(404,"Dispositivo não encontrado");devices.delete(id);d.chatController?.abort();return status();}
  function auth(req){
@@ -55,7 +56,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
     const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
     res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
    }
-   if(req.method!=="POST"||!["/pair","/capture","/check","/chat","/memory-search","/memory-chat"].includes(u.pathname))fail(404,"Somente captura móvel");
+   if(req.method!=="POST"||!["/pair","/capture","/check","/chat","/memory-search","/memory-chat","/transcribe"].includes(u.pathname))fail(404,"Somente captura móvel");
    if(![localOrigin,externalOrigin].filter(Boolean).includes(req.headers.origin))fail(403,"Origem não autorizada");
    if(u.pathname==="/pair"){
     const now=clock();failures=failures.filter(t=>t>now-60000);if(failures.length>=8)fail(429,"Aguarde um minuto");
@@ -65,9 +66,9 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      // Code consumption is synchronous; concurrent requests cannot reuse it.
      if(!pair||pair.until<=clock()||typeof b?.code!=="string"||!(/^[A-Za-z0-9_-]{22}$/).test(b.code)||!equalHash(b.code,pair.hash)){failures.push(clock());fail(401,"Código inválido ou vencido");}
      if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||devices.size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
-     const {chatModel,memoryAllowed}=pair;pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
-     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,memoryAllowed,chatRequests:[],chatController:null});
-     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{ }),...(memoryAllowed?{memoryAllowed:true}:{})},201);
+     const {chatModel,memoryAllowed,voiceAllowed}=pair;pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
+     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,memoryAllowed,voiceAllowed,chatRequests:[],chatController:null});
+     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{ }),...(memoryAllowed?{memoryAllowed:true}:{}),...(voiceAllowed?{voiceAllowed:true}:{})},201);
     }finally{inflight--;}
    }
    const device=auth(req),now=clock();device.requests=device.requests.filter(t=>t>now-60000);
@@ -86,6 +87,24 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["query","instance"].includes(k))||b.instance!==store.meta("instance")||typeof b.query!=="string"||b.query.trim().length<2||b.query.length>200)fail(400,"Pesquisa inválida ou computador diferente");
      const items=searchMemory(b.query.trim());device.lastContact=new Date(clock()).toISOString();
      return json(res,{instance:store.meta("instance"),items});
+    }
+    if(u.pathname==="/transcribe"){
+     if(!device.voiceAllowed||!transcribe)fail(403,"Transcrição móvel não autorizada");
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["instance","audio","language"].includes(k))||b.instance!==store.meta("instance")||!["auto","pt","en"].includes(b.language)||!b.audio||Object.keys(b.audio).some(k=>!["mime","base64"].includes(k)))fail(400,"Áudio, idioma ou computador inválido");
+     const {audio}=normalizeCapture({captureId:randomUUID(),category:"Outro",text:"",audio:b.audio});
+     device.chatRequests=device.chatRequests.filter(t=>t>now-60000);
+     if(device.chatRequests.length>=5||device.chatController)fail(429,"Aguarde antes de consultar novamente");
+     device.chatRequests.push(now);
+     const ctl=new AbortController();device.chatController=ctl;
+     const cancel=()=>{if(!res.writableEnded)ctl.abort();};res.once("close",cancel);
+     try{
+      const answer=await transcribe({bytes:audio.bytes,mime:audio.mime,language:b.language},ctl.signal);
+      if(res.destroyed)return;
+      if(ctl.signal.aborted||devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
+      if(typeof answer?.text!=="string"||!answer.text.trim()||answer.text.length>40000||!Number.isFinite(answer.seconds)||answer.seconds<=0||answer.seconds>180||answer.engine!=="whisper.cpp"||answer.model!=="ggml-base.bin")fail(503,"Transcrição local inválida");
+      device.lastContact=new Date(clock()).toISOString();
+      return json(res,{instance:store.meta("instance"),text:answer.text,seconds:answer.seconds,engine:answer.engine,model:answer.model});
+     }catch(e){if(res.destroyed)return;if(ctl.signal.aborted||devices.get(device.id)!==device)fail(401,"Dispositivo revogado");throw e;}finally{res.off("close",cancel);device.chatController=null;}
     }
     if(u.pathname==="/chat"||u.pathname==="/memory-chat"){
      const withMemory=u.pathname==="/memory-chat";

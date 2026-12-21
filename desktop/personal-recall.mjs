@@ -107,7 +107,41 @@ export function resolvePersonalContext(store,filters,refs,date=new Date()){
 }
 
 
-// Bounded, on-demand search with configurable coverage. No persistent vectors.
+// Opt-in derived cache, stored alongside local memory. Never stores queries or plain text.
+const cacheLimit=4096;
+const hash=v=>createHash("sha256").update(v).digest("hex");
+export function createSemanticCache(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS semantic_cache (
+  key TEXT PRIMARY KEY, record_id INTEGER NOT NULL, file_id INTEGER, vector BLOB NOT NULL, touched INTEGER NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS semantic_cache_record ON semantic_cache(record_id);
+ CREATE INDEX IF NOT EXISTS semantic_cache_file ON semantic_cache(file_id);
+ CREATE TRIGGER IF NOT EXISTS semantic_record_update AFTER UPDATE ON records BEGIN DELETE FROM semantic_cache WHERE record_id=OLD.id; END;
+ CREATE TRIGGER IF NOT EXISTS semantic_record_delete AFTER DELETE ON records BEGIN DELETE FROM semantic_cache WHERE record_id=OLD.id; END;
+ CREATE TRIGGER IF NOT EXISTS semantic_voice_update AFTER UPDATE ON voice_jobs BEGIN DELETE FROM semantic_cache WHERE file_id=OLD.file_id; END;
+ CREATE TRIGGER IF NOT EXISTS semantic_voice_delete AFTER DELETE ON voice_jobs BEGIN DELETE FROM semantic_cache WHERE file_id=OLD.file_id; END;
+ CREATE TRIGGER IF NOT EXISTS semantic_file_delete AFTER DELETE ON files BEGIN DELETE FROM semantic_cache WHERE file_id=OLD.id; END;`);
+ const get=db.prepare("SELECT vector FROM semantic_cache WHERE key=?");
+ const put=db.prepare("INSERT INTO semantic_cache(key,record_id,file_id,vector,touched) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET vector=excluded.vector,touched=excluded.touched");
+ const stat=()=>db.prepare("SELECT count(*) AS count,coalesce(sum(length(vector)),0) AS bytes FROM semantic_cache").get();
+ return {
+  read(key,dimensions){const blob=get.get(key)?.vector;if(!blob||blob.byteLength!==dimensions*4)return null;
+   const b=Buffer.from(blob),v=Array.from({length:dimensions},(_,i)=>b.readFloatLE(i*4));
+   if(v.some(x=>!Number.isFinite(x)))return null;
+   const magnitude=Math.hypot(...v);return magnitude>1e-12&&Number.isFinite(magnitude)?v.map(x=>x/magnitude):null;},
+  write(entries){
+   db.exec("BEGIN IMMEDIATE");
+   try{for(const {key,recordId,fileId,vector} of entries){
+    const b=Buffer.alloc(vector.length*4);vector.forEach((x,i)=>b.writeFloatLE(x,i*4));put.run(key,recordId,fileId,b,Date.now());
+   }
+   db.prepare("DELETE FROM semantic_cache WHERE key IN (SELECT key FROM semantic_cache ORDER BY touched DESC,key LIMIT -1 OFFSET ?)").run(cacheLimit);
+   db.exec("COMMIT");}catch(e){db.exec("ROLLBACK");throw e;}
+  },
+  status:stat,
+  clear(){db.exec("DELETE FROM semantic_cache");return stat();}
+ };
+}
+// Bounded, on-demand search with configurable coverage. Optional local cache, scoped to the verified model.
 // Character offsets are UTF-16, as in the original JavaScript string.
 function passages(content,deep){
  const text=content??"",width=300;
@@ -120,38 +154,52 @@ function passages(content,deep){
   if(end<length&&/[\uDC00-\uDFFF]/.test(text[end]))end++;
   return {start,end,text:(start?"…":"")+text.slice(start,end)+(end<length?"…":"")};});
 }
-export async function searchSemanticMemory(store,body,embed,signal){
- if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
- const {depth="preview",page=1}=body;
+export async function searchSemanticMemory(store,body,embed,signal,cacheOptions){
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page","cache"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
+ const {depth="preview",page=1,cache=false}=body;
+ if(typeof cache!=="boolean")fail(400,"Preferência de cache inválida");
+ if(cache&&(!cacheOptions?.cache||typeof cacheOptions.identity!=="function"))fail(503,"Cache local indisponível");
  if(!["preview","deep"].includes(depth)||!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Profundidade ou página inválida");
  const offset=(page-1)*60,scope=searchPersonalMemory(store,body.filters,new Date(),60,offset,true);
  const candidates=scope.items.flatMap(({_content,...r},i)=>passages(_content,depth==="deep").map(p=>({i,p,input:[r.title,p.text].filter(Boolean).join("\n")})));
  const partial=scope.items.filter(r=>r._content.length>(depth==="deep"?1200:300)).length;
  const coverage={total:scope.total,scanned:scope.items.length,passages:candidates.length,partial,page,depth,truncated:scope.total>scope.items.length||partial>0};
- if(!scope.items.length)return {...coverage,items:[]};
- const vectors=[];
- const q=await embed(body.model,[body.query.trim()],signal);
+ if(!scope.items.length)return {...coverage,items:[],reused:0,computed:0};
+ const vectors=[],entries=[];
+ const identity=cache?await cacheOptions.identity(body.model,signal):null;
+ if(cache&&(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity)))fail(503,"Identidade do modelo inválida");
+ const q=await embed(body.model,[body.query.trim()],signal,identity);
  const normVector=v=>{
   if(!Array.isArray(v)||v.length<2||v.length>4096||v.some(x=>typeof x!=="number"||!Number.isFinite(x)))fail(503,"Vetor inválido do modelo local");
   const mag=Math.hypot(...v);if(!Number.isFinite(mag)||mag<=1e-12)fail(503,"Vetor sem magnitude válida");
   return v.map(x=>x/mag);
  };
  if(!Array.isArray(q)||q.length!==1)fail(503,"Resposta de vetores inválida");
- const query=normVector(q[0]);
- for(let i=0;i<candidates.length;i+=6){
-  if(signal?.aborted)throw signal.reason;
-  const batch=candidates.slice(i,i+6),out=await embed(body.model,batch.map(c=>c.input),signal);
-  if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
-  for(const v of out){const n=normVector(v);if(n.length!==query.length)fail(503,"Modelo retornou dimensões inconsistentes");vectors.push(n);}
+ const query=normVector(q[0]);let reused=0;
+ const misses=[];
+ for(const [j,c] of candidates.entries()){
+  const row=scope.items[c.i],key=cache?hash(JSON.stringify(["v1",body.model,identity,row.archiveId??row.cardId,row.fileId??null,row.digest,c.input])):null;
+  const cached=key?cacheOptions.cache.read(key,query.length):null;
+  if(cached){vectors[j]=cached;reused++;entries.push({key,recordId:row.archiveId??row.cardId,fileId:row.fileId??null,vector:cached});}
+  else misses.push({j,key,c,row});
  }
+ for(let i=0;i<misses.length;i+=6){
+  if(signal?.aborted)throw signal.reason;
+  const batch=misses.slice(i,i+6),out=await embed(body.model,batch.map(m=>m.c.input),signal,identity);
+  if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
+  for(const [k,v] of out.entries()){const n=normVector(v);if(n.length!==query.length)fail(503,"Modelo retornou dimensões inconsistentes");const m=batch[k];vectors[m.j]=n;if(cache)entries.push({key:m.key,recordId:m.row.archiveId??m.row.cardId,fileId:m.row.fileId??null,vector:n});}
+ }
+ if(signal?.aborted)throw signal.reason;
+ if(cache&&await cacheOptions.identity(body.model,signal)!==identity)fail(409,"Modelo alterado durante a pesquisa");
  if(signal?.aborted)throw signal.reason;
  const fresh=searchPersonalMemory(store,body.filters,new Date(),60,offset);
  if(fresh.total!==scope.total||JSON.stringify(fresh.items.map(r=>r.digest))!==JSON.stringify(scope.items.map(r=>r.digest)))fail(409,"Fontes alteradas durante a pesquisa; tente novamente");
+ if(cache)cacheOptions.cache.write(entries);
  const best=new Map();
  for(const [j,c] of candidates.entries()){
   const score=Math.max(-1,Math.min(1,query.reduce((sum,x,k)=>sum+x*vectors[j][k],0)));
   if(!best.has(c.i)||score>best.get(c.i).score)best.set(c.i,{score,p:c.p});
  }
  const items=scope.items.map(({_content,...r},i)=>{const {score,p}=best.get(i);return {...r,excerpt:p.text,passageStart:p.start,passageEnd:p.end,sourceLength:_content.length,score};}).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
- return {...coverage,items};
+ return {...coverage,items,reused,computed:misses.length};
 }

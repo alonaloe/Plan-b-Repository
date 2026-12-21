@@ -1,5 +1,5 @@
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache} from "./personal-recall.mjs";
 import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.37";
+const VERSION = "2.1-desktop-alpha.38";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -139,16 +139,25 @@ export function createOllamaClient(fetchImpl=fetch){
     if(r.done!==true||r.message?.role!=="assistant"||typeof r.message?.content!=="string"||!r.message.content.trim()||r.message.content.length>20000||r.message.tool_calls?.length)fail(503,"Resposta textual do modelo não disponível");
     return {model,text:r.message.content,references:references.map(({id,title,source})=>({id,title,source})),truncated:r.done_reason==="length"};
   }
-  async function embed(model,input,signal){
+  async function embeddingIdentity(model,signal){
+    if(!modelName(model))fail(400,"Modelo inválido");
+    const data=await request("/api/tags",undefined,5000,signal);
+    const match=Array.isArray(data.models)&&data.models.find(m=>m.name===model&&!remoteModel(m)&&m.details?.format==="gguf");
+    const digest=typeof match?.digest==="string"?match.digest.replace(/^sha256:/,""):"";
+    if(typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest))fail(400,"Modelo sem identificação local verificável; desative o cache");
+    return digest;
+  }
+  async function embed(model,input,signal,identity){
     if(!modelName(model)||!Array.isArray(input)||input.length<1||input.length>6||input.some(x=>typeof x!=="string"||!x.trim()||x.length>600))fail(400,"Consulta de vetores inválida");
     if(!(await models(signal)).some(m=>m.name===model))fail(400,"Modelo GGUF instalado localmente não encontrado");
     const details=await request("/api/show",{model},5000,signal);
     if(remoteModel(details)||details.details?.format!=="gguf"||!Array.isArray(details.capabilities)||!details.capabilities.includes("embedding"))fail(400,"Escolha um modelo local com capacidade de embeddings");
+    if(identity&&await embeddingIdentity(model,signal)!==identity)fail(409,"Modelo alterado durante a pesquisa");
     const r=await request("/api/embed",{model,input,truncate:false,keep_alive:"2m"},120000,signal);
     if(r.model!==model||!Array.isArray(r.embeddings)||r.embeddings.length!==input.length)fail(503,"Resposta de embeddings inválida");
     return r.embeddings;
   }
-  return {models,chat,embed};
+  return {models,chat,embed,embeddingIdentity};
 }
 // Owner-controlled preferences: private local metadata, never an authorization policy.
 const profileFormat="plan-b-profile-v1";
@@ -420,6 +429,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
   const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
+  const semanticCache=createSemanticCache(s.db);
   const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();voice.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
@@ -479,6 +489,13 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="remove")return json(res,memoryLinks.remove(b));
         fail(404,"Operação inválida");
       }
+      if(kind==="semantic-cache"){
+        if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Operação de cache inválida");
+        if(method==="GET")return json(res,semanticCache.status());
+        const b=await jsonBody(req);if(!plain(b)||Object.keys(b).length!==1||b.confirmed!==true)fail(400,"Confirme a limpeza do cache");
+        if(aiRunning)fail(409,"Aguarde o fim da consulta local");
+        return json(res,semanticCache.clear());
+      }
       if(kind==="semantic-recall"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação semântica inválida");
         const b=await jsonBody(req);if(!plain(b)||!modelName(b.model)||b.confirmed!==true||b.localOnlyConfirmed!==true)fail(400,"Confirme o modelo e escopo locais");
@@ -487,7 +504,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         aiRunning=true;const controller=new AbortController();
         const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
         try{
-          const result=await searchSemanticMemory(s,b,(m,i,signal)=>ollama.embed(m,i,signal),controller.signal);
+          const result=await searchSemanticMemory(s,b,(m,i,signal,identity)=>ollama.embed(m,i,signal,identity),controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity});
           if(controller.signal.aborted||res.destroyed)return;
           return json(res,result);
         }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}

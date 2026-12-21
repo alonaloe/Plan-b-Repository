@@ -1,0 +1,9 @@
+# Alpha 29 — Sincronização de diálogos para o PC
+
+- Opção independente de salvar histórico; desativada por padrão. Marcar autoriza enviar também os diálogos anteriores da instalação, além dos futuros salvos.
+- O celular guarda até 30 diálogos e, na rotina de conexão existente, envia até seis lotes de cinco após as capturas. Cada confirmação contém o hash SHA-256 da representação integral e o ID do arquivo. Recibo inválido, queda de conexão ou quota local não apagam o diálogo. Reenvios recebem o ID original pelo digest no SQLite, inclusive após reinício.
+- O servidor exige vínculo com permissão de consulta local e origem válida; permite somente escrita de diálogos, sem ler o arquivo central. O modelo, data e fontes são informações declaradas pelo aparelho, não evidências verificadas. Arquivos são texto inerte de até 1 MiB, importados atomicamente no arquivo de conversas existente, disponíveis no Núcleo > Memória central. Não dispara IA nem cria tarefas.
+- Confirmações anteriores permitem liberar apenas o espaço dos diálogos enviados. Não apaga automaticamente o histórico. A confirmação atesta envio anterior, não existência atual após exclusão ou restauração do banco.
+- Sem conexão, o histórico permanece local. Retentativas dependem de página visível, vínculo válido, ponte privada e PC ligado. Uma revogação exige novo pareamento. Não envia para outra instalação. Sem nuvem nem sincronização reversa; consultar arquivos do PC no celular será uma etapa separada.
+- Armazenamento local do navegador continua sem criptografia própria. Exporte e mantenha backup; evite mudanças simultâneas em várias abas. Alterações concorrentes detectadas preservam o histórico e permitem tentar novamente.
+- Testes: armazenamento simulado, perda de conexão e recibo adulterado, lotes parciais, limpeza seletiva, isolamento; HTTP real, autorização, limites, atomicidade, busca, texto integral, dedupe após reinício e revogação. Celular físico e rede privada real pendentes.

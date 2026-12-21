@@ -1,3 +1,4 @@
+import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext} from "./personal-recall.mjs";
 import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
@@ -18,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.31";
+const VERSION = "2.1-desktop-alpha.32";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -347,8 +348,8 @@ function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?valu
 export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper()}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
-  let s;
-  try{s=createStore(resolve(dataDir));}catch(e){releaseLock();throw e;}
+  let s,memoryLinks;
+  try{s=createStore(resolve(dataDir));memoryLinks=createMemoryLinks(s);}catch(e){s?.db.close();releaseLock();throw e;}
   const auditDir=join(resolve(dataDir),"AutoControl");
   const autoControl=createAutoControl({auditDir});
   let origin;
@@ -410,6 +411,16 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="ai-setup"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente diagnóstico de preparação local");
         return json(res,await inspectAiSetup({dataDir:resolve(dataDir),ollama}));
+      }
+      if(kind==="memory-links"){
+        if(parts.length!==3||q.size)fail(404,"Operação inválida");
+        if(parts[2]==="list"&&method==="GET")return json(res,memoryLinks.list());
+        if(method!=="POST")fail(405,"Método inválido");
+        const b=await jsonBody(req);
+        if(parts[2]==="preview")return json(res,memoryLinks.preview(b));
+        if(parts[2]==="accept"){const r=memoryLinks.accept(b);return json(res,r,r.duplicate?200:201);}
+        if(parts[2]==="remove")return json(res,memoryLinks.remove(b));
+        fail(404,"Operação inválida");
       }
       if(kind==="personal-recall"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Somente pesquisa de memória local");

@@ -1,0 +1,6 @@
+# Alpha 37 — Pesquisa semântica ampliada e paginada
+- Mantém o modo rápido da Alpha 36 como padrão. A preferência de profundidade é guardada somente no navegador local; a autorização nunca é persistida.
+- Modo ampliado compara até quatro trechos de aproximadamente 300 caracteres por fonte. Até 1200 caracteres são cobertos integralmente; acima disso, distribui quatro janelas pelo começo, meio e final. Limites preservam pares substitutos Unicode.
+- Páginas de 60 fontes, até 1000 páginas, ordenação original. Cada pesquisa compara no máximo 240 trechos em lotes de seis. Retorna até dez fontes distintas, cada uma com o trecho de maior similaridade e posição no texto. Resultados são relativos à página; não são um ranking global.
+- O servidor revalida digest e escopo depois da inferência, não altera fontes e não retorna o conteúdo integral oculto. Filtros, consentimento, cancelamento, exclusão de voz/IA, Ollama loopback e modelo GGUF continuam válidos. Nenhum vetor persistido, nenhum dado pessoal no repositório, sem alteração no esquema SQLite.
+- A cobertura de documentos muito longos é parcial, sem promessa de localizar cada informação. A IA real e a interface no Windows físico continuam pendentes. Testes com SQLite/HTTP e vetores simulados verificam ranking, preservação do original, filtros e limites.

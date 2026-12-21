@@ -3,11 +3,18 @@ import {Brain} from "lucide-react";
 import {api} from "../api";
 import type {RecallFilters,RecallItem} from "../personalRecall";
 import RecallSource from "./RecallSource";
-type Result={total:number;scanned:number;truncated:boolean;items:(RecallItem&{score:number})[]};
+type Depth="preview"|"deep";
+type Result={total:number;scanned:number;passages:number;partial:number;page:number;depth:Depth;truncated:boolean;items:(RecallItem&{score:number;passageStart:number;passageEnd:number;sourceLength:number})[]};
+const depthKey="plan-b:semantic-depth";
+function preferredDepth():Depth{try{return localStorage.getItem(depthKey)==="deep"?"deep":"preview";}catch{return "preview";}}
 export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [models,setModels]=useState<{name:string;size:number}[]>([]),[model,setModel]=useState(""),[query,setQuery]=useState(""),[localOnly,setLocalOnly]=useState(false),[busy,setBusy]=useState(false),[result,setResult]=useState<Result|null>(null),[error,setError]=useState("");
+ const [depth,setDepth]=useState<Depth>(preferredDepth),[page,setPage]=useState(1);
+ const scopeKey=JSON.stringify({...filters,query:""});
  const guard=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
+ useEffect(()=>{controller.current?.abort();setPage(1);setResult(null);setLocalOnly(false);},[scopeKey]);
+ function chooseDepth(d:Depth){setDepth(d);setPage(1);setResult(null);setLocalOnly(false);try{localStorage.setItem(depthKey,d);}catch{/* browser storage unavailable */}}
  async function detect(){
   if(guard.current)return;guard.current=true;setBusy(true);setError("");
   try{const r=await api.get<{models:{name:string;size:number}[]}>("/api/local-ai/models");setModels(r.models);setModel(r.models[0]?.name??"");if(!r.models.length)setError("Nenhum modelo GGUF local encontrado.");}
@@ -17,7 +24,7 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
   if(guard.current||!model||!localOnly||!query.trim())return;guard.current=true;setBusy(true);setError("");setResult(null);
   const c=new AbortController();controller.current=c;
   try{
-   const r=await fetch("/api/semantic-recall",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({query,filters:{...filters,query:""},model,confirmed:true,localOnlyConfirmed:true})});
+   const r=await fetch("/api/semantic-recall",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({query,filters:{...filters,query:""},model,confirmed:true,localOnlyConfirmed:true,depth,page})});
    const data=await r.json();if(!r.ok)throw Error(data.error||"Busca não concluída");setResult(data as Result);
   }catch(e){setError(c.signal.aborted?"Busca cancelada.":e instanceof Error?e.message:"Busca não concluída");}
   finally{controller.current=null;guard.current=false;setBusy(false);}
@@ -25,18 +32,21 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  return <details className="panel" style={{padding:12,minWidth:0}}>
   <summary style={{cursor:"pointer"}}><Brain size={16}/> Pesquisa por significado (IA local)</summary>
   <div style={{display:"grid",gap:8,marginTop:10}}>
-   <p className="small muted">Compara a pergunta aos títulos e primeiros trechos de até 60 registros que passam nos filtros selecionados acima (exceto palavras-chave). Usa um modelo de embeddings instalado no Ollama. Nenhum registro é alterado e nenhum vetor fica salvo.</p>
+   <p className="small muted">Compara sua pergunta a até 60 fontes por página, dentro dos filtros acima (exceto palavras-chave). Use um modelo de embeddings instalado no Ollama. Nenhum registro é alterado e nenhum vetor fica salvo.</p>
    <p className="small muted">Escopo: {filters.kind} · {filters.period} · {filters.category}{filters.openOnly?" · apenas abertos":""}{filters.kind==="conversation"||filters.kind==="all"&&filters.includeArchives?" · com arquivos quando compatíveis com os filtros":" · sem arquivos"}</p>
    <button className="btn" disabled={busy} onClick={()=>void detect()}>Detectar modelos locais</button>
    {models.length>0&&<select className="input" aria-label="Modelo de embeddings" value={model} disabled={busy} onChange={e=>{setModel(e.target.value);setResult(null);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name} ({(m.size/1e9).toFixed(1)} GB)</option>)}</select>}
-   <label><input type="checkbox" checked={localOnly} disabled={busy} onChange={e=>setLocalOnly(e.target.checked)}/> Confirmo Ollama local, sem nuvem, e autorizo comparar as prévias dentro deste escopo.</label>
+   <label>Profundidade (preferência deste navegador)<select className="input" value={depth} disabled={busy} onChange={e=>chooseDepth(e.target.value as Depth)}><option value="preview">Rápida — início da fonte</option><option value="deep">Ampliada — até quatro trechos distribuídos</option></select></label>
+   <label>Página de fontes <input className="input" type="number" min={1} max={1000} value={page} disabled={busy} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=1000){setPage(n);setResult(null);setLocalOnly(false);}}}/></label>
+   <label><input type="checkbox" checked={localOnly} disabled={busy} onChange={e=>setLocalOnly(e.target.checked)}/> Confirmo Ollama local, sem nuvem, e autorizo comparar os trechos nesta página e profundidade.</label>
    <textarea className="input" rows={3} maxLength={500} value={query} disabled={busy} onChange={e=>{setQuery(e.target.value);setResult(null);}} placeholder="Descreva a lembrança ou o assunto que procura"/>
    <button className="btn btn-accent" disabled={busy||!model||!localOnly||!query.trim()} onClick={()=>void search()}>{busy?"Processando…":"Pesquisar por significado"}</button>
    {busy&&controller.current&&<button className="btn" onClick={()=>controller.current?.abort()}>Cancelar busca</button>}
    {error&&<p role="alert">{error}</p>}
-   {result&&<><p role="status">{result.scanned} de {result.total} fontes comparadas · {result.items.length} exibidas</p>
-    {result.truncated&&<p className="small muted">A busca não cobre todos os registros. Ajuste data/categoria/tipo para pesquisar outras fontes.</p>}
-    {result.items.map(i=><article className="panel" style={{padding:10,display:"grid",gap:6,overflowWrap:"anywhere"}} key={i.digest}><strong>{i.title}</strong><span className="small muted">{i.source} · similaridade: {i.score.toFixed(3)}</span><span style={{whiteSpace:"pre-wrap"}}>{i.excerpt}</span><RecallSource archiveId={i.archiveId} cardId={i.cardId} spaceId={i.spaceId}/></article>)}
+   {result&&<><p role="status">Página {result.page} · {result.scanned} de {result.total} fontes · {result.passages} trechos comparados · {result.items.length} resultados</p>
+    {result.partial>0&&<p className="small muted">{result.partial} fontes longas examinadas parcialmente. Abra a fonte para ler tudo.</p>}
+    {result.total>result.scanned&&<p className="small muted">Há {Math.ceil(result.total/60)} páginas no escopo. Altere a página para comparar outras fontes; resultados são classificados somente dentro da página.</p>}
+    {result.items.map(i=><article className="panel" style={{padding:10,display:"grid",gap:6,overflowWrap:"anywhere"}} key={i.digest}><strong>{i.title}</strong><span className="small muted">{i.source} · similaridade: {i.score.toFixed(3)}</span><span style={{whiteSpace:"pre-wrap"}}>{i.excerpt}</span><span className="small muted">{i.sourceLength?`Trecho ${i.passageStart+1}–${i.passageEnd} de ${i.sourceLength} caracteres`:"Sem corpo textual"}</span><RecallSource archiveId={i.archiveId} cardId={i.cardId} spaceId={i.spaceId}/></article>)}
     <p className="small muted">Similaridade de -1 a 1, não probabilidade de acerto. Confira as fontes, particularmente conversas históricas. A pesquisa literal continua disponível.</p></>}
   </div>
  </details>;

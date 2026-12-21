@@ -56,3 +56,39 @@ test("Busca semântica limita lote a seis e escopo a 60; ordena dez resultados",
   assert.equal(compared,61);assert.equal(r.total,64);assert.equal(r.scanned,60);assert.equal(r.items.length,10);assert.equal(r.truncated,true);
  }finally{db.close();}
 });
+
+test("Busca ampliada encontra o final de uma conversa, retorna apenas o melhor trecho e pagina sem expor originais",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{searchSemanticMemory,searchPersonalMemory}=await import("../desktop/personal-recall.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+  const content="Introdução. "+"x".repeat(2100)+"🧠 lembrete de dentista";
+  db.prepare("INSERT INTO records VALUES(?,?,?)").run(1,"conversationArchives",JSON.stringify({title:"Diálogo",source:"teste",text:content,createdAt:"2025-01-01T00:00:00Z"}));
+  const cards=Array.from({length:60},(_,i)=>({id:i+1,spaceId:1,type:"nota",title:"Nota "+i,body:"texto",status:"aberta",data:{},createdAt:"2026-12-20T12:00:00Z"}));
+  const store={db,list:k=>k==="cards"?cards:[]};
+  const b={model:"test:local",filters:{query:"",includeArchives:true},query:"consulta médica",confirmed:true,localOnlyConfirmed:true};
+  let count=0;const embed=async(m,input)=>{assert.ok(input.length<=6&&input.every(x=>x.length<=600));count+=input.length;return input.map(t=>/dentista|consulta médica/.test(t)?[1,0]:[0,1]);};
+  const first=await searchSemanticMemory(store,{...b,depth:"deep"},embed);assert.equal(first.scanned,60);assert.equal(first.total,61);assert.equal(first.items.some(i=>i.archiveId),false);
+  const r=await searchSemanticMemory(store,{...b,depth:"deep",page:2},embed);
+  assert.equal(r.scanned,1);assert.equal(r.passages,4);assert.equal(r.partial,1);assert.equal(r.items.length,1);
+  assert.equal(r.items[0].score,1);assert.match(r.items[0].excerpt,/dentista/);assert.equal(r.items[0].passageEnd,content.length);assert.ok(!("_content" in r.items[0]));
+  assert.equal((await searchSemanticMemory(store,{...b,page:2},embed)).items[0].score,0);
+  assert.equal((await searchSemanticMemory(store,{...b,page:3},embed)).scanned,0);
+  await assert.rejects(()=>searchSemanticMemory(store,{...b,page:0},embed),e=>e.status===400);
+  await assert.rejects(()=>searchSemanticMemory(store,{...b,depth:"unlimited"},embed),e=>e.status===400);
+  assert.ok(searchPersonalMemory(store,{query:"dentista",kind:"conversation"}).items[0].excerpt.includes("dentista"));
+  assert.equal(JSON.parse(db.prepare("SELECT data FROM records WHERE id=1").get().data).text,content);
+ }finally{db.close();}
+});
+test("Busca ampliada cobre até 1200 caracteres e preserva limites Unicode",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{searchSemanticMemory}=await import("../desktop/personal-recall.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+  const text="a".repeat(299)+"😀"+"b".repeat(599)+"fim";
+  const store={db,list:k=>k==="cards"?[{id:1,type:"nota",title:"Nota",body:text,status:"aberta",data:{}}]:[]};
+  const inputs=[];const r=await searchSemanticMemory(store,{model:"test:local",filters:{query:""},query:"fim",confirmed:true,localOnlyConfirmed:true,depth:"deep"},async(m,input)=>{inputs.push(...input);return input.map(x=>x.includes("fim")?[1,0]:[0,1]);});
+  assert.equal(r.partial,0);assert.equal(r.passages,4);assert.equal(r.truncated,false);
+  assert.equal(r.items[0].passageEnd,text.length);assert.ok(inputs.every(x=>x.isWellFormed()));
+ }finally{db.close();}
+});

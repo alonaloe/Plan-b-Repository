@@ -1,0 +1,29 @@
+# Central de Comando — fila de pendências cumulativas
+Revisão Alpha 43, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
+
+| ID | Alpha de origem | Prioridade | Estado | Próximo passo / critério de saída |
+|---|---|---|---|---|
+| CC-01 | 1–7,21–23 | P0 | validação física pendente | Instalar pacote em Windows real, testar backup/restauração e atualização preservando dados, desligar internet e reabrir, testar supervisor e reinício. |
+| CC-02 | 1–7,21–22 | P1 | parcial | Instalador EXE único e preparação verificável de runtime, IA e voz; atualizações autenticadas, rollback e migrações. |
+| CC-03 | 4–7 | P1 | parcial | Mouse/teclado e lançamento de programas via AutoControl existentes, validar fisicamente e ampliar captura/OCR/IA visual e controle de janelas com ações auditáveis e parada. |
+| CC-04 | CORE-001/002 | P1 | parcial | Eventos de interface, painel de estado, erros e fila consolidada na Central de Comando; desfazer mais mutações, idempotência e testes de sessão. |
+| CC-05 | 8–9 | P1 | parcial | Ollama local instalado no PC, avaliar hardware e testar inferência real; catálogo de IA e roteamento por capacidade/custo; conectores externos separados. |
+| CC-06 | 10 | P2 | parcial | Validar Google Agenda com conta real; armazenamento seguro de tokens, múltiplas contas, sincronização e demais serviços oficiais Google. |
+| CC-07 | 9–11 | P2 | parcial | Mapa geográfico: rotas, camadas e tiles licenciados offline; veículos e seguros: importação de anúncios, pesquisa/comparação via fontes permitidas, sem fingir integração Marketplace. |
+| CC-08 | 12–13 | P2 | parcial | Contas/valores, recorrência, extratos e conciliação; integração SoFi e outras instituições por APIs autorizadas, dados de mercado licenciados, monitoramento e simulações. Sem ordens/transferências reais automáticas. |
+| CC-09 | 14–15,22 | P1 | parcial | Autopilot contínuo com fila durável, regras, notificações, revisão e parada; diferenciar servidor encerrado/PC suspenso, não prometer execução nessas condições. |
+| CC-10 | 16–30 | P0 | validação física pendente | Testar microfone, Whisper, TTS, fila e chat real no telefone; acesso privado HTTPS/Tailscale configurado pelo proprietário, pareamento, revogação e recuperação. |
+| CC-11 | 23–30 | P1 | parcial | Sincronização autenticada bidirecional de dados, conflitos, tombstones, ids estáveis, recuperação de ponte e retomada após falhas. |
+| CC-12 | 31–35 | P1 | parcial | Exportação dos vínculos e perfil no backup JSON, vínculos semânticos no celular, sugestões relacionais e perfil integrado de forma explícita aos fluxos escolhidos. |
+| CC-13 | 36–43 | P1 | parcial | Busca semântica com ranking global e índice incremental; retomada de consulta individual Alpha 43, próxima etapa histórico multietapa e seleção de múltiplas consultas, perfil contextual e critérios de recuperação. |
+| CC-14 | SEC-001 | P0 | pendente | Login, isolamento de usuário, controle de operações, proteção de credenciais e dados, revogação, testes de autorização antes de publicar dados reais/acesso remoto. |
+| CC-15 | MEM-001/002 | P1 | parcial | Importação privado-local de exportações maiores, PDF/MD/TXT, anexos e origens, prévia de deduplicação; sem acesso automático a conversas privadas de outras contas. |
+| CC-16 | 8–43 | P0 | validação física pendente | Testar toda a sequência no Windows real e telefone, registrar modelo/pacote e resultados; distinguir teste automatizado de modelo e hardware reais. |
+
+## Ordem recomendada
+1. Núcleo com memória e continuidade; índice e preferências locais.
+2. Central de Comando: painel integrado de estado, tarefas, diagnósticos, backlog e controles da versão.
+3. Preparação/validação física, ponte privada e segurança.
+4. Automação Windows, voz e sincronização confiável.
+5. Conectores Google e demais IAs, inteligência de mapa, veículos e financeiro/Mamon.
+Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/repositório. Não alterar main ou publicar Netlify sem solicitação.

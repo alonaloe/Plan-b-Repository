@@ -133,3 +133,6 @@ Consulta do Núcleo com resultados semânticos escolhidos, ticket volátil, até
 
 ## SEMANTIC-ARCHIVE-001 — Alpha 42
 Arquivamento explícito de consultas semânticas concluídas no histórico central, com pergunta, resposta e fontes selecionadas revalidadas; consulta posterior no arquivo de conversas e nos backups existentes. Ver SEMANTIC-ARCHIVE-001.md.
+
+## SEMANTIC-RESUME-001 — Alpha 43
+Retomada de uma consulta semântica arquivada, com prévia local conferida, consentimento, pergunta nova e resposta arquivável com referência ao histórico anterior. Sem nova busca de embeddings, sem cópia recursiva de arquivos. Ver SEMANTIC-RESUME-001.md. Pendências acumuladas: PENDENCIAS-CENTRAL.md.

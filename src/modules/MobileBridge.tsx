@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState} from "react";
 import {api} from "../api";
-type Device={id:string;name:string;createdAt:string;lastSeen:string|null};
-type Status={enabled:boolean;localUrl:string|null;phoneUrl:string|null;privateNetwork:boolean;pairExpiresAt:string|null;devices:Device[]};
+type Device={id:string;name:string;createdAt:string;lastSeen:string|null;lastContact:string|null};
+type Status={enabled:boolean;networkMode?:"offline"|"online";localUrl:string|null;phoneUrl:string|null;privateNetwork:boolean;pairExpiresAt:string|null;devices:Device[]};
 type Pair={code:string;expiresAt:string};
 const panel={padding:16,display:"grid",gap:12,minWidth:0} as const;
 export default function MobileBridge({onImport}:{onImport:()=>void}){
- const [status,setStatus]=useState<Status|null>(null),[origin,setOrigin]=useState(""),[pair,setPair]=useState<Pair|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[backup,setBackup]=useState<File|null>(null);
+ const [status,setStatus]=useState<Status|null>(null),[origin,setOrigin]=useState(()=>{try{return localStorage.getItem("pb-private-bridge-origin")??"";}catch{return "";}}),[pair,setPair]=useState<Pair|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[backup,setBackup]=useState<File|null>(null);
  const lock=useRef(false);
  async function refresh(){const s=await api.get<Status>("/api/mobile-bridge/status");setStatus(s);if(!s.pairExpiresAt)setPair(null);}
  useEffect(()=>{void refresh().catch(()=>setMessage("Ponte indisponível"));const timer=window.setInterval(()=>{if(!lock.current)void refresh().catch(()=>{});},5000);return()=>clearInterval(timer);},[]);
@@ -22,14 +22,15 @@ export default function MobileBridge({onImport}:{onImport:()=>void}){
  }
  return <section className="panel" style={panel}>
  <h2>Ponte celular</h2><strong>{status?.enabled?"Ponte ativa — somente envio":status?"Ponte desligada":"Verificando…"}</strong>
- <p className="small muted">O telefone usa uma página separada, com fila offline. O servidor recebe somente novas capturas autorizadas; não expõe arquivos, conversas, AutoControl ou outras APIs do PC. Sessões e códigos terminam quando a ponte fecha.</p>
- {!status?.enabled?<><label>URL privada Tailscale (opcional para teste local)<input className="input" style={{width:"100%"}} value={origin} onChange={e=>setOrigin(e.target.value)} placeholder="https://seu-pc.sua-rede.ts.net"/></label><button className="btn btn-accent" disabled={busy||!status} onClick={()=>void act(async()=>{setStatus(await call("start",{origin:origin.trim()}));setPair(null);})}>{origin.trim()?"Ativar ponte privada":"Ativar teste no próprio PC"}</button></>:<>
+ <p className="small">Modo do computador: <strong>{status?.networkMode==="online"?"Online":status?.networkMode==="offline"?"Offline":"Verificando"}</strong> · {status?.privateNetwork?"Endereço privado configurado (alcance externo não verificado)":status?.enabled?"Teste local":"Ponte precisa ser ativada"}</p>
+ <p className="small muted">O telefone usa uma página separada, com fila offline. O servidor recebe somente novas capturas autorizadas; não expõe arquivos, conversas, AutoControl ou outras APIs do PC. Sessões e códigos terminam quando a ponte fecha. Com a página do celular aberta, o envio é retomado após falha temporária; após reiniciar o PC, reative a ponte e gere um novo código.</p>
+ {!status?.enabled?<><label>URL privada Tailscale (opcional para teste local)<input className="input" style={{width:"100%"}} value={origin} onChange={e=>setOrigin(e.target.value)} placeholder="https://seu-pc.sua-rede.ts.net"/></label><button className="btn btn-accent" disabled={busy||!status||!!origin.trim()&&status.networkMode!=="online"} onClick={()=>void act(async()=>{const s=await call("start",{origin:origin.trim()});setStatus(s);if(s.privateNetwork&&s.phoneUrl)try{localStorage.setItem("pb-private-bridge-origin",s.phoneUrl);}catch{}setPair(null);})}>{origin.trim()?"Ativar ponte privada":"Ativar teste no próprio PC"}</button></>:<>
  <p className="small">Endereço: <a href={status.phoneUrl??"#"} target="_blank" rel="noreferrer">{status.phoneUrl}</a></p>
  {status.privateNetwork&&<p className="small muted">Configure o Tailscale Serve para HTTPS privado apontando apenas para 127.0.0.1:4190. A configuração do serviço externo não é automática; não use Funnel nem encaminhe a porta principal 4187.</p>}
  <button className="btn btn-accent" disabled={busy} onClick={()=>void act(async()=>{setPair(await api.post<Pair>("/api/mobile-bridge/pair",{confirmed:true}));})}>Gerar código de pareamento</button>
  {pair&&<div className="panel" style={panel}><label>Código válido por 10 minutos<input className="input" readOnly value={pair.code} style={{width:"100%"}}/></label><button className="chip" onClick={()=>void act(async()=>{await navigator.clipboard.writeText(pair.code);setMessage("Código copiado.");})}>Copiar código</button><span className="small muted">Não compartilhe o código. Expira em {new Date(pair.expiresAt).toLocaleTimeString("pt-BR")} ou após o primeiro vínculo.</span></div>}
  <h3>Dispositivos vinculados ({status.devices.length})</h3>
- {status.devices.map(d=><div key={d.id} style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}><span>{d.name} · {d.lastSeen?"Último envio "+new Date(d.lastSeen).toLocaleString("pt-BR"):"Sem envios"}</span><button className="chip" disabled={busy} onClick={()=>void act(async()=>{setStatus(await call("revoke",{id:d.id}));})}>Revogar</button></div>)}
+ {status.devices.map(d=><div key={d.id} style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}><span>{d.name} · {d.lastSeen?"Último envio "+new Date(d.lastSeen).toLocaleString("pt-BR"):"Sem envios"} · {d.lastContact?"Último contato "+new Date(d.lastContact).toLocaleString("pt-BR"):"Sem contato verificado"}</span><button className="chip" disabled={busy} onClick={()=>void act(async()=>{setStatus(await call("revoke",{id:d.id}));})}>Revogar</button></div>)}
  <button className="btn" disabled={busy} onClick={()=>void act(async()=>{setStatus(await call("stop"));setPair(null);})}>Desligar ponte e revogar sessões</button>
  </>}
  <h3>Recuperar pendências exportadas</h3>

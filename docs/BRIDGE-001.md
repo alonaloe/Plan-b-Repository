@@ -1,0 +1,6 @@
+# BRIDGE-001 — Alpha 23: continuidade da captura móvel
+A ponte já oferecia fila IndexedDB e envio idempotente, mas um vínculo salvo não comprovava contato com o PC; falhas de rede dependiam de evento online, abertura da página ou botão.
+- POST /check exige Host, origem e token existentes e corpo JSON vazio, com mesmo limite de requisições. Resposta mínima: connected e instance. Não fornece dados de usuário. Registra último contato separado do último envio.
+- O celular verifica a mesma instalação antes de enviar, inclusive sem pendências. Com página visível, tenta após 5/15/30/60s em falha e verifica a cada 60s em sucesso. Visibilidade/online acionam retomada. Token revogado (401) exige novo pareamento. Não promete execução em segundo plano.
+- Desktop distingue modo online, configuração de endereço e contato autenticado. Repete o último endereço privado em localStorage do navegador do PC após ativação explícita, sem guardar token nem iniciar ponte automaticamente. O modo offline segue revogando sessões e o servidor reinicia offline.
+- Não testa infraestrutura Tailscale externa, não abre portas, não publica servidor, não instala túnel. Testes reais de HTTP/SQLite locais e CI Windows; celular físico, Tailscale e tempo de execução em segundo plano ainda pendentes.

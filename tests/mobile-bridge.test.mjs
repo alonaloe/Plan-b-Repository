@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url";
 import {randomUUID} from "node:crypto";
 import {startDesktop} from "../desktop/server.mjs";
 import {validateMobileOrigin} from "../desktop/mobile-gateway.mjs";
-import {deliverPending} from "../public/mobile/queue.js";
+import {deliverPending,retryDelay,verifyConnection} from "../public/mobile/queue.js";
 test("Fila móvel: confirmações exatas, retentativa, isolamento entre instalações",async()=>{
  const row={id:randomUUID(),createdAt:"2026-12-20T00:00:00Z",category:"Ideia",state:"pending",target:null,payload:{text:"teste"}};
  const other={...row,id:randomUUID(),target:"other"};
@@ -19,6 +19,13 @@ test("Fila móvel: confirmações exatas, retentativa, isolamento entre instala�
  const r=await deliverPending({rows:[changes[0],other],session:{instance:"pc",token:"key"},update:async r=>changes.push(r),send:async()=>{calls++;return {saved:true,captureId:row.id,instance:"pc"};}});
  assert.deepEqual(r,{sent:1,blocked:1});assert.equal(calls,1);assert.equal(changes.at(-1).state,"sent");assert.equal(changes.at(-1).payload,undefined);
 });
+test("Reconexão: atraso limitado e prova da mesma instalação",async()=>{
+ assert.deepEqual([1,2,3,4,50].map(retryDelay),[5000,15000,30000,60000,60000]);
+ const session={instance:"pc",token:"key"};
+ assert.equal(await verifyConnection(session,async(p,k)=>{assert.deepEqual(p,{});assert.equal(k,"key");return {connected:true,instance:"pc"};}),true);
+ await assert.rejects(verifyConnection(session,async()=>({connected:true,instance:"other"})),/Computador diferente/);
+ await assert.rejects(verifyConnection(session,async()=>{throw Object.assign(Error("revogado"),{status:401});}),/revogado/);
+});
 test("Ponte móvel: loopback isolado, pareamento único, token revogável, captura e dedupe SQLite",async()=>{
  assert.equal(validateMobileOrigin("https://pc.my-tailnet.ts.net"),"https://pc.my-tailnet.ts.net");
  for(const s of ["http://pc.ts.net","https://public.com","https://pc.ts.net/path","https://user@pc.ts.net","https://pc.ts.net:8443"])assert.throws(()=>validateMobileOrigin(s));
@@ -27,7 +34,7 @@ test("Ponte móvel: loopback isolado, pareamento único, token revogável, captu
  const distDir=join(root,"dist"),dataDir=join(root,"data");await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html><head></head></html>");await cp(fileURLToPath(new URL("../public/mobile",import.meta.url)),join(distDir,"mobile"),{recursive:true});
  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
  const desktop=async(action,b,status=200)=>{const r=await fetch(run.url+"/api/mobile-bridge/"+action,{method:b?"POST":"GET",headers:{origin:run.url,...(b?{"content-type":"application/json"}:{})},...(b?{body:JSON.stringify({...b,confirmed:true})}:{})});assert.equal(r.status,status,await r.clone().text());return r.json();};
- assert.equal((await desktop("status")).enabled,false);
+ assert.equal((await desktop("status")).enabled,false);assert.equal((await desktop("status")).networkMode,"offline");
  await desktop("start",{origin:"https://pc.my-tailnet.ts.net"},409);
  let state=await desktop("start",{origin:""});assert.ok(state.localUrl.startsWith("http://127.0.0.1:"));let url=state.localUrl;
  const mobile=async(path,b,status=200,token,origin=url)=>{const r=await fetch(url+path,{method:"POST",headers:{origin,"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
@@ -40,16 +47,22 @@ test("Ponte móvel: loopback isolado, pareamento único, token revogável, captu
  let pair=await desktop("pair",{});await mobile("/pair",{code:pair.code,name:"Teste"},403,undefined,"https://evil.invalid");
  let linked=await mobile("/pair",{code:pair.code,name:"Telefone teste"},201);assert.equal(typeof linked.token,"string");assert.equal(linked.instance,run.instance);
  await mobile("/pair",{code:pair.code,name:"Outro"},401);
+ await mobile("/check",{},401);
+ await mobile("/check",{},403,linked.token,"https://evil.invalid");
+ await mobile("/check",{extra:"data"},400,linked.token);
+ const check=await mobile("/check",{},200,linked.token);assert.deepEqual(check,{connected:true,instance:run.instance});
+ state=await desktop("status");assert.ok(state.devices[0].lastContact);assert.equal(state.devices[0].lastSeen,null);
+ assert.equal((await fetch(url+"/check")).status,404);
  const first=await mobile("/capture",capture,201,linked.token);assert.equal(first.saved,true);assert.equal(first.captureId,capture.captureId);assert.equal("card" in first,false);
  const dupe=await mobile("/capture",capture,200,linked.token);assert.equal(dupe.duplicate,true);
  await mobile("/capture",{...capture,text:"alterado"},409,linked.token);
  state=await desktop("status");assert.equal(state.devices.length,1);assert.equal("hash" in state.devices[0],false);assert.ok(state.devices[0].lastSeen);
- await desktop("revoke",{id:linked.deviceId});await mobile("/capture",capture,401,linked.token);
+ await desktop("revoke",{id:linked.deviceId});await mobile("/capture",capture,401,linked.token);await mobile("/check",{},401,linked.token);
  const cards=await fetch(run.url+"/api/quick-capture").then(r=>r.json());assert.equal(cards.length,1);assert.equal(cards[0].card.body,capture.text);assert.equal(cards[0].attachments.length,1);const audio=await fetch(run.url+"/api/quick-capture/audio/"+cards[0].attachments[0].id);assert.deepEqual(Buffer.from(await audio.arrayBuffer()),wave);
  await desktop("stop",{});assert.equal((await desktop("status")).enabled,false);await assert.rejects(fetch(url+"/"));
  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});assert.equal((await desktop("status")).enabled,false);
  const mode=await fetch(run.url+"/api/desktop-mode",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({mode:"online",confirmed:true})});assert.ok(mode.ok);
- state=await desktop("start",{origin:"https://pc.my-tailnet.ts.net"});url=state.localUrl;assert.equal(state.phoneUrl,"https://pc.my-tailnet.ts.net");
+ state=await desktop("start",{origin:"https://pc.my-tailnet.ts.net"});url=state.localUrl;assert.equal(state.phoneUrl,"https://pc.my-tailnet.ts.net");assert.equal(state.networkMode,"online");
  pair=await desktop("pair",{});linked=await mobile("/pair",{code:pair.code,name:"Repareado"},201,undefined,"https://pc.my-tailnet.ts.net");assert.equal(linked.instance,run.instance);
  await fetch(run.url+"/api/desktop-mode",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({mode:"offline",confirmed:true})});assert.equal((await desktop("status")).enabled,false);
  }finally{if(run)await run.close();await rm(root,{recursive:true,force:true});}

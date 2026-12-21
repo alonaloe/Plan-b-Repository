@@ -28,3 +28,13 @@ export async function deliverPending({rows,session,send,update}){
  }
  return {sent,blocked};
 }
+
+// Bounded retry delay while the page is visible. Authentication rejection requires a new pairing.
+export function retryDelay(failures){
+ return [5000,15000,30000,60000][Math.min(3,Math.max(0,failures-1))];
+}
+export async function verifyConnection(session,send){
+ const response=await send({},session.token);
+ if(response?.connected!==true||response.instance!==session.instance)throw Error("Computador diferente ou confirmação inválida. Fila preservada.");
+ return true;
+}

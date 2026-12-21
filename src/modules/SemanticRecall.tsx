@@ -5,12 +5,14 @@ import type {RecallFilters,RecallItem} from "../personalRecall";
 import RecallSource from "./RecallSource";
 type Depth="preview"|"deep"|"continuous";
 type Result={evidenceTicket:string|null;sourcePages:number;sourcePageEnd:number;passagePages:number;passagePageEnd:number;sourceCount:number;passagePage:number;maxPassagePage:number;remaining:number;reused:number;computed:number;total:number;scanned:number;passages:number;partial:number;page:number;depth:Depth;truncated:boolean;items:(RecallItem&{score:number;passageStart:number;passageEnd:number;sourceLength:number})[]};
-type Answer={model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
+type Answer={archiveTicket:string|null;model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
 const depthKey="plan-b:semantic-depth";
 function preferredDepth():Depth{try{const d=localStorage.getItem(depthKey);return d==="deep"||d==="continuous"?d:"preview";}catch{return "preview";}}
 export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [models,setModels]=useState<{name:string;size:number}[]>([]),[model,setModel]=useState(""),[query,setQuery]=useState(""),[localOnly,setLocalOnly]=useState(false),[busy,setBusy]=useState(false),[result,setResult]=useState<Result|null>(null),[error,setError]=useState("");
  const [selected,setSelected]=useState<string[]>([]),[chatModel,setChatModel]=useState(""),[prompt,setPrompt]=useState(""),[chatConfirmed,setChatConfirmed]=useState(false),[answer,setAnswer]=useState<Answer|null>(null);
+ const [archived,setArchived]=useState<{id:number;duplicate:boolean}|null>(null);
+ useEffect(()=>setArchived(null),[answer]);
  const [cache,setCache]=useState(false),[cacheStatus,setCacheStatus]=useState<{count:number;bytes:number}|null>(null);
  const [depth,setDepth]=useState<Depth>(preferredDepth),[page,setPage]=useState(1),[passagePage,setPassagePage]=useState(1),[sourcePages,setSourcePages]=useState(1),[passagePages,setPassagePages]=useState(1);
  const scopeKey=JSON.stringify({...filters,query:""});
@@ -30,6 +32,15 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
    const data=await r.json();if(!r.ok)throw Error(data.error||"Resposta não concluída");if(!c.signal.aborted)setAnswer(data as Answer);
   }catch(e){setError(c.signal.aborted?"Consulta cancelada.":e instanceof Error?e.message:"Resposta não concluída");}
   finally{controller.current=null;guard.current=false;setBusy(false);}
+ }
+ async function saveAnswer(){
+  if(guard.current||!answer?.archiveTicket||archived||!window.confirm("Salvar pergunta, resposta e cópias dos trechos selecionados no arquivo local? As cópias permanecem mesmo se as fontes originais forem apagadas. Incluído nos backups."))return;
+  guard.current=true;setBusy(true);setError("");
+  try{
+   const r=await fetch("/api/local-ai/semantic-archive",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({ticket:answer.archiveTicket,confirmed:true})});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Arquivo não salvo");setArchived(data);
+  }catch(e){setError(e instanceof Error?e.message:"Arquivo não salvo");}
+  finally{guard.current=false;setBusy(false);}
  }
  function chooseDepth(d:Depth){setDepth(d);setPage(1);setPassagePage(1);setSourcePages(1);setPassagePages(1);setResult(null);setLocalOnly(false);try{localStorage.setItem(depthKey,d);}catch{/* browser storage unavailable */}}
  async function detect(){
@@ -82,8 +93,8 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
      <textarea className="input" rows={3} value={prompt} maxLength={6000} disabled={busy} placeholder="Pergunte ao Núcleo sobre os trechos" onChange={e=>{setPrompt(e.target.value);setChatConfirmed(false);setAnswer(null);}}/>
      <label><input type="checkbox" checked={chatConfirmed} disabled={busy||selected.length===0} onChange={e=>setChatConfirmed(e.target.checked)}/> Autorizo enviar apenas os trechos marcados e a pergunta ao Ollama local, sem nuvem.</label>
      <button className="btn btn-accent" disabled={busy||!chatModel||!prompt.trim()||!chatConfirmed||selected.length===0} onClick={()=>void askNucleo()}>Consultar Núcleo</button>
-     {answer&&<><p role="status">Resposta do Núcleo · {answer.model}{answer.truncated?" · resposta truncada":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer.text}</div><strong>Fontes selecionadas e conferidas</strong>{answer.context.map(ref=><article key={ref.id} className="panel" style={{padding:8}}><strong>[{ref.id}] {ref.title}</strong><p className="small muted">{ref.source}</p><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{ref.excerpt}</p><RecallSource archiveId={ref.archiveId} cardId={ref.cardId} spaceId={ref.spaceId}/></article>)}<p className="small muted">A IA pode errar ou atribuir conclusões incorretas às fontes; confira as evidências.</p></>}
-     <p className="small muted">A seleção expira após dez minutos ou reinício do servidor. Nenhum diálogo é salvo automaticamente.</p>
+     {answer&&<><p role="status">Resposta do Núcleo · {answer.model}{answer.truncated?" · resposta truncada":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer.text}</div><strong>Fontes selecionadas e conferidas</strong>{answer.context.map(ref=><article key={ref.id} className="panel" style={{padding:8}}><strong>[{ref.id}] {ref.title}</strong><p className="small muted">{ref.source}</p><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{ref.excerpt}</p><RecallSource archiveId={ref.archiveId} cardId={ref.cardId} spaceId={ref.spaceId}/></article>)}<p className="small muted">A IA pode errar ou atribuir conclusões incorretas às fontes; confira as evidências.</p>{archived?<div role="status">{archived.duplicate?"Já estava no histórico":"Salvo no histórico local"} · arquivo #{archived.id}<RecallSource archiveId={archived.id} cardId={null} spaceId={null}/></div>:answer.archiveTicket?<button className="btn" disabled={busy} onClick={()=>void saveAnswer()}>Salvar consulta na memória permanente</button>:<p className="small muted">Resposta indisponível para arquivamento.</p>}</>}
+     <p className="small muted">A seleção expira após dez minutos ou reinício do servidor. Nenhum diálogo é salvo automaticamente. Se desejar, salve antes de a pesquisa expirar; o arquivo pode ser reaberto em Conversas.</p>
     </section>}
     <p className="small muted">Similaridade de -1 a 1, não probabilidade de acerto. Confira as fontes, particularmente conversas históricas. A pesquisa literal continua disponível.</p></>}
   </div>

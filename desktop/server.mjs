@@ -1,5 +1,5 @@
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive} from "./personal-recall.mjs";
 import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.41";
+const VERSION = "2.1-desktop-alpha.42";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -431,7 +431,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const organizer=createCaptureOrganizer(s,voice);
   const semanticCache=createSemanticCache(s.db);
   const semanticEvidence=createSemanticEvidence(s);
-  const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();voice.tick();},10000);timer.unref();
+  const semanticArchive=createSemanticArchive(s,semanticEvidence);
+  const timer=setInterval(()=>{try{health.sample();}catch{}semanticArchive.prune();autopilot.tick();voice.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
       if(req.headers.host!==new URL(origin).host)fail(403,"Host não autorizado");
@@ -645,6 +646,9 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="models"&&method==="GET")return json(res,{models:await ollama.models()});
         if(parts[2]==="context"&&method==="POST"){const b=await jsonBody(req);return json(res,s.contextSearch(b.query));}
+        if(parts[2]==="semantic-archive"&&method==="POST"){
+          const archived=semanticArchive.save(await jsonBody(req));return json(res,archived,archived.duplicate?200:201);
+        }
         if(parts[2]==="semantic-chat"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","ticket","selected","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o modelo local, a pergunta e os trechos selecionados");
@@ -658,7 +662,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             if(controller.signal.aborted||res.destroyed)return;
             // Revalidate after inference, so a concurrent edit cannot leave an apparently current citation.
             const current=semanticEvidence.resolve(b.ticket,b.selected);
-            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated,context:current});
+            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated,context:current,archiveTicket:semanticArchive.issue({ticket:b.ticket,selected:b.selected,prompt:b.prompt,answer})});
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="personal-chat"&&method==="POST"){

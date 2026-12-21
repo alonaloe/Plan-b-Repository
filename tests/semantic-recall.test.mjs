@@ -182,3 +182,47 @@ test("Janelas contínuas cobrem cada unidade do texto sem lacunas, incluindo Uni
   assert.equal(end,content.length);
  }finally{db.close();}
 });
+
+test("Lote semântico combina páginas de fontes e trechos em um ranking, calcula pergunta uma vez",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{searchSemanticMemory}=await import("../desktop/personal-recall.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+  const cards=Array.from({length:121},(_,i)=>({id:i+1,spaceId:1,type:"nota",title:"Nota "+i,body:"a".repeat(1500)+(i===0?"equipamento":"x")+"b".repeat(1000),status:"aberta",createdAt:"2026-12-20T12:00:00Z",data:{}}));
+  // Relevant card sits in the second source page; the term sits in its second passage page.
+  cards[0].id=2;cards[1].id=1;cards[2].id=3;
+  cards[0].createdAt="2025-01-01T00:00:00Z";cards[1].createdAt="2024-01-01T00:00:00Z";
+  const store={db,list:k=>k==="cards"?cards:[]};
+  let queryCalls=0,passages=0;
+  const embed=async(m,input)=>{assert.ok(input.length<=6);if(input[0]==="medidor")queryCalls++;else passages+=input.length;return input.map(x=>/medidor|equipamento/.test(x)?[1,0]:[0,1]);};
+  const b={model:"test:local",filters:{query:""},query:"medidor",confirmed:true,localOnlyConfirmed:true,depth:"continuous",sourcePages:2,passagePages:2};
+  const r=await searchSemanticMemory(store,b,embed);
+  assert.equal(r.total,121);assert.equal(r.sourceCount,120);assert.equal(r.scanned,120);assert.equal(r.sourcePageEnd,2);assert.equal(r.passagePageEnd,2);
+  assert.equal(r.passages,960);assert.equal(passages,960);assert.equal(queryCalls,1);
+  assert.equal(r.items[0].cardId,2);assert.match(r.items[0].excerpt,/equipamento/);assert.equal(new Set(r.items.map(x=>x.cardId)).size,r.items.length);
+  await assert.rejects(()=>searchSemanticMemory(store,{...b,sourcePages:3},embed),e=>e.status===400);
+  await assert.rejects(()=>searchSemanticMemory(store,{...b,page:1000},embed),e=>e.status===400);
+  await assert.rejects(()=>searchSemanticMemory(store,{...b,passagePage:4096},embed),e=>e.status===400);
+  const c=new AbortController();let batch=0;
+  await assert.rejects(()=>searchSemanticMemory(store,b,async(m,input)=>{if(++batch===4)c.abort(new Error("cancelado"));return input.map(()=>[1,0]);},c.signal),/cancelado/);
+  assert.equal(batch,4);
+ }finally{db.close();}
+});
+
+test("Lote HTTP revalida fontes de múltiplas páginas e só grava cache depois do lote inteiro",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-batch-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,mutate;
+ const ollama={embeddingIdentity:async()=>"a".repeat(64),embed:async(model,input)=>{if(mutate){const fn=mutate;mutate=null;await fn();}return input.map(x=>/equipamento|medidor/.test(x)?[1,0]:[0,1]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const a=await req("/api/cards",{type:"nota",title:"Longa",body:"a".repeat(1500)+"equipamento"+"b".repeat(1000)},201);
+  const b={model:"test:local",filters:{query:""},query:"medidor",confirmed:true,localOnlyConfirmed:true,cache:true,depth:"continuous",passagePages:2};
+  mutate=()=>req("/api/cards/"+a.id,{body:"novo"},200,"PATCH");
+  await req("/api/semantic-recall",b,409);assert.equal((await req("/api/semantic-cache")).count,0);
+  const r=await req("/api/semantic-recall",b);assert.equal(r.passagePageEnd,1);assert.equal(r.computed,1);assert.equal(r.remaining,0);assert.equal((await req("/api/semantic-cache")).count,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

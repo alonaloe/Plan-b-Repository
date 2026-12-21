@@ -147,13 +147,13 @@ export function createSemanticCache(db){
 // Count from length without allocating windows for the entire conversation.
 const continuousCount=length=>Math.max(1,1+Math.ceil((length-300)/260));
 const continuousPages=length=>Math.ceil(continuousCount(length)/4);
-function passages(content,depth,passagePage){
+function passages(content,depth,passagePage,passagePages=1){
  const text=content??"",width=300;
  const length=text.length,max=4;
  let starts;
  if(depth==="continuous"){
   const first=(passagePage-1)*max,count=continuousCount(length);
-  starts=Array.from({length:Math.max(0,Math.min(max,count-first))},(_,i)=>(first+i)*260);
+  starts=Array.from({length:Math.max(0,Math.min(max*passagePages,count-first))},(_,i)=>(first+i)*260);
  }else if(depth==="preview")starts=[0];
  else starts=length<=width?[0]:length<=max*width?Array.from({length:Math.ceil(length/width)},(_,i)=>i*width):Array.from({length:max},(_,i)=>Math.round(i*(length-width)/(max-1)));
  return starts.map(start=>{let end=Math.min(length,start+width);
@@ -163,18 +163,22 @@ function passages(content,depth,passagePage){
   return {start,end,text:(start?"…":"")+text.slice(start,end)+(end<length?"…":"")};});
 }
 export async function searchSemanticMemory(store,body,embed,signal,cacheOptions){
- if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page","cache","passagePage"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
- const {depth="preview",page=1,cache=false,passagePage=1}=body;
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page","cache","passagePage","sourcePages","passagePages"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
+ const {depth="preview",page=1,cache=false,passagePage=1,sourcePages=1,passagePages=1}=body;
  if(typeof cache!=="boolean")fail(400,"Preferência de cache inválida");
  if(cache&&(!cacheOptions?.cache||typeof cacheOptions.identity!=="function"))fail(503,"Cache local indisponível");
  if(!["preview","deep","continuous"].includes(depth)||!Number.isSafeInteger(page)||page<1||page>1000||!Number.isSafeInteger(passagePage)||passagePage<1||passagePage>4096||depth!=="continuous"&&passagePage!==1)fail(400,"Profundidade ou página inválida");
- const offset=(page-1)*60,scope=searchPersonalMemory(store,body.filters,new Date(),60,offset,true);
- const candidates=scope.items.flatMap(({_content,...r},i)=>passages(_content,depth,passagePage).map(p=>({i,p,input:[r.title,p.text].filter(Boolean).join("\n")})));
+ // A single snapshot and query vector across a bounded rectangle of source/fragment pages.
+ if(!Number.isSafeInteger(sourcePages)||sourcePages<1||sourcePages>4||!Number.isSafeInteger(passagePages)||passagePages<1||passagePages>4||sourcePages*passagePages>4||page+sourcePages-1>1000||passagePage+passagePages-1>4096||depth!=="continuous"&&passagePages!==1)fail(400,"Lote de páginas inválido (máximo quatro combinações)");
+ const offset=(page-1)*60,limit=sourcePages*60,scope=searchPersonalMemory(store,body.filters,new Date(),limit,offset,true);
+ const sourcePageEnd=Math.max(page,Math.min(page+sourcePages-1,Math.ceil(scope.total/60)));
+ const candidates=scope.items.flatMap(({_content,...r},i)=>passages(_content,depth,passagePage,passagePages).map(p=>({i,p,input:[r.title,p.text].filter(Boolean).join("\n")})));
  const scanned=new Set(candidates.map(c=>c.i)).size;
  const maxPassagePage=depth==="continuous"?Math.max(0,...scope.items.map(r=>continuousPages(r._content.length))):scope.items.length?1:0;
- const partial=scope.items.filter(r=>depth==="continuous"?continuousPages(r._content.length)>1||passagePage>1:r._content.length>(depth==="deep"?1200:300)).length;
- const remaining=depth==="continuous"?scope.items.filter(r=>continuousPages(r._content.length)>passagePage).length:0;
- const coverage={total:scope.total,sourceCount:scope.items.length,scanned,passages:candidates.length,partial,page,depth,passagePage,maxPassagePage,remaining,truncated:scope.total>scope.items.length||partial>0};
+ const passagePageEnd=Math.max(passagePage,Math.min(passagePage+passagePages-1,maxPassagePage));
+ const partial=scope.items.filter(r=>depth==="continuous"?continuousPages(r._content.length)>passagePageEnd||passagePage>1:r._content.length>(depth==="deep"?1200:300)).length;
+ const remaining=depth==="continuous"?scope.items.filter(r=>continuousPages(r._content.length)>passagePageEnd).length:0;
+ const coverage={total:scope.total,sourceCount:scope.items.length,scanned,passages:candidates.length,partial,page,sourcePages,sourcePageEnd,depth,passagePage,passagePages,passagePageEnd,maxPassagePage,remaining,truncated:scope.total>scope.items.length||partial>0};
  if(!candidates.length)return {...coverage,items:[],reused:0,computed:0};
  const vectors=[],entries=[];
  const identity=cache?await cacheOptions.identity(body.model,signal):null;
@@ -203,7 +207,7 @@ export async function searchSemanticMemory(store,body,embed,signal,cacheOptions)
  if(signal?.aborted)throw signal.reason;
  if(cache&&await cacheOptions.identity(body.model,signal)!==identity)fail(409,"Modelo alterado durante a pesquisa");
  if(signal?.aborted)throw signal.reason;
- const fresh=searchPersonalMemory(store,body.filters,new Date(),60,offset);
+ const fresh=searchPersonalMemory(store,body.filters,new Date(),limit,offset);
  if(fresh.total!==scope.total||JSON.stringify(fresh.items.map(r=>r.digest))!==JSON.stringify(scope.items.map(r=>r.digest)))fail(409,"Fontes alteradas durante a pesquisa; tente novamente");
  if(cache)cacheOptions.cache.write(entries);
  const best=new Map();

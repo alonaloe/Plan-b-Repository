@@ -155,3 +155,12 @@ as sugestões concluídas nesta página. Revise cada sugestão antes de salvar.
 Relações por palavras em comum são locais, não são verificação factual nem
 comparação semântica. O modelo não recebe outras capturas. As sugestões
 são temporárias e não modificam os originais automaticamente.
+
+ALPHA 48 — RETOMADA DA TRIAGEM
+A fila de triagem do Hub fica salva no banco SQLite do computador. Uma
+captura é processada de cada vez, com gravação da sugestão por item.
+Após fechar ou reiniciar, recarregue a fila e confirme Retomar fila.
+As fontes alteradas não podem receber sugestões antigas. Falhas podem
+ser recolocadas na fila. Excluir fila salva preserva os cartões e
+avaliações já registrados; não exclui cópias de backup anteriores.
+Há uma fila por banco. A execução nunca reinicia automaticamente.

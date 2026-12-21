@@ -148,3 +148,6 @@ Entrada voluntária em lote de texto colado ou TXT/JSON genérico, prévia e sel
 
 ## HUB-TRIAGE-BATCH-001 — Alpha 47
 Fila voluntária de até vinte capturas por página, inferência local sequencial, progresso e cancelamento, falhas independentes, sugestões consultivas e relações lexicais com outros registros. Revisão explícita com digest; originais preservados. Resultados temporários, sem execução automática em segundo plano. Ver HUB-TRIAGE-BATCH-001.md e CC-17.
+
+## HUB-TRIAGE-RESUME-001 — Alpha 48
+Fila consultiva persistente em SQLite, uma por banco, com revisão otimista, pontos por item, cancelamento e retomada voluntária após reinício. Erros repetíveis e fontes obsoletas bloqueadas; exclusão explícita da fila sem excluir cartões. Sem disparo em segundo plano. Ver HUB-TRIAGE-RESUME-001.md e CC-17.

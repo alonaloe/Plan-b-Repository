@@ -67,3 +67,6 @@ Memória pessoal offline: pesquisa de cartões, capturas e transcrições revisa
 
 ## RECALL-002 — Alpha 20
 Síntese contextual opcional com Ollama local: seleção de até cinco fontes, digest e revalidação, consentimento explícito, fontes identificadas e resposta consultiva sem gravar ou executar. Mantém a pesquisa literal Alpha 19. Ver docs/RECALL-002.md.
+
+## SETUP-001 — Alpha 21
+Preparação no Launcher e Núcleo: diagnóstico por componente de hardware, Ollama, arquivos Whisper/FFmpeg/modelo; instruções oficiais, criação de pasta e testes explícitos com pergunta fictícia ou WAV de amostra. Sem instalar ou baixar automaticamente. Ver docs/SETUP-001.md.

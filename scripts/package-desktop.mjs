@@ -21,6 +21,7 @@ const pre='@echo off\nsetlocal\ncd /d "%~dp0"\nset "NODE=runtime\\node.exe"\nif 
 cmd("Plan-B.cmd",pre+'"%NODE%" desktop\\launcher.mjs start\nif errorlevel 1 pause\n');
 cmd("Servidor-local.cmd",pre+'"%NODE%" desktop\\launcher.mjs serve\nif errorlevel 1 pause\n');
 cmd("Preparar-Voz.cmd",'@echo off\ncd /d "%~dp0"\nif not exist "Dados\\Voz" mkdir "Dados\\Voz"\necho Coloque whisper-cli.exe, DLLs, ffmpeg.exe e ggml-base.bin na pasta Voz.\necho Consulte LEIA-ME.txt para as fontes oficiais.\nexplorer "Dados\\Voz"\npause\n');
+cmd("Preparar-IA.cmd",pre+'"%NODE%" desktop\\launcher.mjs setup-ai\nif errorlevel 1 pause\n');
 cmd("Launcher.cmd",pre+'"%NODE%" desktop\\launcher.mjs menu\nif errorlevel 1 pause\n');
 cmd("Diagnostico.cmd",pre+'"%NODE%" desktop\\launcher.mjs diagnostic\npause\n');
 cmd("AutoControl.cmd",pre+'"%NODE%" desktop\\launcher.mjs autocontrol\nif errorlevel 1 pause\n');

@@ -1,8 +1,8 @@
 // Voice conversion and inference stay on the host. No shell, URLs, download or remote endpoint.
-import {existsSync,lstatSync,realpathSync} from "node:fs";
+import {existsSync,lstatSync,realpathSync,statfsSync} from "node:fs";
 import {mkdtemp,writeFile,readFile,rm,lstat} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
-import {tmpdir,availableParallelism} from "node:os";
+import {tmpdir,availableParallelism,totalmem,freemem,platform,arch} from "node:os";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 const exec=promisify(execFile);
@@ -18,7 +18,8 @@ export function voicePaths(dataDir){
  const folder=resolve(dataDir,"Voz");
  const exe=join(folder,"whisper-cli.exe"),ffmpeg=join(folder,"ffmpeg.exe"),model=join(folder,modelFile);
  let safe=false;try{safe=existsSync(folder)&&lstatSync(folder).isDirectory()&&!lstatSync(folder).isSymbolicLink()&&relative(folder,realpathSync(folder))==="";}catch{}
- return {folder,exe,ffmpeg,model,ready:safe&&readyFile(folder,exe)&&readyFile(folder,ffmpeg)&&readyFile(folder,model,MiB)};
+ const files=[["whisper-cli.exe",exe,1],["ffmpeg.exe",ffmpeg,1],[modelFile,model,MiB]].map(([name,path,min])=>({name,found:safe&&readyFile(folder,path,min)}));
+ return {folder,exe,ffmpeg,model,files,ready:safe&&files.every(f=>f.found)};
 }
 export function wavSeconds(bytes){
  if(bytes.length<44||bytes.length>6*MiB||bytes.toString("ascii",0,4)!=="RIFF"||bytes.toString("ascii",8,12)!=="WAVE")fail(400,"Conversão WAV inválida");
@@ -63,4 +64,23 @@ export async function transcribeAudio({bytes,mime,language,paths,signal,run=runD
 }
 export function createLocalVoice({dataDir}){
  return {status:()=>({ready:voicePaths(dataDir).ready,model:modelFile,engine:"whisper.cpp",files:["Dados/Voz/whisper-cli.exe","Dados/Voz/ffmpeg.exe","Dados/Voz/"+modelFile]}),transcribe:input=>transcribeAudio({...input,paths:voicePaths(dataDir)})};
+}
+
+// Readiness is advisory: file presence and local service discovery, not executable verification.
+export async function inspectAiSetup({dataDir,ollama,system={totalmem,freemem,platform,arch,availableParallelism},disk=statfsSync}){
+ const voice=voicePaths(dataDir);
+ let diskFreeMiB=null;try{const d=disk(existsSync(dataDir)?dataDir:resolve(dataDir,".."));const bytes=d.bavail*d.bsize;if(Number.isFinite(bytes)&&bytes>=0)diskFreeMiB=Math.floor(bytes/MiB);}catch{}
+ let models=[],ollamaStatus="unavailable";
+ try{
+  models=await ollama.models();
+  ollamaStatus=models.length?"models-found":"no-local-models";
+ }catch{}
+ const ramTotalMiB=Math.floor(system.totalmem()/MiB),ramFreeMiB=Math.floor(system.freemem()/MiB);
+ return {platform:system.platform(),arch:system.arch(),cores:system.availableParallelism(),ramTotalMiB,ramFreeMiB,diskFreeMiB,ollama:{status:ollamaStatus,models},voice:{ready:voice.ready,files:voice.files},advisories:[...(ramFreeMiB<2048?["RAM livre inferior a 2 GiB; teste modelos pequenos e feche outros programas."]:[]),...(diskFreeMiB!==null&&diskFreeMiB<2048?["Menos de 2 GiB livres na unidade do Plan-B; confira espaço antes de baixar modelos."]:[]),...(system.platform()!=="win32"?["A execução de voz deste pacote destina-se ao Windows."]:[])]};
+}
+// Fixture-free inference test uses a fixed, non-private prompt; terminal only.
+export async function testLocalModel(ollama,model,signal){
+ const token="PLANB_TESTE_OK";
+ const result=await ollama.chat({model,prompt:"Teste de diagnóstico. Responda somente com a sequência PLANB_TESTE_OK, sem outras palavras.",references:[]},signal);
+ return {responded:true,matched:result.text.trim()===token,model:result.model,truncated:result.truncated===true};
 }

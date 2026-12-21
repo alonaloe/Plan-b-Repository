@@ -115,3 +115,6 @@ Perfil particular editável, importável e exportável em JSON, persistência no
 
 ## SEMANTIC-RECALL-001 — Alpha 36
 Pesquisa por significado com embeddings Ollama local, comparação por cosseno de até 60 prévias no escopo escolhido, dez fontes ranqueadas, revalidação, cancelamento, sem índice persistente ou ações automáticas. Ver SEMANTIC-RECALL-001.md.
+
+## SEMANTIC-DEPTH-001 — Alpha 37
+Pesquisa ampliada por trechos distribuídos, paginação do escopo de memória, melhor passagem por fonte e indicação da cobertura. Preferência de profundidade por navegador local; confirmação explícita por escopo. Ver SEMANTIC-DEPTH-001.md.

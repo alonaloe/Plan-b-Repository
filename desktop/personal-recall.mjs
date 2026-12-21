@@ -22,7 +22,7 @@ function excerpt(body,terms){
  const start=positions.length?Math.max(0,Math.min(...positions)-90):0;
  return (start?"…":"")+body.slice(start,start+300)+(start+300<body.length?"…":"");
 }
-export function searchPersonalMemory(store,body,date=new Date(),internalLimit=30){
+export function searchPersonalMemory(store,body,date=new Date(),internalLimit=30,internalOffset=0,includeContent=false){
  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","kind","period","category","openOnly","includeArchives"].includes(k)))fail(400,"Filtros inválidos");
  const {query="",kind="all",period="all",category="all",openOnly=false,includeArchives=false}=body;
  if(typeof query!=="string"||query.length>200||!kinds.includes(kind)||!periods.includes(period)||!categories.includes(category)||typeof openOnly!=="boolean"||typeof includeArchives!=="boolean"||(period==="dueToday"&&!["task","event"].includes(kind)))fail(400,"Filtros inválidos");
@@ -51,7 +51,7 @@ export function searchPersonalMemory(store,body,date=new Date(),internalLimit=30
   const row={cardId:c.id,spaceId:c.spaceId,sourceCardId:base.id,fileId:item.fileId??null,kind:item.kind,source:item.source,title:title.slice(0,200),excerpt:excerpt(content,terms),category:cat,space,createdAt:text(base.createdAt).slice(0,40),dueAt:Number.isFinite(due)?text(c.dueAt).slice(0,40):null,status:text(c.status).slice(0,40),overdue:c.status==="aberta"&&Number.isFinite(due)&&due<w.now,_time:period==="dueToday"?due:created};
   const {_time,...visible}=row;
   row.digest=createHash("sha256").update(JSON.stringify([visible,content])).digest("hex");
-  results.push(row);
+  results.push(includeContent?{...row,_content:content}:row);
  }
  const types={tarefa:"task",evento:"event",ideia:"idea",nota:"note"};
  for(const c of cards){
@@ -80,11 +80,11 @@ export function searchPersonalMemory(store,body,date=new Date(),internalLimit=30
    const hay=norm([title,content,origin].join(" "));if(!terms.every(t=>hay.includes(t)))continue;
    const row={archiveId:rec.id,cardId:null,spaceId:null,sourceCardId:null,fileId:null,kind:"conversation",source:"conversa arquivada · "+origin.slice(0,80),title:title.slice(0,200),excerpt:excerpt(content,terms),category:null,space:"",createdAt:text(a.createdAt).slice(0,40),dueAt:null,status:"arquivada",overdue:false};
    const digest=createHash("sha256").update(JSON.stringify([row,raw])).digest("hex");
-   results.push({...row,digest,_time:created});
+   results.push({...row,digest,_time:created,...(includeContent?{_content:content}:{})});
   }
  }
  results.sort((a,b)=>period==="dueToday"?a._time-b._time||b.cardId-a.cardId:(b._time||0)-(a._time||0)||(b.cardId??b.archiveId)-(a.cardId??a.archiveId)||(b.fileId??0)-(a.fileId??0));
- return {total:results.length,limit:internalLimit,unscheduled,today:w.today,from:period==="all"||period==="dueToday"?null:w.from,period,items:results.slice(0,internalLimit).map(({_time,...r})=>r)};
+ return {total:results.length,limit:internalLimit,unscheduled,today:w.today,from:period==="all"||period==="dueToday"?null:w.from,period,items:results.slice(internalOffset,internalOffset+internalLimit).map(({_time,...r})=>r)};
 }
 
 // Resolve the exact preview again on the server. No caller-provided text is trusted.
@@ -107,14 +107,29 @@ export function resolvePersonalContext(store,filters,refs,date=new Date()){
 }
 
 
-// Bounded, on-demand semantic retrieval. No persistent vectors or automatic cloud fallback.
+// Bounded, on-demand search with configurable coverage. No persistent vectors.
+// Character offsets are UTF-16, as in the original JavaScript string.
+function passages(content,deep){
+ const text=content??"",width=300;
+ if(!deep)return [{start:0,end:Math.min(width,text.length),text:text.slice(0,width)+(text.length>width?"…":"")}];
+ const length=text.length,max=4;
+ const starts=length<=width?[0]:length<=max*width?Array.from({length:Math.ceil(length/width)},(_,i)=>i*width):Array.from({length:max},(_,i)=>Math.round(i*(length-width)/(max-1)));
+ return starts.map(start=>{let end=Math.min(length,start+width);
+  // Do not split a surrogate pair at a passage boundary.
+  if(start>0&&/[\uDC00-\uDFFF]/.test(text[start]))start--;
+  if(end<length&&/[\uDC00-\uDFFF]/.test(text[end]))end++;
+  return {start,end,text:(start?"…":"")+text.slice(start,end)+(end<length?"…":"")};});
+}
 export async function searchSemanticMemory(store,body,embed,signal){
- if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
- const scope=searchPersonalMemory(store,body.filters,new Date(),60);
- if(!scope.items.length)return {total:scope.total,scanned:0,items:[],truncated:false};
- const inputs=scope.items.map(r=>[r.title,r.excerpt].filter(Boolean).join("\n"));
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
+ const {depth="preview",page=1}=body;
+ if(!["preview","deep"].includes(depth)||!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Profundidade ou página inválida");
+ const offset=(page-1)*60,scope=searchPersonalMemory(store,body.filters,new Date(),60,offset,true);
+ const candidates=scope.items.flatMap(({_content,...r},i)=>passages(_content,depth==="deep").map(p=>({i,p,input:[r.title,p.text].filter(Boolean).join("\n")})));
+ const partial=scope.items.filter(r=>r._content.length>(depth==="deep"?1200:300)).length;
+ const coverage={total:scope.total,scanned:scope.items.length,passages:candidates.length,partial,page,depth,truncated:scope.total>scope.items.length||partial>0};
+ if(!scope.items.length)return {...coverage,items:[]};
  const vectors=[];
- // One query vector; batches of up to six record previews.
  const q=await embed(body.model,[body.query.trim()],signal);
  const normVector=v=>{
   if(!Array.isArray(v)||v.length<2||v.length>4096||v.some(x=>typeof x!=="number"||!Number.isFinite(x)))fail(503,"Vetor inválido do modelo local");
@@ -123,14 +138,20 @@ export async function searchSemanticMemory(store,body,embed,signal){
  };
  if(!Array.isArray(q)||q.length!==1)fail(503,"Resposta de vetores inválida");
  const query=normVector(q[0]);
- for(let i=0;i<inputs.length;i+=6){
+ for(let i=0;i<candidates.length;i+=6){
   if(signal?.aborted)throw signal.reason;
-  const batch=inputs.slice(i,i+6),out=await embed(body.model,batch,signal);
+  const batch=candidates.slice(i,i+6),out=await embed(body.model,batch.map(c=>c.input),signal);
   if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
   for(const v of out){const n=normVector(v);if(n.length!==query.length)fail(503,"Modelo retornou dimensões inconsistentes");vectors.push(n);}
  }
- const fresh=searchPersonalMemory(store,body.filters,new Date(),60);
+ if(signal?.aborted)throw signal.reason;
+ const fresh=searchPersonalMemory(store,body.filters,new Date(),60,offset);
  if(fresh.total!==scope.total||JSON.stringify(fresh.items.map(r=>r.digest))!==JSON.stringify(scope.items.map(r=>r.digest)))fail(409,"Fontes alteradas durante a pesquisa; tente novamente");
- const items=scope.items.map((r,i)=>({...r,score:Math.max(-1,Math.min(1,query.reduce((sum,x,j)=>sum+x*vectors[i][j],0)))})).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
- return {total:scope.total,scanned:scope.items.length,items,truncated:scope.total>scope.items.length};
+ const best=new Map();
+ for(const [j,c] of candidates.entries()){
+  const score=Math.max(-1,Math.min(1,query.reduce((sum,x,k)=>sum+x*vectors[j][k],0)));
+  if(!best.has(c.i)||score>best.get(c.i).score)best.set(c.i,{score,p:c.p});
+ }
+ const items=scope.items.map(({_content,...r},i)=>{const {score,p}=best.get(i);return {...r,excerpt:p.text,passageStart:p.start,passageEnd:p.end,sourceLength:_content.length,score};}).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
+ return {...coverage,items};
 }

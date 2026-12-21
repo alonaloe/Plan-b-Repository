@@ -1,11 +1,14 @@
 import {openQueue,queueList,enqueue,updateQueue,deliverPending,retryDelay,verifyConnection} from "./queue.js";
 const $=id=>document.getElementById(id),max=5*1024*1024,types=["audio/webm","audio/ogg","audio/mp4","audio/wav"];
-let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false,chatting=false,chatAbort=null,lastAnswer=null;
+let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false,chatting=false,chatAbort=null,lastAnswer=null,memoryBusy=false,memoryQuery="",memoryItems=[],selectedMemory=new Set();
 try{session=JSON.parse(localStorage.getItem("pb-mobile-session")||"null");if(!session?.token||!session?.instance)session=null;}catch{session=null;}
 const message=(id,s)=>{$(id).textContent=s;};
-function state(){message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting;$("record").disabled=busy||requesting;$("attachment").disabled=!!recorder||busy||requesting;$("discard").disabled=!!recorder||busy;$("sync").disabled=!db||!session||syncing||chatting;$("pair").disabled=syncing||pairing||chatting;$("forget").disabled=syncing||pairing||chatting;
+function state(){message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting;$("record").disabled=busy||requesting;$("attachment").disabled=!!recorder||busy||requesting;$("discard").disabled=!!recorder||busy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy;$("forget").disabled=syncing||pairing||chatting||memoryBusy;
  const model=session?.chatModel;message("chatPermission",model?"Modelo autorizado no PC: "+model:"Vincule um aparelho com permissão de consulta no Desktop.");
- $("ask").disabled=!model||chatting||pairing||syncing||connection!=="connected";$("cancelChat").hidden=!chatting;$("saveAnswer").hidden=!lastAnswer||chatting;}
+ $("memoryPanel").hidden=!session?.memoryAllowed;$("searchMemory").disabled=!session?.memoryAllowed||chatting||pairing||syncing||memoryBusy||connection!=="connected";$("memoryQuery").disabled=chatting||memoryBusy;
+ $("clearMemory").hidden=!memoryItems.length;$("clearMemory").disabled=chatting||memoryBusy;
+ for(const c of $("memoryResults").querySelectorAll("input"))c.disabled=chatting||memoryBusy;
+ $("ask").disabled=!model||chatting||pairing||syncing||memoryBusy||connection!=="connected";$("cancelChat").hidden=!chatting;$("saveAnswer").hidden=!lastAnswer||chatting;}
 const base64=b=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=reject;r.readAsDataURL(b);});
 function setAudio(b){if(url)URL.revokeObjectURL(url);audio=b;url=b?URL.createObjectURL(b):null;const p=$("preview");if(url)p.src=url;else p.removeAttribute("src");p.hidden=!b;$("discard").hidden=!b;}
 async function post(path,payload,key,timeout=35000,signal){
@@ -16,31 +19,57 @@ async function post(path,payload,key,timeout=35000,signal){
 async function render(){if(!db)return;const rows=await queueList(db);message("pending",String(rows.filter(r=>r.state==="pending").length));message("sent",String(rows.filter(r=>r.state==="sent").length));$("history").replaceChildren(...rows.slice(0,15).map(r=>{const item=document.createElement("li");item.textContent=(r.state==="sent"?"✓ Confirmada":"⏳ Pendente")+" · "+r.category+" · "+new Date(r.createdAt).toLocaleString("pt-BR");return item;}));state();}
 function cancelRetry(){clearTimeout(retryTimer);retryTimer=null;}
 function scheduleRetry(delay){cancelRetry();if(session&&!document.hidden)retryTimer=setTimeout(()=>void sync(),delay);}
-async function sync(){if(!db||!session||syncing||pairing||chatting)return;cancelRetry();syncing=true;state();const current=session;
+async function sync(){if(!db||!session||syncing||pairing||chatting||memoryBusy)return;cancelRetry();syncing=true;state();const current=session;
  try{await verifyConnection(current,(p,k)=>post("/check",p,k));connection="connected";state();const r=await deliverPending({rows:await queueList(db),session:current,send:(p,k)=>post("/capture",p,k),update:r=>updateQueue(db,r)});
  failures=0;message("syncStatus",r.sent+" enviadas. "+(r.blocked?"Há capturas ligadas a outra instalação; exporte-as para recuperar.":"As pendências restantes ficam no aparelho."));}
- catch(e){message("syncStatus",e.status===401?"Sessão vencida. Gere um novo código no PC; as capturas continuam no aparelho.":"Envio não concluído. Os dados continuam na fila. "+e.message);connection="retry";failures++;if(e.status===401){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}}
+ catch(e){message("syncStatus",e.status===401?"Sessão vencida. Gere um novo código no PC; as capturas continuam no aparelho.":"Envio não concluído. Os dados continuam na fila. "+e.message);connection="retry";failures++;if(e.status===401){session=null;clearMemory();connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}}
  finally{syncing=false;state();scheduleRetry(failures?retryDelay(failures):60000);try{await render();}catch(e){message("syncStatus","Fila indisponível: "+e.message);}}
 }
-$("pairForm").addEventListener("submit",async e=>{e.preventDefault();if(syncing||pairing||chatting)return;pairing=true;cancelRetry();state();try{const r=await post("/pair",{name:$("name").value,code:$("code").value.trim()});session=r;clearAnswer();connection="unknown";failures=0;try{localStorage.setItem("pb-mobile-session",JSON.stringify(r));}catch{}$("code").value="";message("pairStatus","Aparelho vinculado. A sessão termina quando a ponte for desligada.");state();}catch(e){message("pairStatus",e.message);}finally{pairing=false;state();void sync();}});
-$("forget").addEventListener("click",()=>{if(syncing||pairing||chatting)return;session=null;clearAnswer();connection="unknown";cancelRetry();try{localStorage.removeItem("pb-mobile-session");}catch{}message("pairStatus","Vínculo removido do telefone. Revogue também no Desktop. Pendências mantidas.");state();});
-function clearAnswer(){lastAnswer=null;message("answer","");$("answer").hidden=true;message("chatStatus","");}
+$("pairForm").addEventListener("submit",async e=>{e.preventDefault();if(syncing||pairing||chatting||memoryBusy)return;pairing=true;cancelRetry();state();try{const r=await post("/pair",{name:$("name").value,code:$("code").value.trim()});session=r;clearAnswer();clearMemory();connection="unknown";failures=0;try{localStorage.setItem("pb-mobile-session",JSON.stringify(r));}catch{}$("code").value="";message("pairStatus","Aparelho vinculado. A sessão termina quando a ponte for desligada.");state();}catch(e){message("pairStatus",e.message);}finally{pairing=false;state();void sync();}});
+$("forget").addEventListener("click",()=>{if(syncing||pairing||chatting||memoryBusy)return;session=null;clearAnswer();clearMemory();connection="unknown";cancelRetry();try{localStorage.removeItem("pb-mobile-session");}catch{}message("pairStatus","Vínculo removido do telefone. Revogue também no Desktop. Pendências mantidas.");state();});
+function clearMemory(){memoryQuery="";memoryItems=[];selectedMemory.clear();$("memoryResults").replaceChildren();message("memoryStatus","");}
+function renderMemory(){
+ const nodes=memoryItems.map((item,i)=>{
+  const card=document.createElement("div");card.className="memory-result";
+  const label=document.createElement("label"),c=document.createElement("input");c.type="checkbox";c.checked=selectedMemory.has(i);
+  c.addEventListener("change",()=>{if(c.checked&&selectedMemory.size>=5){c.checked=false;message("memoryStatus","Selecione até cinco fontes.");return;}if(c.checked)selectedMemory.add(i);else selectedMemory.delete(i);message("memoryStatus",selectedMemory.size+" fontes selecionadas.");});
+  const title=document.createElement("strong");title.textContent=item.title||"Registro";label.append(c,title);
+  const excerpt=document.createElement("p");excerpt.textContent=item.excerpt;const info=document.createElement("p");info.textContent=item.source+" · "+item.createdAt;
+  card.append(label,excerpt,info);return card;});
+ $("memoryResults").replaceChildren(...nodes);state();
+}
+$("memoryQuery").addEventListener("input",()=>{clearMemory();state();});
+$("clearMemory").addEventListener("click",()=>{clearMemory();state();});
+$("searchMemory").addEventListener("click",async()=>{
+ if(!session?.memoryAllowed||memoryBusy||chatting||syncing||pairing||connection!=="connected")return;
+ const query=$("memoryQuery").value.trim();if(query.length<2){message("memoryStatus","Digite pelo menos dois caracteres.");return;}
+ const current=session;clearMemory();memoryBusy=true;cancelRetry();state();message("memoryStatus","Pesquisando no computador…");
+ try{const r=await post("/memory-search",{query,instance:current.instance},current.token);if(r.instance!==current.instance||!Array.isArray(r.items)||r.items.length>10)throw Error("Resposta inválida");memoryQuery=query;memoryItems=r.items;renderMemory();message("memoryStatus",memoryItems.length?memoryItems.length+" fontes encontradas. Marque as desejadas.":"Nenhuma fonte encontrada.");}
+ catch(e){if(e.status===401){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}message("memoryStatus",e.message);}
+ finally{memoryBusy=false;state();void sync();}
+});
+function clearAnswer(){lastAnswer=null;message("answer","");$("answer").hidden=true;$("answerSources").replaceChildren();$("answerSources").hidden=true;message("chatStatus","");}
 $("ask").addEventListener("click",async()=>{
- if(!session?.chatModel||chatting||pairing||syncing||connection!=="connected")return;
+ if(!session?.chatModel||chatting||pairing||syncing||memoryBusy||connection!=="connected")return;
  const question=$("question").value.trim();if(!question){message("chatStatus","Escreva sua pergunta.");return;}
  const current=session;clearAnswer();chatting=true;cancelRetry();chatAbort=new AbortController();state();message("chatStatus","O PC está processando sua pergunta…");
  try{
-  const r=await post("/chat",{prompt:question,instance:current.instance},current.token,200000,chatAbort.signal);
+  const refs=[...selectedMemory].map(i=>{const {cardId,fileId,digest}=memoryItems[i];return {cardId,fileId,digest};});
+  const withMemory=!!current.memoryAllowed&&refs.length>0;
+  const r=await post(withMemory?"/memory-chat":"/chat",{prompt:question,instance:current.instance,...(withMemory?{query:memoryQuery,refs}:{})},current.token,200000,chatAbort.signal);
   if(r?.instance!==current.instance||r?.model!==current.chatModel||typeof r.text!=="string")throw Error("Resposta de outro computador ou modelo");
-  lastAnswer={question,text:r.text};message("answer",r.text);$("answer").hidden=false;message("chatStatus",r.truncated?"Resposta atingiu o limite do modelo.":"Resposta recebida. Não foi salva automaticamente.");
+  if(withMemory&&(!Array.isArray(r.sources)||r.sources.length!==refs.length))throw Error("Fontes não confirmadas pelo PC");
+  const sources=withMemory?r.sources.map(s=>s.id+" · "+s.title+" · "+s.source):[];
+  lastAnswer={question,text:r.text,sources};
+  $("answerSources").replaceChildren(...sources.map(source=>{const p=document.createElement("p");p.textContent=source;return p;}));$("answerSources").hidden=!sources.length;message("answer",r.text);$("answer").hidden=false;message("chatStatus",r.truncated?"Resposta atingiu o limite do modelo.":"Resposta recebida. Não foi salva automaticamente.");
  }catch(e){
-  if(e.status===401){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}
+  if(e.status===401){session=null;clearMemory();connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}
   message("chatStatus",chatAbort.signal.aborted?"Consulta cancelada.":e.status===401?"Sessão vencida. Pareie novamente.":"Consulta não concluída. "+e.message);
  }finally{chatAbort=null;chatting=false;state();void sync();}
 });
 $("cancelChat").addEventListener("click",()=>chatAbort?.abort());
 $("saveAnswer").addEventListener("click",()=>{
- if(!lastAnswer)return;const target=$("text"),value="Pergunta: "+lastAnswer.question+"\n\nResposta da IA local: "+lastAnswer.text;
+ if(!lastAnswer)return;const target=$("text"),value="Pergunta: "+lastAnswer.question+"\n\nResposta da IA local: "+lastAnswer.text+(lastAnswer.sources?.length?"\n\nFontes selecionadas:\n"+lastAnswer.sources.join("\n"):"");
  if(target.value.trim()||value.length>8000){message("chatStatus","A captura contém texto ou a resposta excede 8.000 caracteres. Copie o trecho que deseja guardar.");return;}
  target.value=value;target.focus();message("chatStatus","Texto levado para captura. Toque em Guardar no aparelho para salvar.");
 });

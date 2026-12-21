@@ -79,3 +79,6 @@ Continuidade de captura móvel: prova autenticada de contato e identidade, reten
 
 ## MOBILE-AI-001 — Alpha 24
 Consulta textual ao Ollama do PC pelo celular com permissão específica por pareamento; modelo fixo e sem acesso à memória do usuário, exclusão compartilhada com IA/voz do Desktop e opção de encaminhar resposta ao rascunho de captura. Ver MOBILE-AI-001.md.
+
+## MOBILE-MEMORY-001 — Alpha 25
+Memória pessoal disponível no celular de confiança por permissão específica: busca de prévias, seleção de fontes e resolução de digest no servidor antes de inferência. Consulta isolada e fila offline preservadas. Ver MOBILE-MEMORY-001.md.

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.24";
+const VERSION = "2.1-desktop-alpha.25";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -358,10 +358,19 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const health=createHostHealth({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,chat:async({model,prompt},signal)=>{
+  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,searchMemory:query=>searchPersonalMemory(s,{query}).items.slice(0,10).map(({cardId,fileId,digest,title,excerpt,source,createdAt})=>({cardId,fileId,digest,title,excerpt,source,createdAt})),chat:async({model,prompt,memory},signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     aiRunning=true;
-    try{return await ollama.chat({model,prompt,references:[]},signal);}finally{aiRunning=false;}
+    try{
+      let refs=[];
+      if(memory){
+        const filters={query:memory.query},visible=searchPersonalMemory(s,filters).items.slice(0,10);
+        if(!memory.refs.every(r=>r&&visible.some(v=>v.cardId===r.cardId&&v.fileId===r.fileId&&v.digest===r.digest)))fail(409,"Fonte mudou ou não está na prévia; pesquise novamente");
+        refs=resolvePersonalContext(s,filters,memory.refs);
+      }
+      const answer=await ollama.chat({model,prompt,references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},signal);
+      return memory?{...answer,sources:refs.map(({id,title,source})=>({id,title,source}))}:answer;
+    }finally{aiRunning=false;}
   }});
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
   const voice=createVoiceJobs({store:s,engine:voiceEngine??createLocalVoice({dataDir:resolve(dataDir)}),pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
@@ -435,8 +444,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair"){
-          if(Object.keys(b).some(k=>!["confirmed","chatModel"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
-          return json(res,mobile.issue(b.chatModel??null));
+          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false));
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");

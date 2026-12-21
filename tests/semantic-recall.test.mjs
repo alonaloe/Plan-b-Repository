@@ -709,3 +709,49 @@ test("Voz → Hub: revisão explícita, vínculo, idempotência, nova versão, p
   assert.doesNotMatch(JSON.stringify((await req("/api/desktop-work")).voice),/observatório|fim íntegro|revision|sourceAudioSha/);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Hub → memória semântica: fontes distintas, arquivos opcionais, escopo paginado, concorrência e nenhuma escrita",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-memory-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run,change,calls=[];
+ const ollama={embed:async(model,inputs)=>{calls.push(...inputs);if(change){const fn=change;change=null;await fn();}return inputs.map(t=>/observatório|telescópio|ASTRONOMIA/.test(t)?[1,0]:[0,1]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const archive=await req("/api/conversationArchives",{title:"Arquivo fictício",source:"teste",text:"ASTRONOMIA arquivo privado fictício"},201);
+  const related=await req("/api/cards",{type:"ideia",title:"Construir telescópio",body:"Equipamento óptico"},201);
+  for(let n=0;n<60;n++)await req("/api/cards",{type:"nota",title:"Outra nota "+n,body:"Receita de cozinha fictícia"},201);
+  const original="observatório "+ "x".repeat(600)+" FIM DA CONSULTA PRIVADA";
+  const capture=await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:original},201);
+  const source=(await req("/api/capture-hub/list",{state:"todos"})).items.find(i=>i.id===capture.card.id);
+  const body={id:source.id,digest:source.digest,model:"test:local",page:1,includeArchives:false,confirmed:true,localOnlyConfirmed:true};
+  const search=(p={},status=200)=>req("/api/capture-hub/related-memory",{...body,...p},status);
+  await search({confirmed:false},400);await search({localOnlyConfirmed:false},400);await search({model:"test:cloud"},400);await search({query:"forjado"},400);await search({digest:"f".repeat(64)},409);await search({includeArchives:"true"},400);assert.equal(calls.length,0);
+  const first=await search();assert.equal(first.id,source.id);assert.equal(first.total,61);assert.equal(first.scanned,60);assert.equal(first.queryTruncated,true);assert.equal(first.externalVerified,false);
+  assert.equal(calls[0],original.slice(0,500));assert.equal(calls.filter(x=>x.includes("observatório")).length,1);assert.doesNotMatch(calls.join(" "),/arquivo privado|FIM DA CONSULTA/);
+  assert.ok(first.items.every(x=>x.cardId!==source.id&&!x.archiveId));
+  calls=[];const second=await search({page:2});assert.equal(second.scanned,1);assert.equal(second.items[0].cardId,related.id);assert.equal(second.items[0].score,1);assert.equal(second.items[0].source,"cartão");assert.match(second.items[0].excerpt,/Equipamento/);assert.equal(second.items[0]._content,undefined);
+  const archives=await search({page:2,includeArchives:true});assert.equal(archives.total,62);assert.equal(archives.scanned,2);assert.ok(archives.items.some(x=>x.archiveId===archive.id));
+  assert.deepEqual(await req("/api/semantic-cache"),{count:0,bytes:0});assert.equal((await req("/api/memory-links/list")).total,0);
+  assert.equal((await req("/api/cards/"+source.id)).body,original);
+  change=()=>req("/api/cards/"+related.id,{body:"Relação modificada"},200,"PATCH");await search({page:2},409);
+  change=()=>req("/api/cards/"+source.id,{body:"Origem modificada"},200,"PATCH");await search({},409);
+  assert.equal((await req("/api/cards/"+source.id)).body,"Origem modificada");await search({},409);
+  assert.equal((await req("/api/desktop-work")).localAiBusy,false);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Exclusão interna da origem semântica remove cartão, voz e sugestões antes da paginação",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{searchSemanticMemory}=await import("../desktop/personal-recall.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+  db.prepare("INSERT INTO voice_jobs VALUES(?,?,?,?,?)").run(10,1,"Áudio original",null,"done");
+  db.prepare("INSERT INTO voice_jobs VALUES(?,?,?,?,?)").run(20,4,"Áudio distinto",null,"done");
+  const base={spaceId:1,type:"nota",status:"aberta",createdAt:"2026-12-21T10:00:00Z"};
+  const cards=[{...base,id:1,title:"Captura consultada",body:"Texto próprio",data:{quickCapture:{category:"Ideia"}}},{...base,id:2,title:"Sugestão própria",body:"Nota derivada",data:{captureSuggestion:"key"}},{...base,id:3,title:"Nota distinta",body:"Outra nota",data:{}},{...base,id:4,title:"Captura distinta",body:"Outro texto",data:{quickCapture:{category:"Outro"}}}];
+  const store={db,list:k=>k==="cards"?cards:k==="links"?[{fromId:1,toId:2,label:"Organizado a partir da captura"}]:k==="spaces"?[{id:1,name:"Teste"}]:[]};
+  const body={query:"pesquisa",filters:{query:""},model:"test:local",confirmed:true,localOnlyConfirmed:true};
+  const inputs=[];const r=await searchSemanticMemory(store,body,async(m,i)=>{inputs.push(...i);return i.map(()=>[1,0]);},undefined,undefined,1);
+  assert.equal(r.total,3);assert.equal(r.scanned,3);assert.ok(r.items.every(i=>i.cardId!==1&&i.cardId!==2));assert.ok(r.items.some(i=>i.fileId===20));assert.doesNotMatch(inputs.join(" "),/Áudio original|Nota derivada|Texto próprio/);
+ }finally{db.close();}
+});

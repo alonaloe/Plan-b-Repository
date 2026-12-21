@@ -6,6 +6,7 @@ import MobileBridge from "./MobileBridge";
 import VoicePanel from "./VoicePanel";
 import CaptureOrganizer from "./CaptureOrganizer";
 import PersonalRecall from "./PersonalRecall";
+import RecallSource from "./RecallSource";
 import {MAX_TRIAGE_ITEMS,type TriageTarget} from "./hub-triage";
 type Attachment={id:number;name:string;mime:string;size:number};
 type Captured={card:Card;attachments:Attachment[];duplicate?:boolean};
@@ -67,6 +68,49 @@ function BatchImport({onImported}:{onImported:()=>void}){
    <button className="btn btn-accent" disabled={busy||!selected.length} onClick={()=>void commit()}>Confirmar importação ({selected.length})</button>
   </>}
  </details>;
+}
+type RelatedMemory={id:number;digest:string;model:string;queryTruncated:boolean;includeArchives:boolean;total:number;scanned:number;passages:number;partial:number;page:number;items:{cardId:number|null;spaceId:number|null;fileId:number|null;archiveId?:number;digest:string;title:string;source:string;excerpt:string;score:number}[]};
+function HubRelatedMemory({item,parentBusy}:{item:HubItem;parentBusy:boolean}){
+ const [models,setModels]=useState<{name:string}[]>([]),[model,setModel]=useState(""),[includeArchives,setIncludeArchives]=useState(false),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[page,setPage]=useState(1),[result,setResult]=useState<RelatedMemory|null>(null),[error,setError]=useState("");
+ const lock=useRef(false),controller=useRef<AbortController|null>(null),mounted=useRef(true);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;controller.current?.abort();};},[]);
+ const reset=()=>{setConsent(false);setResult(null);setPage(1);setError("");};
+ async function detect(){
+  if(lock.current||parentBusy)return;lock.current=true;setBusy(true);reset();
+  try{const r=await api.get<{models:{name:string}[]}>("/api/local-ai/models");if(mounted.current){setModels(r.models);setModel(r.models[0]?.name??"");if(!r.models.length)setError("Nenhum modelo local encontrado.");}}
+  catch(e){if(mounted.current)setError(e instanceof Error?e.message:"Ollama indisponível");}
+  finally{lock.current=false;if(mounted.current)setBusy(false);}
+ }
+ async function search(){
+  if(lock.current||parentBusy||!consent||!model||!item.text.trim())return;
+  lock.current=true;setBusy(true);setConsent(false);setResult(null);setError("");
+  const c=new AbortController();controller.current=c;
+  try{
+   const r=await fetch("/api/capture-hub/related-memory",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify({id:item.id,digest:item.digest,model,page,includeArchives,confirmed:true,localOnlyConfirmed:true})});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Pesquisa indisponível");
+   if(data.id!==item.id||data.digest!==item.digest||data.externalVerified!==false)throw Error("Resultado incompatível");
+   if(mounted.current&&!c.signal.aborted)setResult(data);
+  }catch(e){if(mounted.current)setError(c.signal.aborted?"Pesquisa cancelada.":e instanceof Error?e.message:"Pesquisa indisponível");}
+  finally{lock.current=false;controller.current=null;if(mounted.current)setBusy(false);}
+ }
+ const query=item.text.trim().slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
+ return <details className="panel" style={{padding:10}}><summary>Relacionar com minha memória (IA local)</summary><div style={{display:"grid",gap:8,marginTop:8}}>
+  <p className="small muted">Compara o começo da informação aos cartões e transcrições de outros registros, até 60 fontes por página e quatro trechos por fonte. Não cria vínculos nem modifica os registros. Arquivos de conversas são opcionais.</p>
+  <label>Trecho usado para pesquisar</label><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{query||"Nenhum texto disponível"}</div>
+  {item.text.trim().length>query.length&&<p className="small muted">Consulta parcial: primeiros 500 caracteres.</p>}
+  <button className="btn" disabled={busy||parentBusy} onClick={()=>void detect()}>Detectar modelos locais</button>
+  {models.length>0&&<label>Modelo de embeddings<select className="input" disabled={busy||parentBusy} value={model} onChange={e=>{setModel(e.target.value);reset();}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>}
+  <label><input type="checkbox" checked={includeArchives} disabled={busy||parentBusy} onChange={e=>{setIncludeArchives(e.target.checked);reset();}}/> Incluir arquivos de conversas locais</label>
+  <label>Página de fontes <input className="input" type="number" min={1} max={1000} value={page} disabled={busy||parentBusy} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=1000){setPage(n);setResult(null);setConsent(false);}}}/></label>
+  <label><input type="checkbox" checked={consent} disabled={busy||parentBusy||!query} onChange={e=>setConsent(e.target.checked)}/> Autorizo comparar a captura e as fontes do escopo no modelo local, sem nuvem.</label>
+  <button className="btn btn-accent" disabled={busy||parentBusy||!query||!model||!consent} onClick={()=>void search()}>Buscar relações por significado</button>
+  {busy&&controller.current&&<button className="btn" onClick={()=>controller.current?.abort()}>Cancelar pesquisa</button>}
+  {error&&<p role="alert">{error}</p>}
+  {result&&<><p role="status">{result.scanned}/{result.total} fontes nesta página · {result.passages} trechos · {result.partial} fontes parcialmente cobertas</p>
+   <p className="small muted">Semelhança de vetores, não probabilidade, confirmação de fatos ou relação comprovada. O ranking é somente desta página.</p>
+   {result.items.length?result.items.map(r=><article key={r.digest} className="panel" style={{padding:8,overflowWrap:"anywhere"}}><strong>{r.title}</strong><p className="small muted">{r.source} · similaridade {r.score.toFixed(3)}{r.fileId!==null?" · áudio #"+r.fileId:""}</p><p style={{whiteSpace:"pre-wrap"}}>{r.excerpt}</p><RecallSource archiveId={r.archiveId} cardId={r.cardId} spaceId={r.spaceId}/></article>):<p>Nenhuma outra fonte nesta página.</p>}
+   {page*60<result.total&&<button className="btn" disabled={busy||parentBusy} onClick={()=>{setPage(n=>n+1);setResult(null);setConsent(false);}}>Preparar próxima página</button>}</>}
+ </div></details>;
 }
 function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onReviewed:()=>void;focusQueue:boolean}){
  const {go}=useApp();
@@ -216,6 +260,7 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
       {analysis&&<><strong>Sugestão do Núcleo · {analysis.model}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{analysis.text}</div><p className="small muted">{analysis.inputTruncated?"Texto de origem parcial. ":""}{analysis.truncated?"Resposta truncada. ":""}Nenhuma fonte externa verificada. {analysis.duplicates.count?analysis.duplicates.count+" outra(s) captura(s) com texto equivalente após normalizar espaços; IDs: "+analysis.duplicates.ids.join(", "):"Nenhuma cópia textual equivalente detectada."} Áudios não comparados.</p>{analysis.related&&<><strong>Possíveis registros relacionados (palavras em comum)</strong><p className="small muted">{analysis.related.scanned}/{analysis.related.total} outras capturas comparadas localmente. Não é comparação semântica.</p>{analysis.related.items.length?analysis.related.items.map(i=><p key={i.id} className="small">#{i.id} · {i.title} ({i.shared} palavras em comum)</p>):<p className="small muted">Nenhuma relação lexical encontrada.</p>}</>}<button className="btn" disabled={busy||note.length+analysis.model.length+85>=2000} onClick={addAnalysisNote}>Acrescentar sugestão à minha avaliação (até 2.000 caracteres)</button></>}
      </div>
     </details>
+    <HubRelatedMemory key={selected.id+":"+selected.digest} item={selected} parentBusy={busy}/>
     <label>Decisão<select className="input" disabled={busy} value={state} onChange={e=>setState(e.target.value as HubState)}>{(["pendente","estudar","guardar","arquivado"] as HubState[]).map(k=><option key={k} value={k}>{hubLabels[k]}</option>)}</select></label>
     <label>Assunto livre<input className="input" maxLength={100} disabled={busy} value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Ex.: estudo, produto, pesquisa"/></label>
     <label>Minha avaliação<textarea className="input" rows={3} maxLength={2000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)} placeholder="Por que vale a pena? Fonte confiável? O que verificar?"/></label>

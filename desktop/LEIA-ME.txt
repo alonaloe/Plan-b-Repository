@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 38 (SEMANTIC-CACHE-001)
+PLAN-B DESKTOP 2.1 — ALPHA 39 (SEMANTIC-CONTINUOUS-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -130,3 +130,5 @@ Alpha 36: Memória pessoal > Pesquisa por significado. Escolha filtros, modelo l
 ALPHA 37: em Pesquisa por significado, escolha prévia ou busca ampliada (até quatro trechos distribuídos por fonte), página de 60 fontes. A cobertura é indicada; conversas longas não são totalmente lidas. Nenhum vetor é persistido.
 
 ALPHA 38: cache de pesquisa semântica opcional, vetores salvos no SQLite local (incluídos nos backups), sem perguntas salvas. Ative por consulta; limpe no painel. Edições e exclusões invalidam vetores da fonte.
+
+ALPHA 39: modo Contínua com páginas de trechos consecutivos, 40 caracteres de sobreposição. Avance as páginas para cobrir fontes longas sem pular o meio. Classificação por página, não global.

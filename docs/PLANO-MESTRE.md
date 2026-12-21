@@ -121,3 +121,6 @@ Pesquisa ampliada por trechos distribuídos, paginação do escopo de memória, 
 
 ## SEMANTIC-CACHE-001 — Alpha 38
 Cache local de vetores opt-in, identificado pelo modelo e pela fonte, persistência SQLite, invalidação por edição/exclusão, limpeza explícita, limite de tamanho e métricas de reaproveitamento. Ver SEMANTIC-CACHE-001.md.
+
+## SEMANTIC-CONTINUOUS-001 — Alpha 39
+Busca contínua por páginas de trechos sobrepostos, cobertura navegável de conversas extensas sem lacunas, métricas de páginas e fontes, cache local reutilizável. Ver SEMANTIC-CONTINUOUS-001.md.

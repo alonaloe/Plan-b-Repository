@@ -68,11 +68,13 @@ function BatchImport({onImported}:{onImported:()=>void}){
   </>}
  </details>;
 }
-function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>void}){
+function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onReviewed:()=>void;focusQueue:boolean}){
  const {go}=useApp();
  const [filter,setFilter]=useState<HubState|"todos">("pendente"),[query,setQuery]=useState(""),[applied,setApplied]=useState(""),[page,setPage]=useState(1),[reload,setReload]=useState(0),[result,setResult]=useState<HubResult|null>(null),[selected,setSelected]=useState<HubItem|null>(null),[state,setState]=useState<HubState>("pendente"),[topic,setTopic]=useState(""),[note,setNote]=useState(""),[space,setSpace]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [models,setModels]=useState<{name:string}[]>([]),[aiModel,setAiModel]=useState(""),[consent,setConsent]=useState(false),[analysis,setAnalysis]=useState<HubAnalysis|null>(null);
  const [batchIds,setBatchIds]=useState<number[]>([]),[batchConsent,setBatchConsent]=useState(false),[queue,setQueue]=useState<SavedTriageQueue|null>(null),[queueLoaded,setQueueLoaded]=useState(false),[batchRunning,setBatchRunning]=useState(false);
+ const queueDetails=useRef<HTMLDetailsElement|null>(null),focused=useRef(false);
+ useEffect(()=>{if(!focusQueue){focused.current=false;return;}if(result&&queueDetails.current&&!focused.current){focused.current=true;queueDetails.current.open=true;queueDetails.current.scrollIntoView({behavior:"smooth",block:"start"});}},[focusQueue,result]);
  const lock=useRef(false),analysisController=useRef<AbortController|null>(null),reviewRef=useRef<HTMLElement|null>(null),mounted=useRef(true);
  useEffect(()=>{if(selected)reviewRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[selected?.id]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;analysisController.current?.abort();};},[]);
@@ -176,7 +178,7 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Processando…</p>}{busy&&analysisController.current&&<button className="btn" onClick={()=>analysisController.current?.abort()}>Cancelar análise</button>}
   {result&&<><p className="small muted">{result.total} registros · página {page} de {Math.max(1,Math.ceil(result.total/20))}</p>
    {!result.items.length&&<p>Nenhuma captura neste filtro.</p>}
-   <details className="panel" style={{padding:10}}><summary>Fila de triagem salva · {queue?queue.items.filter(i=>i.status==="pending").length+" pendentes":batchIds.length+" selecionada(s)"}</summary>
+   <details ref={queueDetails} className="panel" style={{padding:10}}><summary>Fila de triagem salva · {queue?queue.items.filter(i=>i.status==="pending").length+" pendentes":batchIds.length+" selecionada(s)"}</summary>
     <div style={{display:"grid",gap:8,marginTop:8}}>
      <p className="small muted">A fila é salva no SQLite deste computador. Analisa um registro por vez; cada conclusão fica disponível após reiniciar. Nenhuma avaliação do cartão é aplicada automaticamente.</p>
      <button className="btn" disabled={busy} onClick={()=>void queueAction("refresh")}>Recarregar fila salva</button>
@@ -225,7 +227,7 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
  </section>;
 }
 export default function QuickCapture(){
- const {bump}=useApp(),[category,setCategory]=useState("Outro"),[text,setText]=useState(""),[audio,setAudio]=useState<Blob|null>(null),[url,setUrl]=useState(""),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[requesting,setRequesting]=useState(false),[seconds,setSeconds]=useState(0),[message,setMessage]=useState(""),[history,setHistory]=useState<Captured[]>([]),[hubRefresh,setHubRefresh]=useState(0);
+ const {bump,nav}=useApp(),[category,setCategory]=useState("Outro"),[text,setText]=useState(""),[audio,setAudio]=useState<Blob|null>(null),[url,setUrl]=useState(""),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[requesting,setRequesting]=useState(false),[seconds,setSeconds]=useState(0),[message,setMessage]=useState(""),[history,setHistory]=useState<Captured[]>([]),[hubRefresh,setHubRefresh]=useState(0);
  const recordingRef=useRef<MediaRecorder|null>(null),streamRef=useRef<MediaStream|null>(null),timerRef=useRef<number|undefined>(undefined),active=useRef(true),captureId=useRef(crypto.randomUUID()),lock=useRef(false);
  async function refresh(){const rows=await api.get<Captured[]>("/api/quick-capture");if(active.current)setHistory(rows);}
  useEffect(()=>{active.current=true;void refresh().catch(()=>setMessage("Não foi possível carregar o histórico."));const poll=window.setInterval(()=>{if(!lock.current)void refresh().catch(()=>{});},10000);return()=>{clearInterval(poll);active.current=false;clearInterval(timerRef.current);if(recordingRef.current&&recordingRef.current.state!=="inactive")recordingRef.current.stop();streamRef.current?.getTracks().forEach(t=>t.stop());};},[]);
@@ -262,7 +264,7 @@ export default function QuickCapture(){
  {message&&<p role="status">{message}</p>}
  </section>
  <BatchImport onImported={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>
- <CaptureHub refreshKey={hubRefresh} onReviewed={()=>{void refresh().catch(()=>{});bump();}}/>
+ <CaptureHub focusQueue={nav.triage===true} refreshKey={hubRefresh} onReviewed={()=>{void refresh().catch(()=>{});bump();}}/>
  <PersonalRecall/>
  <VoicePanel audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
  <MobileBridge onImport={()=>{void refresh();bump();setHubRefresh(n=>n+1);}}/>

@@ -56,7 +56,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
     const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
     res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
    }
-   if(req.method!=="POST"||!["/pair","/capture","/check","/chat","/memory-search","/memory-chat","/transcribe"].includes(u.pathname))fail(404,"Somente captura móvel");
+   if(req.method!=="POST"||!["/pair","/capture","/check","/chat","/memory-search","/memory-chat","/transcribe","/archive-chat"].includes(u.pathname))fail(404,"Somente captura móvel");
    if(![localOrigin,externalOrigin].filter(Boolean).includes(req.headers.origin))fail(403,"Origem não autorizada");
    if(u.pathname==="/pair"){
     const now=clock();failures=failures.filter(t=>t>now-60000);if(failures.length>=8)fail(429,"Aguarde um minuto");
@@ -75,12 +75,24 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    if(device.requests.length>=30||inflight>=3)fail(429,"Aguarde antes de reenviar");
    device.requests.push(now);inflight++;
    try{
-    const b=await body(req,u.pathname==="/check"?1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?65536:8*1024*1024);
+    const b=await body(req,u.pathname==="/check"?1024:u.pathname==="/archive-chat"?2*1024*1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?65536:8*1024*1024);
     if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
     if(u.pathname==="/check"){
      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");
      device.lastContact=new Date(clock()).toISOString();
      return json(res,{connected:true,instance:store.meta("instance")});
+    }
+    if(u.pathname==="/archive-chat"){
+     if(!device.chatModel)fail(403,"Dispositivo sem permissão de conversa");
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length!==2||b.instance!==store.meta("instance")||!Array.isArray(b.turns)||b.turns.length<1||b.turns.length>5)fail(400,"Lote de diálogos inválido");
+     const records=b.turns.map(t=>{
+      if(!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).length!==5||typeof t.question!=="string"||!t.question.trim()||t.question.length>4000||typeof t.text!=="string"||!t.text.trim()||t.text.length>20000||typeof t.model!=="string"||!t.model.trim()||t.model.length>160||typeof t.at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(t.at)||!Number.isFinite(Date.parse(t.at))||!Array.isArray(t.sources)||t.sources.length>5||!t.sources.every(x=>typeof x==="string"&&x.length<=3000))fail(400,"Diálogo inválido");
+      const text=JSON.stringify({data:t.at,modelo:t.model,pergunta:t.question,resposta:t.text,fontes:t.sources},null,2);
+      return {title:"Diálogo móvel — "+t.question.trim().slice(0,170),source:"Plan-B celular (histórico informado)",text};
+     });
+     const receipts=store.transaction(()=>records.map(r=>{const result=store.importConversation(r);return {digest:hash(r.text),id:result.id,duplicate:result.duplicate};}));
+     device.lastContact=new Date(clock()).toISOString();
+     return json(res,{instance:store.meta("instance"),receipts});
     }
     if(u.pathname==="/memory-search"){
      if(!device.memoryAllowed||!searchMemory)fail(403,"Acesso à memória não autorizado");

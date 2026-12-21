@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 28 (MOBILE-HISTORY-001)
+PLAN-B DESKTOP 2.1 — ALPHA 29 (MOBILE-SYNC-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -106,3 +106,6 @@ Depois de receber uma resposta do PC, escolha uma voz local do dispositivo, velo
 
 ALPHA 28 — CONTINUAR CONVERSA NO CELULAR
 Na interface móvel vinculada, marque Guardar novos diálogos neste aparelho. Até 30 por instalação; exporte e limpe quando cheio. Reabra diálogos e ouça respostas mesmo sem consulta nova. Para continuar o contexto, marque antes de cada consulta: últimos três diálogos do mesmo modelo, primeiros 1.000 caracteres de cada pergunta/resposta. O histórico é local ao navegador e não é criptografado pelo Plan-B; desmarcar não apaga os anteriores. Use apenas aparelho de confiança. Apagar todos os históricos remove somente os históricos locais, não as capturas nem notas já enviadas ao PC. Use Levar pergunta e resposta para captura e confirme Guardar no aparelho para arquivar no PC. Sem sincronização automática; não inclui transcrição/IA no celular sem o PC.
+
+ALPHA 29 — ARQUIVAR DIÁLOGOS NO COMPUTADOR
+Na interface móvel, habilite o histórico e, separadamente, Arquivar automaticamente diálogos salvos na Memória central do PC quando conectado. A autorização inclui os diálogos anteriores desta instalação e os próximos que forem salvos. O envio é feito em lotes de até cinco, depois das capturas normais, com confirmação por hash do conteúdo e proteção contra duplicação. Na Memória central do Núcleo Desktop, busque o título/pergunta; o registro conserva pergunta, resposta completa, data, modelo e fontes informadas pelo aparelho, sem executar comandos. Sem conexão, permanece no navegador; a página visível tenta novamente. Limpar somente diálogos confirmados no PC libera espaço sem excluir as conversas ainda pendentes ou a cópia no PC. Essa confirmação representa uma gravação anterior; se você apagou/restaurou os arquivos do PC depois, não garante que a cópia ainda exista. O fluxo é celular para PC, não restaura conversas do PC no celular e não usa nuvem. Use aparelho de confiança, preserve backups. Testes físicos pendentes.

@@ -91,3 +91,6 @@ Resposta falada no celular mediante voz declarada local, leitura explícita, con
 
 ## MOBILE-HISTORY-001 — Alpha 28
 Histórico opcional no celular por instalação do PC, reabertura e leitura local, exportação e contexto explícito dos últimos três diálogos do mesmo modelo; encaminhamento à captura revisável, sem gravação automática no PC. Ver MOBILE-HISTORY-001.md.
+
+## MOBILE-SYNC-001 — Alpha 29
+Arquivo de diálogos completo na Memória central do PC, opt-in separado, lotes de até cinco, confirmação SHA-256 e deduplicação no SQLite. Limpeza seletiva do histórico já confirmado. Fluxo celular → PC, sem restauração inversa automática. Ver MOBILE-SYNC-001.md.

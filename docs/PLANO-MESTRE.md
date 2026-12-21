@@ -100,3 +100,6 @@ Pesquisa e abertura integral de conversas centrais no celular com autorização 
 
 ## UNIFIED-MEMORY-001 — Alpha 31
 Memória pessoal unificada: busca literal opcional em arquivos de conversas, cartões e transcrições; referências distintas e consulta local com até cinco trechos escolhidos, incluindo no celular com dupla autorização. Nenhum vínculo ou tarefa é criado automaticamente. Ver UNIFIED-MEMORY-001.md.
+
+## MEMORY-LINKS-001 — Alpha 32
+Sugestão textual de pares em até cinco fontes escolhidas, evidências por palavras comuns, confirmação explícita e vínculo simétrico persistente no SQLite, sinalização de alterações e exclusões. Sem semântica, sem vinculação automática, sem exportação JSON ou experiência móvel de vínculos. Ver MEMORY-LINKS-001.md.

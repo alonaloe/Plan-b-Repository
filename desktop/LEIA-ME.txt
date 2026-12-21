@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 31 (UNIFIED-MEMORY-001)
+PLAN-B DESKTOP 2.1 — ALPHA 32 (MEMORY-LINKS-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -115,3 +115,6 @@ Na Ponte celular do Desktop marque a nova permissão de leitura integral de conv
 
 ALPHA 31 — MEMÓRIA UNIFICADA E FONTES DO NÚCLEO
 Em Captura rápida > Memória pessoal, o tipo Todos inclui conversas arquivadas por padrão; desmarque Incluir conversas arquivadas para buscar apenas cartões e transcrições. Tipo Conversas arquivadas pesquisa apenas arquivos. A data corresponde à importação; arquivos não têm categoria, mapa, prazo ou status aberto, portanto ficam fora dos filtros incompatíveis. No Núcleo, use buscar memória: solar ou buscar conversas: solar. Selecione até cinco fontes em Consultar IA local com estas memórias, combinando cartões, transcrições e diálogos. Só os trechos escolhidos (até 300 caracteres de conteúdo cada, mais reticências e identificação) seguem ao Ollama local, com digest validado novamente. A resposta não altera arquivos nem cria tarefas. Abra o cartão ou arquivo identificado para verificar a fonte. No celular, exige as duas permissões (pesquisar memória e abrir conversas) no pareamento e marcar Incluir conversas arquivadas nas fontes da IA. Não há busca semântica, associação automática persistente ou inferência garantida; a busca por termos é literal. Respostas anteriores da IA são históricas e não confirmam fatos. Testes físicos do modelo e celular pendentes.
+
+Alpha 32: em Captura rápida > Memória pessoal > Vínculos da memória, selecione fontes, confira termos comuns e confirme cada vínculo. Vínculos persistem no SQLite e no snapshot do Launcher, ainda não no backup JSON.
+O Launcher de versões anteriores pode rejeitar o novo módulo memory-links.mjs. Nesse caso, extraia a Alpha 32 em NOVA pasta e restaure o snapshot do Launcher antigo ou copie Dados com ambos os servidores fechados. Preserve a instalação antiga.

@@ -1,3 +1,4 @@
+import MemoryLinks from "./MemoryLinks";
 import {useState} from "react";
 import PersonalMemoryAI from "./PersonalMemoryAI";
 import {Search,CalendarDays,Lightbulb,NotebookPen} from "lucide-react";
@@ -38,6 +39,7 @@ export default function PersonalRecall(){
    <button type="submit" className="btn btn-accent" disabled={busy}>{busy?"Pesquisando…":"Pesquisar memória"}</button>
   </form>
   {message&&<p role="status">{message}</p>}
+  <MemoryLinks key={result?result.items.map(i=>i.digest).join(":"):"empty"} filters={filters} items={result?.items??[]}/>
   {result&&<div style={{display:"grid",gap:10}}>
    <p role="status">{result.total} resultado(s){result.total>result.limit?` · exibindo os primeiros ${result.limit}`:""}{result.from?` · ${result.from} a ${result.today} (data do computador)`:""}</p>
    {result.unscheduled>0&&<p className="small muted">{result.unscheduled} sem prazo ficaram de fora. Para consultar, selecione Qualquer data.</p>}

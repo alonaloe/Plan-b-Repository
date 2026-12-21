@@ -1,9 +1,9 @@
-// Read-only personal memory search: cards and completed voice transcripts.
+// Read-only personal memory search: cards, completed voice transcripts and explicitly included conversation archives.
 import {createHash} from "node:crypto";
 // Dates use the PC's local calendar; no interpretation of content as instructions.
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const norm=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-const kinds=["all","capture","task","event","idea","note","voice"];
+const kinds=["all","capture","task","event","idea","note","voice","conversation"];
 const periods=["all","today","week","last7","dueToday"];
 const categories=["all","Ideia","Trabalho","Família","Projeto","Pessoal","Outro"];
 const text=v=>typeof v==="string"?v:"";
@@ -23,9 +23,9 @@ function excerpt(body,terms){
  return (start?"…":"")+body.slice(start,start+300)+(start+300<body.length?"…":"");
 }
 export function searchPersonalMemory(store,body,date=new Date()){
- if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","kind","period","category","openOnly"].includes(k)))fail(400,"Filtros inválidos");
- const {query="",kind="all",period="all",category="all",openOnly=false}=body;
- if(typeof query!=="string"||query.length>200||!kinds.includes(kind)||!periods.includes(period)||!categories.includes(category)||typeof openOnly!=="boolean"||(period==="dueToday"&&!["task","event"].includes(kind)))fail(400,"Filtros inválidos");
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","kind","period","category","openOnly","includeArchives"].includes(k)))fail(400,"Filtros inválidos");
+ const {query="",kind="all",period="all",category="all",openOnly=false,includeArchives=false}=body;
+ if(typeof query!=="string"||query.length>200||!kinds.includes(kind)||!periods.includes(period)||!categories.includes(category)||typeof openOnly!=="boolean"||typeof includeArchives!=="boolean"||(period==="dueToday"&&!["task","event"].includes(kind)))fail(400,"Filtros inválidos");
  const terms=[...new Set(norm(query.trim()).split(/\s+/).filter(Boolean))];
  if(terms.length>12)fail(400,"Use até 12 termos de pesquisa");
  const w=recallWindow(period,date),cards=store.list("cards"),byId=new Map(cards.map(c=>[c.id,c])),spaces=new Map(store.list("spaces").map(s=>[s.id,s.name]));
@@ -68,7 +68,22 @@ export function searchPersonalMemory(store,body,date=new Date()){
    add(c,{kind:"voice",source:j.edited_text!==null?"transcrição revisada":"transcrição automática",content:v,fileId:j.file_id});
   }
  }
- results.sort((a,b)=>period==="dueToday"?a._time-b._time||b.cardId-a.cardId:(b._time||0)-(a._time||0)||b.cardId-a.cardId||(b.fileId??0)-(a.fileId??0));
+ // Conversation archives have an import date, not a task status, due date, category or map.
+ if((kind==="conversation"||kind==="all"&&includeArchives)&&category==="all"&&!openOnly&&period!=="dueToday"){
+  for(const rec of store.db.prepare("SELECT id,data FROM records WHERE kind='conversationArchives'").iterate()){
+   const a=JSON.parse(rec.data),raw=text(a.text),title=text(a.title),origin=text(a.source),created=stamp(a.createdAt);
+   if(period!=="all"&&(!Number.isFinite(created)||created<w.start||created>=w.end))continue;
+   let content=raw;
+   if(origin==="Plan-B celular (histórico informado)"){
+    try{const v=JSON.parse(raw);if(typeof v.pergunta==="string"&&typeof v.resposta==="string")content="Pergunta: "+v.pergunta+"\nResposta anterior da IA (não verificada): "+v.resposta;}catch{}
+   }
+   const hay=norm([title,content,origin].join(" "));if(!terms.every(t=>hay.includes(t)))continue;
+   const row={archiveId:rec.id,cardId:null,spaceId:null,sourceCardId:null,fileId:null,kind:"conversation",source:"conversa arquivada · "+origin.slice(0,80),title:title.slice(0,200),excerpt:excerpt(content,terms),category:null,space:"",createdAt:text(a.createdAt).slice(0,40),dueAt:null,status:"arquivada",overdue:false};
+   const digest=createHash("sha256").update(JSON.stringify([row,raw])).digest("hex");
+   results.push({...row,digest,_time:created});
+  }
+ }
+ results.sort((a,b)=>period==="dueToday"?a._time-b._time||b.cardId-a.cardId:(b._time||0)-(a._time||0)||(b.cardId??b.archiveId)-(a.cardId??a.archiveId)||(b.fileId??0)-(a.fileId??0));
  return {total:results.length,limit:30,unscheduled,today:w.today,from:period==="all"||period==="dueToday"?null:w.from,period,items:results.slice(0,30).map(({_time,...r})=>r)};
 }
 
@@ -77,12 +92,15 @@ export function resolvePersonalContext(store,filters,refs,date=new Date()){
  if(!Array.isArray(refs)||refs.length<1||refs.length>5)fail(400,"Selecione de 1 a 5 fontes da memória");
  const current=searchPersonalMemory(store,filters,date),seen=new Set();
  return refs.map((ref,i)=>{
-  if(!ref||typeof ref!=="object"||Array.isArray(ref)||Object.keys(ref).some(k=>!["cardId","fileId","digest"].includes(k))||!Number.isSafeInteger(ref.cardId)||ref.cardId<1||ref.fileId!==null&&(!Number.isSafeInteger(ref.fileId)||ref.fileId<1)||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Referência de memória inválida");
-  const key=ref.cardId+":"+ref.fileId;
+  if(!ref||typeof ref!=="object"||Array.isArray(ref)||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Referência de memória inválida");
+  const archive=Object.hasOwn(ref,"archiveId");
+  if(archive?Object.keys(ref).length!==2||!Number.isSafeInteger(ref.archiveId)||ref.archiveId<1:Object.keys(ref).length!==3||Object.keys(ref).some(k=>!["cardId","fileId","digest"].includes(k))||!Number.isSafeInteger(ref.cardId)||ref.cardId<1||ref.fileId!==null&&(!Number.isSafeInteger(ref.fileId)||ref.fileId<1))fail(400,"Referência de memória inválida");
+  const key=archive?"arquivo:"+ref.archiveId:"cartão:"+ref.cardId+":"+ref.fileId;
   if(seen.has(key))fail(400,"Fonte repetida");seen.add(key);
-  const row=current.items.find(r=>r.cardId===ref.cardId&&r.fileId===ref.fileId);
+  const row=current.items.find(r=>archive?r.archiveId===ref.archiveId:r.cardId===ref.cardId&&r.fileId===ref.fileId);
   if(!row||row.digest!==ref.digest)fail(409,"Fonte da memória mudou ou saiu da pesquisa; pesquise novamente");
   const id="M"+(i+1);
+  if(archive)return {id,title:row.title,source:row.source+" · arquivo #"+row.archiveId+" · importado: "+row.createdAt+" · diálogo histórico, não confirmação de fatos",excerpt:row.excerpt,archiveId:row.archiveId,cardId:null,fileId:null,spaceId:null};
   const source=[row.source,"cartão #"+row.cardId,row.fileId!==null?"áudio #"+row.fileId:null,row.category?"categoria: "+row.category:null,"mapa: "+row.space,"criado: "+row.createdAt,"estado: "+row.status,row.dueAt?"prazo: "+row.dueAt:null].filter(Boolean).join(" · ");
   return {id,title:row.title,source,excerpt:row.excerpt,cardId:row.cardId,fileId:row.fileId,spaceId:row.spaceId};
  });

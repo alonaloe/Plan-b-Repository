@@ -1,0 +1,72 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,mkdir,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {randomUUID} from "node:crypto";
+import {startDesktop} from "../desktop/server.mjs";
+import {searchPersonalMemory,resolvePersonalContext} from "../desktop/personal-recall.mjs";
+import {DatabaseSync} from "node:sqlite";
+import {parseRecall,formatRecall} from "../src/personalRecall.ts";
+const source="Plan-B celular (histórico informado)";
+const turn={question:"Projeto solar",text:"Uma resposta anterior sobre energia solar. "+ "x".repeat(500),model:"test:local",at:"2026-12-20T12:00:00.000Z",sources:[]};
+const archive=JSON.stringify({data:turn.at,modelo:turn.model,pergunta:turn.question,resposta:turn.text,fontes:turn.sources},null,2);
+test("Memória unificada: filtros, fontes distintas, conteúdo histórico, alteração fora do trecho e comandos de busca",()=>{
+ const db=new DatabaseSync(":memory:");db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+ const rec={title:"Projeto solar",source,text:archive,createdAt:"2026-12-20T12:00:00.000Z"};
+ db.prepare("INSERT INTO records VALUES (?,?,?)").run(1,"conversationArchives",JSON.stringify(rec));
+ const card={id:1,type:"tarefa",spaceId:1,title:"Projeto solar",body:"Organizar instalação",status:"aberta",createdAt:rec.createdAt,data:{},dueAt:rec.createdAt};
+ const store={db,list:k=>k==="cards"?[card]:k==="spaces"?[{id:1,name:"Trabalho"}]:[]},date=new Date(rec.createdAt);
+ try{
+  assert.equal(searchPersonalMemory(store,{query:"solar"},date).total,1);
+  const filters={query:"SOLAR",includeArchives:true},r=searchPersonalMemory(store,filters,date);
+  assert.equal(r.total,2);const a=r.items.find(x=>x.archiveId===1),c=r.items.find(x=>x.cardId===1);assert.ok(a&&c);
+  assert.match(a.excerpt,/não verificada/);assert.equal(a.dueAt,null);assert.equal(a.cardId,null);
+  const refs=[{archiveId:a.archiveId,digest:a.digest},{cardId:c.cardId,fileId:c.fileId,digest:c.digest}];
+  const ctx=resolvePersonalContext(store,filters,refs,date);assert.match(ctx[0].source,/arquivo #1/);assert.match(ctx[1].source,/cartão #1/);
+  assert.equal(searchPersonalMemory(store,{...filters,category:"Trabalho"},date).total,1);
+  assert.equal(searchPersonalMemory(store,{...filters,openOnly:true},date).total,1);
+  assert.equal(searchPersonalMemory(store,{kind:"conversation",query:"solar"},date).total,1);
+  assert.equal(searchPersonalMemory(store,{kind:"task",period:"dueToday",includeArchives:true},date).total,1);
+  assert.throws(()=>resolvePersonalContext(store,filters,[{...refs[0],cardId:1}],date),e=>e.status===400);
+  assert.throws(()=>resolvePersonalContext(store,filters,[refs[0],refs[0]],date),e=>e.status===400);
+  db.prepare("UPDATE records SET data=? WHERE id=1").run(JSON.stringify({...rec,text:archive+" "}));
+  assert.throws(()=>resolvePersonalContext(store,filters,[refs[0]],date),e=>e.status===409);
+  assert.equal(parseRecall("buscar conversas: solar").kind,"conversation");assert.match(formatRecall(r),/Arquivo #1/);
+ }finally{db.close();}
+});
+test("HTTP SQLite: combinar conversa sincronizada e tarefa na IA local; celular exige as duas permissões",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-unified-memory-"));let run;const calls=[];
+ const engine={models:async()=>[{name:"test:local",size:100}],chat:async args=>{calls.push(args);return {model:args.model,text:"Resumo [M1] [M2]",truncated:false,references:[]};}};
+ try{
+  const distDir=join(root,"dist");await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,ollama:engine});
+  const post=async(url,path,b,status=200,key)=>{const r=await fetch(url+path,{method:"POST",headers:{origin:url,"content-type":"application/json",...(key?{authorization:"Bearer "+key}:{})},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const desktop=(action,b)=>post(run.url,"/api/mobile-bridge/"+action,{...b,confirmed:true});
+  const url=(await desktop("start",{origin:""})).localUrl;
+  const paired=async opts=>{const p=await desktop("pair",opts);return post(url,"/pair",{code:p.code,name:"Telefone"},201);};
+  const memory=await paired({chatModel:"test:local",memoryAllowed:true}),reader=await paired({chatModel:"test:local",archiveReadAllowed:true}),both=await paired({chatModel:"test:local",memoryAllowed:true,archiveReadAllowed:true});
+  const saved=await post(url,"/archive-chat",{instance:run.instance,turns:[turn]},200,both.token);
+  const other=await post(run.url,"/api/conversationArchives",{title:"Solar não selecionada",source:"ChatGPT",text:"Solar segredo não selecionado"},201);
+  const card=(await post(run.url,"/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Solar instalar painel"},201)).card;
+  const filters={query:"solar",includeArchives:true},r=await post(run.url,"/api/personal-recall",filters);
+  const a=r.items.find(x=>x.archiveId===saved.receipts[0].id),c=r.items.find(x=>x.cardId===card.id);assert.ok(a&&c);
+  const refs=[{archiveId:a.archiveId,digest:a.digest},{cardId:c.cardId,fileId:c.fileId,digest:c.digest}];
+  const request={model:"test:local",prompt:"Relacione as ideias",filters,refs,confirmed:true,localOnlyConfirmed:true};
+  const desktopAnswer=await post(run.url,"/api/local-ai/personal-chat",request);assert.equal(desktopAnswer.context[0].archiveId,a.archiveId);assert.equal(desktopAnswer.context[1].cardId,c.cardId);
+  assert.equal(calls[0].references.length,2);assert.doesNotMatch(JSON.stringify(calls[0]),/segredo não selecionado/);
+  const q={instance:run.instance,...filters};
+  await post(url,"/memory-search",q,403,memory.token);await post(url,"/memory-search",q,403,reader.token);
+  assert.ok((await post(url,"/memory-search",{instance:run.instance,query:"solar"},200,memory.token)).items.every(x=>!x.archiveId));
+  const list=await post(url,"/memory-search",q,200,both.token);assert.equal(list.items.length,3);
+  const mobile={...q,prompt:request.prompt,refs};
+  await post(url,"/memory-chat",mobile,403,memory.token);await post(url,"/memory-chat",mobile,403,reader.token);
+  await post(url,"/memory-chat",{...mobile,includeArchives:false},409,both.token);
+  const answer=await post(url,"/memory-chat",mobile,200,both.token);assert.match(answer.sources[0].source,/arquivo/);assert.match(answer.sources[1].source,/cartão/);
+  assert.equal(calls.length,2);assert.doesNotMatch(JSON.stringify(calls[1]),/segredo não selecionado/);
+  const del=await fetch(run.url+"/api/conversationArchives/"+a.archiveId,{method:"DELETE",headers:{origin:run.url}});assert.equal(del.status,200);
+  await post(url,"/memory-chat",mobile,409,both.token);await post(run.url,"/api/local-ai/personal-chat",request,409);
+  assert.equal((await fetch(run.url+"/api/cards").then(r=>r.json())).length,1);assert.equal((await fetch(run.url+"/api/messages").then(r=>r.json())).length,0);
+  assert.ok(other.id);
+ }finally{if(run)await run.close();await rm(root,{recursive:true,force:true});}
+});

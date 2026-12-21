@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.30";
+const VERSION = "2.1-desktop-alpha.31";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -364,14 +364,14 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
     if(!localVoice.status().ready)fail(409,"Motor de voz local não instalado no PC");
     aiRunning=true;
     try{return await localVoice.transcribe({...input,signal});}finally{aiRunning=false;}
-  },searchMemory:query=>searchPersonalMemory(s,{query}).items.slice(0,10).map(({cardId,fileId,digest,title,excerpt,source,createdAt})=>({cardId,fileId,digest,title,excerpt,source,createdAt})),chat:async({model,prompt,memory,history},signal)=>{
+  },searchMemory:(query,includeArchives=false)=>searchPersonalMemory(s,{query,includeArchives}).items.slice(0,10).map(({archiveId,cardId,fileId,digest,title,excerpt,source,createdAt})=>({...((archiveId!=null)?{archiveId}:{cardId,fileId}),digest,title,excerpt,source,createdAt})),chat:async({model,prompt,memory,history},signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     aiRunning=true;
     try{
       let refs=[];
       if(memory){
-        const filters={query:memory.query},visible=searchPersonalMemory(s,filters).items.slice(0,10);
-        if(!memory.refs.every(r=>r&&visible.some(v=>v.cardId===r.cardId&&v.fileId===r.fileId&&v.digest===r.digest)))fail(409,"Fonte mudou ou não está na prévia; pesquise novamente");
+        const filters={query:memory.query,includeArchives:memory.includeArchives===true},visible=searchPersonalMemory(s,filters).items.slice(0,10);
+        if(!memory.refs.every(r=>r&&visible.some(v=>(r.archiveId!=null?v.archiveId===r.archiveId:v.cardId===r.cardId&&v.fileId===r.fileId)&&v.digest===r.digest)))fail(409,"Fonte mudou ou não está na prévia; pesquise novamente");
         refs=resolvePersonalContext(s,filters,memory.refs);
       }
       const answer=await ollama.chat({model,prompt,...(history?.length?{history}:{}),references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},signal);

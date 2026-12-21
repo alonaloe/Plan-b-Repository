@@ -1,0 +1,8 @@
+# Alpha 35 — Perfil pessoal controlado pelo proprietário
+
+- Núcleo ou Captura rápida > Memória pessoal > Perfil pessoal do Núcleo. Carregue o estado local, edite idioma, estilo e até 12 preferências de 300 caracteres, salve ou importe JSON para revisão. Exportação do perfil salvo e remoção explícita são independentes das conversas. A revisão usa digest de versão para evitar sobrescrever edição de outra tela.
+- O perfil fica na metadata do SQLite e nos snapshots do Launcher. Exporte o JSON de perfil separadamente do backup geral. O repositório e ZIP não contêm perfil particular ou conversas reais.
+- O formato de arquivo é `{"format":"plan-b-profile-v1","language":"pt-BR","style":"balanced","preferences":["Exemplo de preferência"]}`. Idiomas pt-BR/en-US e estilos concise/balanced/detailed. Sem campos de credenciais, autorizações ou ações. Não é mecanismo de autenticação.
+- Nos dois painéis Desktop de consulta generativa local, use Consultar perfil pessoal salvo e marque a inclusão para esta consulta. A versão do perfil é validada pelo servidor. O texto é enviado somente como dados na mensagem do usuário ao Ollama loopback, não como instrução de sistema ou autorização. Sem inclusão automática, acesso móvel ou provedores de nuvem.
+- Perfil particular pode ser preparado externamente com preferências sintetizadas de conversas autorizadas e importado para revisão. Não é acesso automático à conta ChatGPT, ingestão integral de históricos, treinamento ou ajuste de pesos do modelo.
+- Testes HTTP/SQLite: confirmação, rejeição de campos extras, versão concorrente, persistência, remoção, seleção opcional, isolamento do gateway móvel e payload Ollama. Modelo simulado; teste de qualidade e instalação física pendente.

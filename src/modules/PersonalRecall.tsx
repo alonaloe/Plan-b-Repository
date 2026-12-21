@@ -1,3 +1,4 @@
+import PersonalProfile from "./PersonalProfile";
 import MemoryNeighborhood from "./MemoryNeighborhood";
 import MemoryLinks from "./MemoryLinks";
 import {useState} from "react";
@@ -25,6 +26,7 @@ export default function PersonalRecall(){
  function change(patch:Partial<RecallFilters>){setFilters(f=>({...f,...patch}));setResult(null);}
  return <section className="panel" style={{display:"grid",gap:12,padding:16,minWidth:0}}>
   <h2><Search size={20}/> Memória pessoal</h2>
+  <PersonalProfile/>
   <p className="small muted">Encontre suas anotações, ideias, tarefas, transcrições e conversas arquivadas no banco deste computador.</p>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{presets.map(p=><button key={p.label} className="btn" disabled={busy} onClick={()=>void search(p.filters)}><p.icon size={15}/> {p.label}</button>)}</div>
   <form onSubmit={e=>{e.preventDefault();void search(filters);}} style={{display:"grid",gap:8}}>

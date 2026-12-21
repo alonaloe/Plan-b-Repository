@@ -109,3 +109,6 @@ Hipóteses de relação pelo significado dos trechos selecionados, inferência O
 
 ## MEMORY-GRAPH-001 — Alpha 34
 Exploração local de vínculos confirmados a partir de cada resultado de memória, com conexões diretas e segundo nível, deduplicação, fontes fora da pesquisa e filtro explícito de arquivos. Não atravessa fontes alteradas ou excluídas, não infere relações transitivas. Ver MEMORY-GRAPH-001.md.
+
+## PERSONAL-PROFILE-001 — Alpha 35
+Perfil particular editável, importável e exportável em JSON, persistência no SQLite e seleção explícita em consultas Ollama Desktop. Validação por digest e isolamento de autorizações, sem histórico da conta embutido no código. Ver PERSONAL-PROFILE-001.md.

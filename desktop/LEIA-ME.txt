@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 34 (MEMORY-GRAPH-001)
+PLAN-B DESKTOP 2.1 — ALPHA 35 (PERSONAL-PROFILE-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -122,3 +122,5 @@ O Launcher de versões anteriores pode rejeitar o novo módulo memory-links.mjs.
 Alpha 33: análise semântica opcional dos vínculos via Ollama estritamente local, com 2 a 5 fontes, citações literais conferidas e hipótese identificada como IA. Confirme a sugestão em até dez minutos. Sem gravação automática.
 
 Alpha 34: em cada resultado de Memória pessoal, abra Explorar conexões salvas. Navegue vínculos diretos ou de segundo nível, inclusive registros fora da pesquisa. Fontes alteradas ou ausentes não entram na rede.
+
+Alpha 35: Memória pessoal > Perfil pessoal do Núcleo. Edite ou importe JSON, revise, salve, exporte ou remova. Inclua o perfil apenas nas consultas locais escolhidas. O snapshot SQLite contém o perfil; exporte o arquivo de perfil separadamente do backup JSON geral.

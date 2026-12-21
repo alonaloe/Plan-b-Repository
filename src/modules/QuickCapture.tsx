@@ -6,7 +6,7 @@ import MobileBridge from "./MobileBridge";
 import VoicePanel from "./VoicePanel";
 import CaptureOrganizer from "./CaptureOrganizer";
 import PersonalRecall from "./PersonalRecall";
-import {runHubTriage,MAX_TRIAGE_ITEMS,type TriageResult,type TriageTarget} from "./hub-triage";
+import {MAX_TRIAGE_ITEMS,type TriageTarget} from "./hub-triage";
 type Attachment={id:number;name:string;mime:string;size:number};
 type Captured={card:Card;attachments:Attachment[];duplicate?:boolean};
 const categories=["Ideia","Trabalho","Família","Projeto","Pessoal","Outro"];
@@ -18,6 +18,9 @@ const toBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const r=new F
 type HubState="pendente"|"estudar"|"guardar"|"arquivado";
 type HubItem={id:number;title:string;text:string;createdAt:string;spaceId:number;spaceName:string;category:string;hasAudio:boolean;importOrigin:string|null;links:number;digest:string;state:HubState;topic:string;note:string};
 type HubAnalysis={id:number;digest:string;model:string;text:string;truncated:boolean;inputTruncated:boolean;duplicates:{count:number;ids:number[]};related?:{method:"lexical";scanned:number;total:number;items:{id:number;title:string;shared:number}[]};externalVerified:false};
+type SavedTriageItem=TriageTarget&{title:string;status:"pending"|"done"|"error"|"stale";fresh:boolean;answer?:HubAnalysis;message?:string};
+type SavedTriageQueue={id:string;revision:number;model:string;createdAt:string;items:SavedTriageItem[]};
+type QueueResponse={queue:SavedTriageQueue|null};
 type HubResult={counts:Record<HubState|"todos",number>;total:number;page:number;items:HubItem[];spaces:{id:number;name:string}[]};
 const hubLabels={pendente:"A avaliar",estudar:"Estudar",guardar:"Guardar",arquivado:"Arquivado",todos:"Todos"};
 type BatchFormat="lines"|"blocks"|"json";
@@ -69,11 +72,17 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
  const {go}=useApp();
  const [filter,setFilter]=useState<HubState|"todos">("pendente"),[query,setQuery]=useState(""),[applied,setApplied]=useState(""),[page,setPage]=useState(1),[reload,setReload]=useState(0),[result,setResult]=useState<HubResult|null>(null),[selected,setSelected]=useState<HubItem|null>(null),[state,setState]=useState<HubState>("pendente"),[topic,setTopic]=useState(""),[note,setNote]=useState(""),[space,setSpace]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [models,setModels]=useState<{name:string}[]>([]),[aiModel,setAiModel]=useState(""),[consent,setConsent]=useState(false),[analysis,setAnalysis]=useState<HubAnalysis|null>(null);
- const [batchIds,setBatchIds]=useState<number[]>([]),[batchConsent,setBatchConsent]=useState(false),[batchResults,setBatchResults]=useState<TriageResult<HubAnalysis>[]>([]),[batchTotal,setBatchTotal]=useState(0),[batchSnapshot,setBatchSnapshot]=useState<HubItem[]>([]),[batchRunning,setBatchRunning]=useState(false);
- const batchScope=useRef(""),lock=useRef(false),analysisController=useRef<AbortController|null>(null),reviewRef=useRef<HTMLElement|null>(null);
+ const [batchIds,setBatchIds]=useState<number[]>([]),[batchConsent,setBatchConsent]=useState(false),[queue,setQueue]=useState<SavedTriageQueue|null>(null),[queueLoaded,setQueueLoaded]=useState(false),[batchRunning,setBatchRunning]=useState(false);
+ const lock=useRef(false),analysisController=useRef<AbortController|null>(null),reviewRef=useRef<HTMLElement|null>(null),mounted=useRef(true);
  useEffect(()=>{if(selected)reviewRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[selected?.id]);
- useEffect(()=>()=>analysisController.current?.abort(),[]);
- useEffect(()=>{let current=true;analysisController.current?.abort();analysisController.current=null;setSelected(null);setAnalysis(null);setConsent(false);setBatchIds([]);setBatchConsent(false);const scope=JSON.stringify([filter,applied,page]);if(batchScope.current!==scope){batchScope.current=scope;setBatchResults([]);setBatchSnapshot([]);setBatchTotal(0);}setBatchRunning(false);setResult(null);setError("");setBusy(true);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;analysisController.current?.abort();};},[]);
+ useEffect(()=>{if(!lock.current)void refreshQueue();},[refreshKey]);
+ async function refreshQueue(){
+  try{const r=await api.post<QueueResponse>("/api/capture-hub/queue-status",{});if(mounted.current){setQueue(r.queue);setQueueLoaded(true);}}
+  catch(e){if(mounted.current){setQueueLoaded(false);setError(e instanceof Error?e.message:"Fila salva indisponível");}}
+ }
+
+ useEffect(()=>{let current=true;analysisController.current?.abort();analysisController.current=null;setSelected(null);setAnalysis(null);setConsent(false);setBatchIds([]);setBatchConsent(false);setBatchRunning(false);setResult(null);setError("");setBusy(true);
   void api.post<HubResult>("/api/capture-hub/list",{state:filter,query:applied,page}).then(r=>{if(current)setResult(r);}).catch(e=>{if(current)setError(e instanceof Error?e.message:"Hub indisponível");}).finally(()=>{if(current)setBusy(false);});
   return()=>{current=false;};
  },[filter,applied,page,reload,refreshKey]);
@@ -90,18 +99,46 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
   if(data.id!==target.id||data.digest!==target.digest||typeof data.text!=="string"||data.externalVerified!==false)throw Error("Resposta de análise incompatível");
   return data;
  }
- async function analyzeBatch(){
-  if(!result||busy||lock.current||!aiModel||!batchConsent)return;
-  const snapshot=result.items.filter(i=>batchIds.includes(i.id)&&i.text.trim());
-  const targets=snapshot.map(({id,digest})=>({id,digest}));
-  if(!targets.length)return;
-  lock.current=true;setBusy(true);setBatchRunning(true);setBatchConsent(false);setError("");setNotice("");setSelected(null);setBatchResults([]);setBatchSnapshot(snapshot);setBatchTotal(targets.length);
+ async function queueAction(action:"create"|"resume"|"retry"|"clear"|"refresh"){
+  if(busy||lock.current)return;
+  if(action==="create"&&(!result||queue||!queueLoaded||!aiModel||!batchConsent))return;
+  if(action==="resume"&&(!queue||!queueLoaded||!batchConsent))return;
+  if((action==="retry"||action==="clear")&&(!queue||!queueLoaded))return;
+  if(action==="clear"&&!window.confirm("Excluir a fila salva e suas sugestões? As capturas e avaliações originais não serão alteradas."))return;
+  if(action==="retry"&&!window.confirm("Colocar novamente na fila os itens com falha e conteúdo ainda atual?"))return;
+  lock.current=true;setBusy(true);setError("");setNotice("");setBatchConsent(false);
   const c=new AbortController();analysisController.current=c;
+  async function call(operation:string,body:unknown):Promise<SavedTriageQueue|null>{
+   const r=await fetch("/api/capture-hub/queue-"+operation,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify(body)});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Fila indisponível");
+   if(!c.signal.aborted&&mounted.current){setQueue(data.queue);setQueueLoaded(true);}
+   return data.queue;
+  }
   try{
-   await runHubTriage(targets,(t,signal)=>requestAnalysis(t,aiModel,signal),c.signal,item=>{if(analysisController.current===c)setBatchResults(v=>[...v,item]);});
-   if(analysisController.current===c)setNotice(c.signal.aborted?"Lote cancelado; resultados concluídos preservados nesta página.":"Lote concluído. Revise cada sugestão antes de salvar.");
-  }catch(e){if(analysisController.current===c)setError(e instanceof Error?e.message:"Lote não concluído");}
-  finally{lock.current=false;if(analysisController.current===c){analysisController.current=null;setBusy(false);setBatchRunning(false);}}
+   let q=queue;
+   if(action==="refresh"){await call("status",{});return;}
+   if(action==="clear"||action==="retry"){if(q)await call(action,{id:q.id,revision:q.revision,confirmed:true});return;}
+   if(action==="create"){
+    const targets=result!.items.filter(i=>batchIds.includes(i.id)&&i.text.trim()).map(({id,digest})=>({id,digest}));
+    q=await call("create",{targets,model:aiModel,confirmed:true,localOnlyConfirmed:true});
+   }
+   setBatchRunning(true);setSelected(null);
+   while(q&&q.items.some(i=>i.status==="pending")&&!c.signal.aborted){
+    q=await call("step",{id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true});
+   }
+   if(!c.signal.aborted)setNotice("Fila processada. Sugestões e falhas salvas no computador.");
+  }catch(e){if(!c.signal.aborted&&mounted.current)setError(e instanceof Error?e.message:"Fila não concluída");}
+  finally{
+   if(mounted.current)await refreshQueue();
+   lock.current=false;if(analysisController.current===c){analysisController.current=null;setBusy(false);setBatchRunning(false);if(c.signal.aborted)setNotice("Fila pausada. Consulte a fila salva para retomar.");}
+  }
+ }
+ async function openQueued(i:SavedTriageItem){
+  if(busy||lock.current||!i.fresh||!i.answer)return;
+  lock.current=true;setBusy(true);setError("");
+  try{const item=await api.post<HubItem>("/api/capture-hub/item",{id:i.id,digest:i.digest});open(item,i.answer);}
+  catch(e){setError(e instanceof Error?e.message:"Captura indisponível");await refreshQueue();}
+  finally{lock.current=false;setBusy(false);}
  }
  async function analyze(){
   if(!selected||!aiModel||!selected.text.trim()||!consent||busy||lock.current)return;
@@ -126,7 +163,7 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
   lock.current=true;setBusy(true);setError("");setNotice("");
   try{
    await api.post("/api/capture-hub/review",{id:selected.id,digest:selected.digest,state,topic,note,spaceId:space?Number(space):null,confirmed:true});
-   setNotice("Classificação salva. A captura original foi preservada.");setSelected(null);setReload(n=>n+1);onReviewed();
+   setNotice("Classificação salva. A captura original foi preservada.");setSelected(null);setReload(n=>n+1);onReviewed();await refreshQueue();
   }catch(e){setError(e instanceof Error?e.message:"Não foi possível classificar");}
   finally{lock.current=false;setBusy(false);}
  }
@@ -139,18 +176,29 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Processando…</p>}{busy&&analysisController.current&&<button className="btn" onClick={()=>analysisController.current?.abort()}>Cancelar análise</button>}
   {result&&<><p className="small muted">{result.total} registros · página {page} de {Math.max(1,Math.ceil(result.total/20))}</p>
    {!result.items.length&&<p>Nenhuma captura neste filtro.</p>}
-   {(result.items.some(i=>i.text.trim())||batchResults.length>0)&&<details className="panel" style={{padding:10}}><summary>Triagem em lote · {batchIds.length} selecionada(s)</summary>
+   <details className="panel" style={{padding:10}}><summary>Fila de triagem salva · {queue?queue.items.filter(i=>i.status==="pending").length+" pendentes":batchIds.length+" selecionada(s)"}</summary>
     <div style={{display:"grid",gap:8,marginTop:8}}>
-    <p className="small muted">Marque até {MAX_TRIAGE_ITEMS} capturas com texto nesta página. A fila envia uma captura de cada vez ao Ollama local. Nada é salvo automaticamente. Resultados temporários até sair desta página, mudar o filtro ou iniciar outro lote.</p>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={busy} onClick={()=>{setBatchIds(result.items.filter(i=>i.text.trim()).map(i=>i.id));setBatchConsent(false);}}>Marcar textos desta página</button><button className="btn" disabled={busy} onClick={()=>{setBatchIds([]);setBatchConsent(false);}}>Desmarcar todos</button><button className="btn" disabled={busy} onClick={()=>void loadModels()}>Detectar modelos locais</button></div>
-    {models.length>0&&<label>Modelo local<select className="input" disabled={busy} value={aiModel} onChange={e=>{setAiModel(e.target.value);setBatchConsent(false);setConsent(false);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>}
-    <label><input type="checkbox" checked={batchConsent} disabled={busy||!batchIds.length} onChange={e=>setBatchConsent(e.target.checked)}/> Autorizo analisar somente os textos marcados, sem nuvem.</label>
-    <button className="btn btn-accent" disabled={busy||!batchConsent||!aiModel||!batchIds.length} onClick={()=>void analyzeBatch()}>Analisar lote ({batchIds.length})</button>
-    {batchTotal>0&&<><progress aria-label="Progresso da triagem" max={batchTotal} value={batchResults.length}/><p role="status">{batchResults.length}/{batchTotal} processados · {batchResults.filter(r=>r.status==="done").length} sugestões · {batchResults.filter(r=>r.status==="error").length} falhas {batchRunning?"· em andamento":""}</p></>}
-    {batchResults.map(r=>{const item=batchSnapshot.find(i=>i.id===r.id&&i.digest===r.digest);if(!item)return null;const fresh=result.items.find(i=>i.id===r.id&&i.digest===r.digest);return <article key={r.id} className="panel" style={{padding:8,overflowWrap:"anywhere"}}><strong>{item.title}</strong>{r.status==="error"?<p role="alert">{r.message}</p>:<><p style={{whiteSpace:"pre-wrap"}}>{r.answer.text}</p><button className="btn" disabled={busy||!fresh} onClick={()=>{if(fresh)open(fresh,r.answer);}}>Revisar e organizar</button>{!fresh&&<p className="small muted">Registro atualizado ou fora desta página; recarregue a análise se necessário.</p>}</>}</article>;})}
-    </div></details>}
+     <p className="small muted">A fila é salva no SQLite deste computador. Analisa um registro por vez; cada conclusão fica disponível após reiniciar. Nenhuma avaliação do cartão é aplicada automaticamente.</p>
+     <button className="btn" disabled={busy} onClick={()=>void queueAction("refresh")}>Recarregar fila salva</button>
+     {!queueLoaded&&<p className="small muted">Aguardando confirmação da fila local.</p>}
+     {!queue&&queueLoaded&&<>
+      <p className="small muted">Marque até {MAX_TRIAGE_ITEMS} textos desta página.</p>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={busy} onClick={()=>{setBatchIds(result.items.filter(i=>i.text.trim()).map(i=>i.id));setBatchConsent(false);}}>Marcar textos desta página</button><button className="btn" disabled={busy} onClick={()=>{setBatchIds([]);setBatchConsent(false);}}>Desmarcar todos</button><button className="btn" disabled={busy} onClick={()=>void loadModels()}>Detectar modelos locais</button></div>
+      {models.length>0&&<label>Modelo local<select className="input" disabled={busy} value={aiModel} onChange={e=>{setAiModel(e.target.value);setBatchConsent(false);setConsent(false);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>}
+      <label><input type="checkbox" checked={batchConsent} disabled={busy||!batchIds.length} onChange={e=>setBatchConsent(e.target.checked)}/> Autorizo o processamento local e armazenamento das sugestões.</label>
+      <button className="btn btn-accent" disabled={busy||!batchConsent||!aiModel||!batchIds.length} onClick={()=>void queueAction("create")}>Criar e analisar fila ({batchIds.length})</button>
+     </>}
+     {queue&&<>
+      <p className="small muted">Modelo: {queue.model} · Criada em {new Date(queue.createdAt).toLocaleString()}</p>
+      <progress aria-label="Progresso da triagem" max={queue.items.length} value={queue.items.filter(i=>i.status!=="pending").length}/>
+      <p role="status">{queue.items.filter(i=>i.status==="done").length} sugestões · {queue.items.filter(i=>i.status==="pending").length} pendentes · {queue.items.filter(i=>i.status==="error").length} falhas · {queue.items.filter(i=>i.status==="stale"||i.status==="done"&&!i.fresh).length} desatualizados {batchRunning?"· processando":""}</p>
+      <label><input type="checkbox" checked={batchConsent} disabled={busy||!queue.items.some(i=>i.status==="pending")} onChange={e=>setBatchConsent(e.target.checked)}/> Autorizo retomar a fila no modelo local indicado.</label>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn btn-accent" disabled={busy||!queueLoaded||!batchConsent||!queue.items.some(i=>i.status==="pending")} onClick={()=>void queueAction("resume")}>Retomar fila</button><button className="btn" disabled={busy||!queueLoaded||!queue.items.some(i=>i.status==="error"&&i.fresh)} onClick={()=>void queueAction("retry")}>Recolocar falhas na fila</button><button className="btn" disabled={busy||!queueLoaded} onClick={()=>void queueAction("clear")}>Excluir fila salva</button></div>
+      {queue.items.map(i=><article key={i.id} className="panel" style={{padding:8,overflowWrap:"anywhere"}}><strong>{i.title}</strong><p className="small muted">{!i.fresh?"Fonte alterada ou removida":i.status==="pending"?"Pendente":i.status==="done"?"Sugestão salva":i.status==="error"?"Falha":"Desatualizada"}</p>{i.message&&<p>{i.message}</p>}{i.answer&&<><p style={{whiteSpace:"pre-wrap"}}>{i.answer.text}</p><button className="btn" disabled={busy||!i.fresh} onClick={()=>void openQueued(i)}>Revisar e organizar</button></>}</article>)}
+     </>}
+    </div></details>
 
-   {result.items.map(i=><article key={i.id} className="panel" style={{padding:10,display:"grid",gap:5,overflowWrap:"anywhere"}}><label><input type="checkbox" checked={batchIds.includes(i.id)} disabled={busy||!i.text.trim()} onChange={e=>{setBatchConsent(false);setBatchIds(v=>e.target.checked?[...v,i.id]:v.filter(id=>id!==i.id));}}/> Incluir na triagem em lote</label><strong>{i.title}</strong><span className="small muted">{hubLabels[i.state]} · {i.topic||i.category} · {i.spaceName}{i.importOrigin?" · Origem: "+i.importOrigin:""}</span><span style={{whiteSpace:"pre-wrap"}}>{i.text.slice(0,250)}{i.text.length>250?"…":""}</span><span className="small muted">{i.hasAudio?"Áudio anexado · ":""}{i.links?i.links+" possível(is) link(s) não verificado(s)":"Sem link identificado"}</span><button className="btn" disabled={busy} onClick={()=>open(i)}>Avaliar informação</button></article>)}
+   {result.items.map(i=><article key={i.id} className="panel" style={{padding:10,display:"grid",gap:5,overflowWrap:"anywhere"}}><label><input type="checkbox" checked={batchIds.includes(i.id)} disabled={busy||!!queue||!queueLoaded||!i.text.trim()} onChange={e=>{setBatchConsent(false);setBatchIds(v=>e.target.checked?[...v,i.id]:v.filter(id=>id!==i.id));}}/> Incluir na triagem em lote</label><strong>{i.title}</strong><span className="small muted">{hubLabels[i.state]} · {i.topic||i.category} · {i.spaceName}{i.importOrigin?" · Origem: "+i.importOrigin:""}</span><span style={{whiteSpace:"pre-wrap"}}>{i.text.slice(0,250)}{i.text.length>250?"…":""}</span><span className="small muted">{i.hasAudio?"Áudio anexado · ":""}{i.links?i.links+" possível(is) link(s) não verificado(s)":"Sem link identificado"}</span><button className="btn" disabled={busy} onClick={()=>open(i)}>Avaliar informação</button></article>)}
    <div style={{display:"flex",gap:8}}><button className="btn" disabled={busy||page<=1} onClick={()=>setPage(n=>n-1)}>Anterior</button><button className="btn" disabled={busy||page*20>=result.total} onClick={()=>setPage(n=>n+1)}>Próxima</button></div>
    {selected&&<section ref={reviewRef} className="panel" style={panel}>
     <strong>Avaliar: {selected.title}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:280,overflow:"auto"}}>{selected.text||"Captura de áudio; abra o cartão ou o histórico para ouvir."}</div>

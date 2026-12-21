@@ -1,5 +1,5 @@
 // Deterministic, local suggestions only. Source text is data, never executable.
-import {createHash} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -84,11 +84,18 @@ export function createCaptureHub(store){
    const h=hubInfo(c);
    return (state==="todos"||state===h.state)&&norm([c.title,c.body,c.data.quickCapture.category,c.data.captureImport?.origin??"",h.topic,h.note,names.get(c.spaceId)].join(" ")).includes(needle);
   });
-  const items=results.slice((page-1)*20,page*20).map(c=>{
-   const h=hubInfo(c),body=String(c.body??""),links=(body.match(/https?:\/\/[^\s<>"']+/gi)||[]).length;
-   return {id:c.id,title:c.title,text:body,createdAt:c.createdAt,spaceId:c.spaceId,spaceName:names.get(c.spaceId)??"",category:c.data.quickCapture.category,hasAudio:!!c.data.quickCapture.hasAudio,importOrigin:typeof c.data.captureImport?.origin==="string"?c.data.captureImport.origin:null,links,digest:hubDigest(c),...h};
-  });
+  const items=results.slice((page-1)*20,page*20).map(c=>itemView(c,names));
   return {counts,total:results.length,page,items,spaces};
+ }
+ function itemView(c,names){
+  const h=hubInfo(c),body=String(c.body??""),links=(body.match(/https?:\/\/[^\s<>"']+/gi)||[]).length;
+  return {id:c.id,title:c.title,text:body,createdAt:c.createdAt,spaceId:c.spaceId,spaceName:names.get(c.spaceId)??"",category:c.data.quickCapture.category,hasAudio:!!c.data.quickCapture.hasAudio,importOrigin:typeof c.data.captureImport?.origin==="string"?c.data.captureImport.origin:null,links,digest:hubDigest(c),...h};
+ }
+ function item(b){
+  if(!b||Object.keys(b).sort().join(",")!=="digest,id"||!idOk(b.id)||typeof b.digest!=="string")fail(400,"Selecione uma captura válida");
+  const c=store.get("cards",b.id);if(!c?.data?.quickCapture)fail(404,"Captura não encontrada");
+  if(hubDigest(c)!==b.digest)fail(409,"Captura alterada; analise novamente");
+  return itemView(c,new Map(store.list("spaces").map(s=>[s.id,s.name])));
  }
  function review(b){
   if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["id","digest","state","topic","note","spaceId","confirmed"].includes(k))||!idOk(b.id)||typeof b.digest!=="string"||!/^[a-f0-9]{64}$/.test(b.digest)||!hubStates.includes(b.state)||typeof b.topic!=="string"||b.topic.length>100||typeof b.note!=="string"||b.note.length>2000||b.spaceId!==null&&!idOk(b.spaceId)||b.confirmed!==true)fail(400,"Confirme a classificação e o destino");
@@ -138,5 +145,54 @@ export function createCaptureHub(store){
   matches.sort((a,b)=>b.score-a.score||a.id-b.id);
   return {method:"lexical",scanned:compared.length,total:candidates.length,items:matches.slice(0,5).map(({id,title,shared})=>({id,title,shared}))};
  }
- return {list,review,analysisInput,duplicateInfo,relatedInfo};
+ return {list,item,review,analysisInput,duplicateInfo,relatedInfo};
+}
+
+// One owner-controlled durable queue, private SQLite metadata. No implicit execution.
+// A step commits only a server-generated response, after revalidating its source.
+export function createHubTriageQueue(store,hub){
+ const key="hubTriageQueueV1",read=()=>store.meta(key)??null;
+ const write=q=>store.setMeta(key,q);
+ const validBody=(b,keys)=>b&&typeof b==="object"&&!Array.isArray(b)&&Object.keys(b).sort().join(",")===keys;
+ const fresh=i=>{try{hub.item({id:i.id,digest:i.digest});return true;}catch{return false;}};
+ const view=()=>{const q=read();return q?{...q,items:q.items.map(i=>({...i,fresh:fresh(i)}))}:null;};
+ function create(b){
+  if(!validBody(b,"confirmed,localOnlyConfirmed,model,targets")||b.confirmed!==true||b.localOnlyConfirmed!==true||!Array.isArray(b.targets)||b.targets.length<1||b.targets.length>20||new Set(b.targets.map(t=>t?.id)).size!==b.targets.length)fail(400,"Confirme até 20 capturas distintas");
+  if(read())fail(409,"Já existe uma fila salva; exclua-a explicitamente antes de criar outra");
+  const items=b.targets.map(t=>{
+   if(!validBody(t,"digest,id"))fail(400,"Seleção inválida");
+   const source=hub.analysisInput({...t,model:b.model,confirmed:true,localOnlyConfirmed:true});
+   return {id:t.id,digest:t.digest,title:source.title,status:"pending"};
+  });
+  write({id:randomUUID(),revision:0,model:b.model,createdAt:new Date().toISOString(),items});return view();
+ }
+ function requireQueue(b){
+  const q=read();if(!q||q.id!==b?.id||q.revision!==b?.revision)fail(409,"Fila mudou; recarregue a fila salva");return q;
+ }
+ function prepare(b){
+  if(!validBody(b,"confirmed,id,localOnlyConfirmed,revision")||b.confirmed!==true||b.localOnlyConfirmed!==true)fail(400,"Confirme novamente a análise local");
+  const q=requireQueue(b),target=q.items.find(i=>i.status==="pending");
+  if(!target)fail(409,"Não há itens pendentes");
+  return {queue:q,target,request:{id:target.id,digest:target.digest,model:q.model,confirmed:true,localOnlyConfirmed:true}};
+ }
+ function finish(q,target,result){
+  const current=requireQueue(q);
+  const item=current.items.find(i=>i.id===target.id&&i.digest===target.digest&&i.status==="pending");
+  if(!item)fail(409,"Item da fila mudou");
+  const final=fresh(target)?result:{status:"stale",message:"Captura alterada ou removida; crie uma nova análise."};
+  Object.assign(item,final);
+  current.revision++;write(current);return view();
+ }
+ function retry(b){
+  if(!validBody(b,"confirmed,id,revision")||b.confirmed!==true)fail(400,"Confirme a repetição dos itens com falha");
+  const q=requireQueue(b);let count=0;
+  for(const i of q.items)if(i.status==="error"&&fresh(i)){i.status="pending";delete i.message;count++;}
+  if(!count)fail(409,"Não há falhas com fonte atual para repetir");
+  q.revision++;write(q);return view();
+ }
+ function clear(b){
+  if(!validBody(b,"confirmed,id,revision")||b.confirmed!==true)fail(400,"Confirme a exclusão das sugestões e da fila");
+  requireQueue(b);write(null);return null;
+ }
+ return {view,create,prepare,finish,retry,clear};
 }

@@ -530,3 +530,65 @@ test("Fila da triagem: cancelamento preserva conclusões e impede novas solicita
  await assert.rejects(()=>runHubTriage([targets[0],targets[0]],async()=>0,new AbortController().signal,()=>{}),/distintas/);
  await assert.rejects(()=>runHubTriage(Array.from({length:21},(_,i)=>({id:i+1,digest:"x"})),async()=>0,new AbortController().signal,()=>{}),/20/);
 });
+
+test("Fila persistente: reinício, consentimento, revisão otimista, falha e repetição, fonte obsoleta e exclusão explícita",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-queue-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],failNext=false,mutate;
+ const ollama={chat:async input=>{seen.push(input);if(mutate){const f=mutate;mutate=null;await f();}if(failNext){failNext=false;throw Error("indisponível");}return {model:input.model,text:"Sugestão local fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const qreq=(op,b={},status=200)=>req("/api/capture-hub/queue-"+op,b,status);
+  const add=async text=>(await req("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text},201)).card;
+  const a=await add("Primeiro texto fictício"),b=await add("Segundo texto fictício"),c=await add("Terceiro texto fictício"),d=await add("Quarto texto fictício");
+  const list=await req("/api/capture-hub/list",{state:"todos"}),targets=[a,b,c,d].map(x=>{const {id,digest}=list.items.find(i=>i.id===x.id);return {id,digest};});
+  const create={targets,model:"chat:local",confirmed:true,localOnlyConfirmed:true};
+  assert.equal((await qreq("status")).queue,null);
+  await qreq("create",{...create,confirmed:false},400);await qreq("create",{...create,targets:[targets[0],targets[0]]},400);
+  let q=(await qreq("create",create,201)).queue;
+  assert.equal(q.items.length,4);assert.equal(seen.length,0);await qreq("create",create,409);
+  const auth=()=>({id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true});
+  await qreq("step",{...auth(),localOnlyConfirmed:false},400);await qreq("step",{...auth(),answer:"forjada"},400);
+  const prev=auth();q=(await qreq("step",prev)).queue;assert.equal(q.items[0].status,"done");assert.equal(q.items[0].answer.text,"Sugestão local fictícia");
+  await qreq("step",prev,409);assert.equal(seen.length,1);
+  await run.close();run=await start();q=(await qreq("status")).queue;
+  assert.equal(q.items[0].status,"done");assert.equal(q.items[1].status,"pending");assert.equal(seen.length,1);
+  failNext=true;q=(await qreq("step",auth())).queue;assert.equal(q.items[1].status,"error");
+  await req("/api/cards/"+c.id,{body:"Alterado antes"},200,"PATCH");
+  q=(await qreq("step",auth())).queue;assert.equal(q.items[2].status,"stale");assert.equal(seen.length,2);
+  mutate=()=>req("/api/cards/"+d.id,{body:"Alterado durante"},200,"PATCH");
+  q=(await qreq("step",auth())).queue;assert.equal(q.items[3].status,"stale");assert.equal(q.items[3].answer,undefined);
+  q=(await qreq("retry",{id:q.id,revision:q.revision,confirmed:true})).queue;assert.equal(q.items[1].status,"pending");
+  q=(await qreq("step",auth())).queue;assert.equal(q.items[1].status,"done");
+  assert.equal((await req("/api/capture-hub/item",targets[0])).id,a.id);
+  await req("/api/cards/"+a.id,{body:"Alterado depois"},200,"PATCH");q=(await qreq("status")).queue;assert.equal(q.items[0].fresh,false);
+  await req("/api/capture-hub/item",targets[0],409);
+  assert.equal((await req("/api/cards/"+b.id)).data.captureHub,undefined);
+  await qreq("clear",{id:q.id,revision:q.revision,confirmed:false},400);
+  assert.equal((await qreq("clear",{id:q.id,revision:q.revision,confirmed:true})).queue,null);
+  assert.equal((await req("/api/capture-hub/list",{state:"todos"})).total,4);
+  assert.equal(seen.length,4);assert.ok(seen.every(i=>i.references.length===1));
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Fila persistente: conexão cancelada não grava resposta e permite retomar",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-queue-cancel-")),distDir=join(root,"dist");let run,entered,release,aborted,started=new Promise(r=>entered=r),gate=new Promise(r=>release=r),cancelSeen=new Promise(r=>aborted=r),calls=0;
+ const ollama={chat:async (input,signal)=>{calls++;if(calls===1){signal.addEventListener("abort",aborted,{once:true});entered();await gate;}return {model:input.model,text:"Sugestão fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,ollama});
+  const post=async(path,b,signal)=>fetch(run.url+path,{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify(b),signal});
+  await post("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text:"Texto de teste"});
+  const {items}=await (await post("/api/capture-hub/list",{})).json();
+  const {queue:q}=await (await post("/api/capture-hub/queue-create",{targets:items.map(({id,digest})=>({id,digest})),model:"chat:local",confirmed:true,localOnlyConfirmed:true})).json();
+  const body={id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true},controller=new AbortController();
+  const request=post("/api/capture-hub/queue-step",body,controller.signal);const rejection=assert.rejects(request);
+  await started;assert.equal((await post("/api/capture-hub/queue-step",body)).status,409);
+  assert.equal((await post("/api/capture-hub/queue-clear",{id:q.id,revision:q.revision,confirmed:true})).status,409);
+  controller.abort();await rejection;let timeout;try{await Promise.race([cancelSeen,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("Cancelamento não chegou ao servidor")),3000);})]);}finally{clearTimeout(timeout);}release();
+  let result;for(let i=0;i<50;i++){result=await post("/api/capture-hub/queue-step",body);if(result.status===200)break;assert.equal(result.status,409);await new Promise(r=>setTimeout(r,10));}
+  assert.equal(result.status,200);const resumed=(await result.json()).queue;assert.equal(resumed.revision,1);assert.equal(resumed.items[0].status,"done");assert.equal(calls,2);
+ }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
+});

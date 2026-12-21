@@ -328,3 +328,44 @@ test("Tickets de salvamento são limitados, expiram e não guardam respostas eno
  clock=10;archive.prune();assert.throws(()=>archive.save({ticket:c,confirmed:true}),e=>e.status===409);
  assert.equal(archive.issue({...payload,answer:{model:"local",text:"x".repeat(130*1024)}}),null);
 });
+
+test("Retomada de consulta arquivada após reinício: prévia exata, sem embeddings, consentimento, gravação vinculada e exclusão concorrente",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-resume-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],mutate;
+ const ollama={chat:async input=>{seen.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Continuação fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const prior="Consulta anterior: medidor. "+"x".repeat(7972)+"😀"+"segredo após a prévia";
+  const a=await req("/api/conversationArchives",{source:"Núcleo local · busca semântica",title:"Anterior",text:prior},201);
+  const other=await req("/api/conversationArchives",{source:"ChatGPT",title:"Outro",text:"Não selecionado"},201);
+  await run.close();run=await start();
+  const history=await req("/api/local-ai/semantic-history");assert.deepEqual(history.map(x=>x.id),[a.id]);assert.equal(history[0].text,undefined);
+  await req("/api/local-ai/semantic-history",{id:other.id},404);
+  const p=await req("/api/local-ai/semantic-history",{id:a.id});
+  assert.ok(p.truncated);assert.ok(p.text.isWellFormed());assert.equal(p.text,prior.slice(0,p.text.length));assert.ok(p.text.length<=8000);
+  const b={model:"chat:local",prompt:"Qual o próximo passo?",historyRef:{id:p.id,digest:p.digest},confirmed:true,localOnlyConfirmed:true};
+  await req("/api/local-ai/semantic-continue",{...b,confirmed:false},400);
+  await req("/api/local-ai/semantic-continue",{...b,historyRef:{...b.historyRef,text:"forjado"}},400);
+  await req("/api/local-ai/semantic-continue",{...b,historyRef:{id:p.id,digest:"f".repeat(64)}},409);
+  assert.equal(seen.length,0);
+  const answer=await req("/api/local-ai/semantic-continue",b);assert.equal(answer.history.id,a.id);assert.equal(answer.history.truncated,true);
+  assert.deepEqual(seen[0].archivedContext,{title:p.title,text:p.text,truncated:true});
+  assert.doesNotMatch(JSON.stringify(seen[0]),/Não selecionado|segredo após a prévia/);
+  assert.equal((await req("/api/conversationArchives")).length,2);
+  const saved=await req("/api/local-ai/semantic-archive",{ticket:answer.archiveTicket,confirmed:true},201);
+  const child=await req("/api/conversationArchives/"+saved.id);
+  assert.match(child.text,new RegExp("arquivo #"+a.id));assert.match(child.text,/Continuação fictícia/);assert.doesNotMatch(child.text,/x{20}/);
+  assert.equal((await req("/api/conversationArchives/"+a.id)).text,prior);
+  const unsaved=await req("/api/local-ai/semantic-continue",b);
+  mutate=()=>req("/api/conversationArchives/"+a.id,undefined,200,"DELETE");
+  await req("/api/local-ai/semantic-continue",b,409);
+  await req("/api/local-ai/semantic-archive",{ticket:unsaved.archiveTicket,confirmed:true},409);
+  await req("/api/local-ai/semantic-continue",b,409);
+  assert.equal((await req("/api/local-ai/semantic-history")).length,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -249,18 +249,39 @@ export function createSemanticEvidence(store,{clock=Date.now,ttlMs=600000,maxTic
  };
 }
 
+// Historical consultations are plain, untrusted text. No parsing of user-controlled separators.
+const semanticArchiveSource="Núcleo local · busca semântica";
+export function semanticHistoryList(store){
+ return store.db.prepare("SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.createdAt') AS createdAt FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? ORDER BY id DESC LIMIT 50").all(semanticArchiveSource);
+}
+export function semanticHistoryPreview(store,id){
+ if(!Number.isSafeInteger(id)||id<1)fail(400,"Arquivo inválido");
+ const row=store.get("conversationArchives",id);
+ if(!row||row.source!==semanticArchiveSource||typeof row.text!=="string")fail(404,"Consulta semântica arquivada não encontrada");
+ let end=Math.min(row.text.length,8000);
+ if(end<row.text.length&&/[\uDC00-\uDFFF]/.test(row.text[end]))end--;
+ return {id,title:row.title,digest:hash(JSON.stringify([row.title,row.source,row.text])),text:row.text.slice(0,end),truncated:end<row.text.length};
+}
+export function resolveSemanticHistory(store,ref){
+ if(!ref||typeof ref!=="object"||Array.isArray(ref)||Object.keys(ref).some(k=>!["id","digest"].includes(k))||!Number.isSafeInteger(ref.id)||ref.id<1||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Selecione uma consulta arquivada");
+ let preview;
+ try{preview=semanticHistoryPreview(store,ref.id);}catch(e){if(e.status===404)fail(409,"Consulta anterior excluída; escolha novamente");throw e;}
+ if(preview.digest!==ref.digest)fail(409,"Consulta anterior alterada; abra novamente");
+ return preview;
+}
+
 // Only completed server-generated answers may be archived; unsaved answers stay in bounded volatile memory.
 export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=600000,maxTickets=16}={}){
  const pending=new Map();
  const prune=()=>{for(const [id,r] of pending)if(r.expires<=clock())pending.delete(id);};
  return {
   prune,
-  issue({ticket,selected,prompt,answer}){
+  issue({ticket,selected=[],prompt,answer,historyRef}){
    prune();
    if(typeof answer.text!=="string"||Buffer.byteLength(answer.text,"utf8")>128*1024)return null;
    while(pending.size>=maxTickets)pending.delete(pending.keys().next().value);
    const id=randomUUID();
-   pending.set(id,{ticket,selected:[...selected],prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
+   pending.set(id,{ticket,selected:[...selected],historyRef:historyRef?{...historyRef}:null,prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
    return id;
   },
   save(body){
@@ -268,14 +289,16 @@ export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=60000
    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["ticket","confirmed"].includes(k))||body.confirmed!==true||typeof body.ticket!=="string")fail(400,"Confirme o arquivamento da resposta e dos trechos");
    const r=pending.get(body.ticket);if(!r)fail(409,"Resposta expirada ou já arquivada; consulte o histórico ou refaça a pergunta");
    const result=store.transaction(()=>{
-    const refs=evidence.resolve(r.ticket,r.selected);
+    const refs=r.historyRef?[]:evidence.resolve(r.ticket,r.selected);
+    const previous=r.historyRef?resolveSemanticHistory(store,r.historyRef):null;
     const text=["Registro histórico de uma consulta à IA local; não constitui confirmação de fatos. Os trechos são cópias da fonte no momento do arquivamento.",
       "Modelo: "+r.model+(r.truncated?" (resposta truncada)":""),
       "Você:\n"+r.prompt,"Núcleo:\n"+r.text,
-      "Fontes selecionadas (contexto, não validação das conclusões):",
+      ...(previous?["Continuação do arquivo #"+previous.id+" · "+previous.title+" (histórico não verificado"+(previous.truncated?", prévia parcial":"")+")","Digest da consulta anterior: "+previous.digest]:[]),
+      ...(refs.length?["Fontes selecionadas (contexto, não validação das conclusões):"]:[]),
       ...refs.map(v=>"["+v.id+"] "+v.title+"\n"+v.source+"\n"+v.excerpt)].join("\n\n");
     const title="Núcleo local — "+Array.from(r.prompt.trim().replace(/\s+/g," ")).slice(0,85).join("");
-    return store.importConversation({title,source:"Núcleo local · busca semântica",text});
+    return store.importConversation({title,source:semanticArchiveSource,text});
    });
    pending.delete(body.ticket);
    return result;

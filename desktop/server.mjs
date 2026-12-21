@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.25";
+const VERSION = "2.1-desktop-alpha.26";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -358,7 +358,13 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const health=createHostHealth({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,searchMemory:query=>searchPersonalMemory(s,{query}).items.slice(0,10).map(({cardId,fileId,digest,title,excerpt,source,createdAt})=>({cardId,fileId,digest,title,excerpt,source,createdAt})),chat:async({model,prompt,memory},signal)=>{
+  const localVoice=voiceEngine??createLocalVoice({dataDir:resolve(dataDir)});
+  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,transcribe:async(input,signal)=>{
+    if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+    if(!localVoice.status().ready)fail(409,"Motor de voz local não instalado no PC");
+    aiRunning=true;
+    try{return await localVoice.transcribe({...input,signal});}finally{aiRunning=false;}
+  },searchMemory:query=>searchPersonalMemory(s,{query}).items.slice(0,10).map(({cardId,fileId,digest,title,excerpt,source,createdAt})=>({cardId,fileId,digest,title,excerpt,source,createdAt})),chat:async({model,prompt,memory},signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     aiRunning=true;
     try{
@@ -373,7 +379,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
     }finally{aiRunning=false;}
   }});
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
-  const voice=createVoiceJobs({store:s,engine:voiceEngine??createLocalVoice({dataDir:resolve(dataDir)}),pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
+  const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
   const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();voice.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
@@ -444,8 +450,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair"){
-          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
-          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false));
+          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false));
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");

@@ -13,3 +13,6 @@ Fontes verificadas em 21/12/2026:
 3. Importação em lote de arquivos disponibilizados pelo proprietário: prévia local, tipos permitidos, limites, origem, seleção, deduplicação, recibo idempotente e opção de cancelar. Dados de terceiros exigem tratamento cuidadoso; nada em GitHub/Netlify.
 4. Ponte privada autenticada com pareamento/revogação, envio explícito, fila offline, sincronização e testes reais. Privacidade e controle de acesso antes de dados sensíveis; dados recebidos fora do Signal não herdam automaticamente a criptografia dele.
 5. Só avaliar importador específico Signal após comprovar mecanismo legítimo de exportação local compatível e consentimento próprio. Sem monitoramento de notificações, captura furtiva, credenciais ou modificação de Signal. Nenhum acesso à conta nesta Alpha.
+
+## Progresso Alpha 46
+Importação manual de TXT e JSON genérico (lista de strings), ou texto colado, com prévia, seleção, origem declarada, dedupe de texto e recibos. Sem ler backup ou exportação proprietária do Signal. Anexos, compartilhamento nativo, importação de estrutura de mensagens e reversão por lote continuam pendentes.

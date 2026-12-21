@@ -142,3 +142,6 @@ Hub universal de triagem de informações, ligado às capturas existentes de tex
 
 ## HUB-ANALYSIS-001 — Alpha 45
 Triagem assistida por Ollama local, uma captura explicitamente autorizada; resumo, usos, questões de verificação, tema e reflexão do usuário. Indício determinístico de duplicatas textuais; sugestão não executa ações, não verifica fontes e pode ser acrescentada à avaliação mediante revisão humana. Ver HUB-ANALYSIS-001.md e IMPORTACAO-DISPOSITIVOS.md.
+
+## HUB-IMPORT-001 — Alpha 46
+Entrada voluntária em lote de texto colado ou TXT/JSON genérico, prévia e seleção de até 100 entradas, origem, transação e deduplicação idempotente. Mantém o Hub e a memória existentes. Ver HUB-IMPORT-001.md.

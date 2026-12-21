@@ -4,7 +4,7 @@ import {createCaptureOrganizer,createCaptureHub} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
-import {saveCapture} from "./quick-capture.mjs";
+import {saveCapture,previewCaptureBatch,importCaptureBatch} from "./quick-capture.mjs";
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.45";
+const VERSION = "2.1-desktop-alpha.46";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -520,6 +520,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação do hub inválida");
         const b=await jsonBody(req);
         if(parts[2]==="list")return json(res,captureHub.list(b));
+        if(parts[2]==="import-preview")return json(res,previewCaptureBatch(s,b));
+        if(parts[2]==="import"){const result=importCaptureBatch(s,b);return json(res,result,result.imported?201:200);}
         if(parts[2]==="review")return json(res,captureHub.review(b));
         if(parts[2]==="analyze"){
           if(!modelName(b?.model))fail(400,"Selecione um modelo local");

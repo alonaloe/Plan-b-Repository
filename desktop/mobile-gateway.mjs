@@ -27,7 +27,7 @@ async function body(req,max){
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
 export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
- const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen})=>({id,name,createdAt,lastSeen}))});
+ const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact})=>({id,name,createdAt,lastSeen,lastContact}))});
  function issue(){
   if(!localOrigin)fail(409,"Inicie a ponte primeiro");
   if(devices.size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
@@ -53,7 +53,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
     const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
     res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
    }
-   if(req.method!=="POST"||!["/pair","/capture"].includes(u.pathname))fail(404,"Somente captura móvel");
+   if(req.method!=="POST"||!["/pair","/capture","/check"].includes(u.pathname))fail(404,"Somente captura móvel");
    if(![localOrigin,externalOrigin].filter(Boolean).includes(req.headers.origin))fail(403,"Origem não autorizada");
    if(u.pathname==="/pair"){
     const now=clock();failures=failures.filter(t=>t>now-60000);if(failures.length>=8)fail(429,"Aguarde um minuto");
@@ -64,7 +64,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
      if(!pair||pair.until<=clock()||typeof b?.code!=="string"||!(/^[A-Za-z0-9_-]{22}$/).test(b.code)||!equalHash(b.code,pair.hash)){failures.push(clock());fail(401,"Código inválido ou vencido");}
      if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||devices.size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
      pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
-     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,requests:[]});
+     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[]});
      return json(res,{token:key,instance:store.meta("instance"),deviceId:id},201);
     }finally{inflight--;}
    }
@@ -72,9 +72,14 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now}){
    if(device.requests.length>=30||inflight>=3)fail(429,"Aguarde antes de reenviar");
    device.requests.push(now);inflight++;
    try{
-    const b=await body(req,8*1024*1024);
+    const b=await body(req,u.pathname==="/check"?1024:8*1024*1024);
     if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
-    const r=saveCapture(store,b);device.lastSeen=new Date(clock()).toISOString();
+    if(u.pathname==="/check"){
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");
+     device.lastContact=new Date(clock()).toISOString();
+     return json(res,{connected:true,instance:store.meta("instance")});
+    }
+    const r=saveCapture(store,b);device.lastSeen=new Date(clock()).toISOString();device.lastContact=device.lastSeen;
     return json(res,{captureId:b.captureId.toLowerCase(),instance:store.meta("instance"),saved:true,duplicate:r.duplicate},r.duplicate?200:201);
    }finally{inflight--;}
   }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Ponte indisponível"},e.status??500);else res.end();}

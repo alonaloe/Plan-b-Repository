@@ -73,3 +73,6 @@ Preparação no Launcher e Núcleo: diagnóstico por componente de hardware, Oll
 
 ## UPTIME-001 — Alpha 22
 Servidor supervisionado opcional com IPC de atividade, fechamento gracioso, retentativas limitadas quando não existe lock e atalho de inicialização no usuário Windows explícito e removível. Ponte celular não reativa sozinha. Ver docs/UPTIME-001.md.
+
+## BRIDGE-001 — Alpha 23
+Continuidade de captura móvel: prova autenticada de contato e identidade, retentativas graduais na página visível, último contato no painel e endereço privado lembrado apenas no navegador do PC. Sem reativação/clique automático, sem exposição pública. Ver BRIDGE-001.md.

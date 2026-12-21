@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.22";
+const VERSION = "2.1-desktop-alpha.23";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -420,18 +420,18 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="mobile-bridge"){
         if(parts.length!==3||q.size)fail(404,"Rota inválida");
         const action=parts[2];
-        if(action==="status"&&method==="GET")return json(res,mobile.status());
+        if(action==="status"&&method==="GET")return json(res,{...mobile.status(),networkMode});
         if(method!=="POST")fail(405,"Método não permitido");
         const b=await jsonBody(req);if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a operação");
         if(action==="start"){
           if(b.origin!=="")requireOnline();
           const started=await mobile.start(b.origin);
           if(b.origin!==""&&networkMode!=="online"){await mobile.stop();fail(409,"Modo offline");}
-          return json(res,started);
+          return json(res,{...started,networkMode});
         }
-        if(action==="stop")return json(res,await mobile.stop());
+        if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair")return json(res,mobile.issue());
-        if(action==="revoke")return json(res,mobile.revoke(b.id));
+        if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");
       }
       if(kind==="quick-capture"){

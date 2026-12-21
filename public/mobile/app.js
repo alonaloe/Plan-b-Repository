@@ -1,9 +1,9 @@
-import {openQueue,queueList,enqueue,updateQueue,deliverPending} from "./queue.js";
+import {openQueue,queueList,enqueue,updateQueue,deliverPending,retryDelay,verifyConnection} from "./queue.js";
 const $=id=>document.getElementById(id),max=5*1024*1024,types=["audio/webm","audio/ogg","audio/mp4","audio/wav"];
-let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false;
+let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false;
 try{session=JSON.parse(localStorage.getItem("pb-mobile-session")||"null");if(!session?.token||!session?.instance)session=null;}catch{session=null;}
 const message=(id,s)=>{$(id).textContent=s;};
-function state(){message("connection",session?"Vinculado (sessão)":"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting;$("record").disabled=busy||requesting;$("attachment").disabled=!!recorder||busy||requesting;$("discard").disabled=!!recorder||busy;$("sync").disabled=!db||!session||syncing;$("pair").disabled=syncing;}
+function state(){message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting;$("record").disabled=busy||requesting;$("attachment").disabled=!!recorder||busy||requesting;$("discard").disabled=!!recorder||busy;$("sync").disabled=!db||!session||syncing;$("pair").disabled=syncing||pairing;$("forget").disabled=syncing||pairing;}
 const base64=b=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=reject;r.readAsDataURL(b);});
 function setAudio(b){if(url)URL.revokeObjectURL(url);audio=b;url=b?URL.createObjectURL(b):null;const p=$("preview");if(url)p.src=url;else p.removeAttribute("src");p.hidden=!b;$("discard").hidden=!b;}
 async function post(path,payload,key){
@@ -12,14 +12,16 @@ async function post(path,payload,key){
  finally{clearTimeout(timer);}
 }
 async function render(){if(!db)return;const rows=await queueList(db);message("pending",String(rows.filter(r=>r.state==="pending").length));message("sent",String(rows.filter(r=>r.state==="sent").length));$("history").replaceChildren(...rows.slice(0,15).map(r=>{const item=document.createElement("li");item.textContent=(r.state==="sent"?"✓ Confirmada":"⏳ Pendente")+" · "+r.category+" · "+new Date(r.createdAt).toLocaleString("pt-BR");return item;}));state();}
-async function sync(){if(!db||!session||syncing)return;syncing=true;state();const current=session;
- try{const r=await deliverPending({rows:await queueList(db),session:current,send:(p,k)=>post("/capture",p,k),update:r=>updateQueue(db,r)});
- message("syncStatus",r.sent+" enviadas. "+(r.blocked?"Há capturas ligadas a outra instalação; exporte-as para recuperar.":"As pendências restantes ficam no aparelho."));}
- catch(e){message("syncStatus",e.status===401?"Sessão vencida. Gere um novo código no PC; as capturas continuam no aparelho.":"Envio não concluído. Os dados continuam na fila. "+e.message);if(e.status===401){session=null;localStorage.removeItem("pb-mobile-session");}}
- finally{syncing=false;await render();state();}
+function cancelRetry(){clearTimeout(retryTimer);retryTimer=null;}
+function scheduleRetry(delay){cancelRetry();if(session&&!document.hidden)retryTimer=setTimeout(()=>void sync(),delay);}
+async function sync(){if(!db||!session||syncing||pairing)return;cancelRetry();syncing=true;state();const current=session;
+ try{await verifyConnection(current,(p,k)=>post("/check",p,k));connection="connected";state();const r=await deliverPending({rows:await queueList(db),session:current,send:(p,k)=>post("/capture",p,k),update:r=>updateQueue(db,r)});
+ failures=0;message("syncStatus",r.sent+" enviadas. "+(r.blocked?"Há capturas ligadas a outra instalação; exporte-as para recuperar.":"As pendências restantes ficam no aparelho."));}
+ catch(e){message("syncStatus",e.status===401?"Sessão vencida. Gere um novo código no PC; as capturas continuam no aparelho.":"Envio não concluído. Os dados continuam na fila. "+e.message);connection="retry";failures++;if(e.status===401){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}}
+ finally{syncing=false;state();scheduleRetry(failures?retryDelay(failures):60000);try{await render();}catch(e){message("syncStatus","Fila indisponível: "+e.message);}}
 }
-$("pairForm").addEventListener("submit",async e=>{e.preventDefault();if(syncing)return;$("pair").disabled=true;try{const r=await post("/pair",{name:$("name").value,code:$("code").value.trim()});session=r;localStorage.setItem("pb-mobile-session",JSON.stringify(r));$("code").value="";message("pairStatus","Aparelho vinculado. A sessão termina quando a ponte for desligada.");state();void sync();}catch(e){message("pairStatus",e.message);}finally{$("pair").disabled=false;}});
-$("forget").addEventListener("click",()=>{if(syncing)return;session=null;localStorage.removeItem("pb-mobile-session");message("pairStatus","Vínculo removido do telefone. Revogue também no Desktop. Pendências mantidas.");state();});
+$("pairForm").addEventListener("submit",async e=>{e.preventDefault();if(syncing||pairing)return;pairing=true;cancelRetry();state();try{const r=await post("/pair",{name:$("name").value,code:$("code").value.trim()});session=r;connection="unknown";failures=0;try{localStorage.setItem("pb-mobile-session",JSON.stringify(r));}catch{}$("code").value="";message("pairStatus","Aparelho vinculado. A sessão termina quando a ponte for desligada.");state();}catch(e){message("pairStatus",e.message);}finally{pairing=false;state();void sync();}});
+$("forget").addEventListener("click",()=>{if(syncing||pairing)return;session=null;connection="unknown";cancelRetry();try{localStorage.removeItem("pb-mobile-session");}catch{}message("pairStatus","Vínculo removido do telefone. Revogue também no Desktop. Pendências mantidas.");state();});
 $("sync").addEventListener("click",()=>void sync());
 $("save").addEventListener("click",async()=>{if(!db||busy||recorder)return;const text=$("text").value.trim(),category=$("category").value;if(!text&&!audio){message("captureStatus","Escreva ou grave algo.");return;}busy=true;state();
  try{const id=crypto.randomUUID(),payload={captureId:id,category,text,audio:audio?{mime:audio.type,base64:await base64(audio)}:null};await enqueue(db,{id,createdAt:new Date().toISOString(),category,state:"pending",target:session?.instance??null,payload});$("text").value="";setAudio(null);message("captureStatus","Guardado no aparelho. Aguardando confirmação do PC.");await render();void sync();}
@@ -41,6 +43,6 @@ $("record").addEventListener("click",async()=>{
 });
 $("export").addEventListener("click",async()=>{if(!db)return;try{const rows=(await queueList(db)).filter(r=>r.state==="pending");if(!rows.length){message("syncStatus","Não há pendências para exportar.");return;}const u=URL.createObjectURL(new Blob([JSON.stringify({format:"planb-mobile-pending-v1",rows})],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="Plan-B-Capturas-Pendentes.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),3000);message("syncStatus","Arquivo contém texto e áudio privados; guarde em local seguro. A fila continua intacta.");}catch(e){message("syncStatus",e.message);}});
 $("persist").addEventListener("click",async()=>{try{if(!navigator.storage?.persist)throw Error("Navegador não oferece esta opção");const ok=await navigator.storage.persist();message("storageStatus",ok?"Armazenamento persistente autorizado pelo navegador. Preserve backups das pendências.":"O navegador não garantiu persistência; exporte pendências importantes.");}catch(e){message("storageStatus",e.message);}});
-window.addEventListener("online",()=>void sync());window.addEventListener("pagehide",()=>{if(recorder&&recorder.state!=="inactive")recorder.stop();stream?.getTracks().forEach(t=>t.stop());});
+window.addEventListener("online",()=>void sync());document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelRetry();else void sync();});window.addEventListener("pagehide",()=>{if(recorder&&recorder.state!=="inactive")recorder.stop();stream?.getTracks().forEach(t=>t.stop());});
 try{db=await openQueue();await render();void sync();}catch(e){message("captureStatus","Armazenamento indisponível. Ative os dados do navegador. "+e.message);}state();
 if("serviceWorker" in navigator){try{await navigator.serviceWorker.register("/sw.js");await navigator.serviceWorker.ready;message("storageStatus","Interface offline preparada. Os dados locais podem ser removidos pelo navegador ou sistema; exporte pendências importantes.");}catch{message("storageStatus","Interface offline ainda não disponível; mantenha esta aba aberta.");}}

@@ -226,3 +226,48 @@ test("Lote HTTP revalida fontes de múltiplas páginas e só grava cache depois 
   const r=await req("/api/semantic-recall",b);assert.equal(r.passagePageEnd,1);assert.equal(r.computed,1);assert.equal(r.remaining,0);assert.equal((await req("/api/semantic-cache")).count,1);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Núcleo semântico HTTP recebe somente trechos selecionados, usa fontes verificadas e rejeita seleção forjada ou alterações",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-evidence-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],mutate;
+ const ollama={embed:async(m,input)=>input.map(x=>/medidor|equipamento/.test(x)?[1,0]:[0,1]),chat:async input=>{seen.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Informação [M1]",references:[{id:"M999"}],truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const a=await req("/api/cards",{type:"nota",title:"Longa",body:"segredo início "+"a".repeat(1500)+"equipamento"+"b".repeat(1000)},201);
+  await req("/api/cards",{type:"nota",title:"Não selecionada",body:"segredo outra fonte"},201);
+  const search=()=>req("/api/semantic-recall",{model:"test:local",filters:{query:""},query:"medidor",confirmed:true,localOnlyConfirmed:true,depth:"continuous",passagePages:2});
+  let r=await search(),item=r.items.find(x=>x.cardId===a.id);assert.ok(r.evidenceTicket);
+  const b={model:"chat:local",prompt:"O que lembro?",ticket:r.evidenceTicket,selected:[item.digest],confirmed:true,localOnlyConfirmed:true};
+  await req("/api/local-ai/semantic-chat",{...b,confirmed:false},400);
+  await req("/api/local-ai/semantic-chat",{...b,selected:["f".repeat(64)]},400);
+  await req("/api/local-ai/semantic-chat",{...b,selected:[item.digest,item.digest]},400);
+  await req("/api/local-ai/semantic-chat",{...b,ticket:"forjado"},409);
+  assert.equal(seen.length,0);
+  const answer=await req("/api/local-ai/semantic-chat",b);
+  assert.equal(seen.length,1);assert.equal(seen[0].references.length,1);assert.equal(seen[0].references[0].excerpt,item.excerpt);assert.match(item.excerpt,/equipamento/);
+  assert.doesNotMatch(JSON.stringify(seen[0]),/segredo início|segredo outra fonte/);
+  assert.equal(answer.context[0].id,"M1");assert.equal(answer.context[0].cardId,a.id);assert.equal(answer.context[0].passageStart,item.passageStart);assert.doesNotMatch(JSON.stringify(answer.context),/M999/);
+  mutate=()=>req("/api/cards/"+a.id,{body:"mudança concorrente"},200,"PATCH");
+  await req("/api/local-ai/semantic-chat",b,409);
+  await req("/api/local-ai/semantic-chat",b,409);
+  assert.equal(seen.length,2);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Evidências semânticas são voláteis, expiram e limitam tickets",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{searchSemanticMemory,createSemanticEvidence}=await import("../desktop/personal-recall.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+  const store={db,list:k=>k==="cards"?[{id:1,type:"nota",title:"Nota",body:"texto",status:"aberta",data:{}}]:[]};
+  const filters={query:""},r=await searchSemanticMemory(store,{model:"test:local",filters,query:"tema",confirmed:true,localOnlyConfirmed:true},async(m,i)=>i.map(()=>[1,0]));
+  let time=0;const e=createSemanticEvidence(store,{clock:()=>time,ttlMs:10,maxTickets:2});
+  const id=e.issue(filters,r),selected=[r.items[0].digest];assert.equal(e.resolve(id,selected)[0].excerpt,"texto");
+  const id2=e.issue(filters,r),id3=e.issue(filters,r);assert.notEqual(id2,id3);assert.throws(()=>e.resolve(id,selected),x=>x.status===409);
+  time=10;assert.throws(()=>e.resolve(id3,selected),x=>x.status===409);
+ }finally{db.close();}
+});

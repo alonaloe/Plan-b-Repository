@@ -1,5 +1,5 @@
 // Read-only personal memory search: cards, completed voice transcripts and explicitly included conversation archives.
-import {createHash} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 // Dates use the PC's local calendar; no interpretation of content as instructions.
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const norm=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -217,4 +217,34 @@ export async function searchSemanticMemory(store,body,embed,signal,cacheOptions)
  }
  const items=scope.items.flatMap(({_content,...r},i)=>{const winner=best.get(i);if(!winner)return [];const {score,p}=winner;return [{...r,excerpt:p.text,passageStart:p.start,passageEnd:p.end,sourceLength:_content.length,score}];}).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
  return {...coverage,items,reused,computed:misses.length};
+}
+
+// Volatile evidence tickets bind selections to actual ranked results. No text or query is retained.
+export function createSemanticEvidence(store,{clock=Date.now,ttlMs=600000,maxTickets=32}={}){
+ const tickets=new Map();
+ const prune=()=>{for(const [id,t] of tickets)if(t.expires<=clock())tickets.delete(id);};
+ return {
+  issue(filters,result){
+   prune();
+   if(!result.items.length)return null;
+   while(tickets.size>=maxTickets)tickets.delete(tickets.keys().next().value);
+   const ticket=randomUUID();
+   tickets.set(ticket,{expires:clock()+ttlMs,filters:structuredClone(filters),page:result.page,sourcePages:result.sourcePages,depth:result.depth,passagePage:result.passagePage,passagePages:result.passagePages,items:result.items.map(r=>({digest:r.digest,start:r.passageStart,end:r.passageEnd}))});
+   return ticket;
+  },
+  resolve(ticket,selected){
+   prune();
+   if(typeof ticket!=="string"||!Array.isArray(selected)||selected.length<1||selected.length>5||selected.some(x=>typeof x!=="string"||!/^[a-f0-9]{64}$/.test(x))||new Set(selected).size!==selected.length)fail(400,"Selecione de uma a cinco fontes distintas");
+   const t=tickets.get(ticket);if(!t)fail(409,"Pesquisa expirada; pesquise novamente");
+   const scope=searchPersonalMemory(store,t.filters,new Date(),60*t.sourcePages,60*(t.page-1),true);
+   return selected.map((digest,i)=>{
+    const selected=t.items.find(r=>r.digest===digest);if(!selected)fail(400,"Fonte não pertence aos resultados selecionáveis");
+    const row=scope.items.find(r=>r.digest===digest);if(!row)fail(409,"Fonte alterada ou fora do escopo; pesquise novamente");
+    const p=passages(row._content,t.depth,t.passagePage,t.passagePages).find(p=>p.start===selected.start&&p.end===selected.end);
+    if(!p)fail(409,"Trecho alterado; pesquise novamente");
+    const source=[row.source,row.archiveId!=null?"arquivo #"+row.archiveId:"cartão #"+row.cardId,row.fileId!=null?"áudio #"+row.fileId:null,row.archiveId!=null?"diálogo histórico, não confirmação de fatos":null,"trecho "+(p.start+1)+"–"+p.end].filter(Boolean).join(" · ");
+    return {id:"M"+(i+1),digest,title:row.title,source,excerpt:p.text,archiveId:row.archiveId,cardId:row.cardId,fileId:row.fileId,spaceId:row.spaceId,passageStart:p.start,passageEnd:p.end,sourceLength:row._content.length};
+   });
+  }
+ };
 }

@@ -4,17 +4,33 @@ import {api} from "../api";
 import type {RecallFilters,RecallItem} from "../personalRecall";
 import RecallSource from "./RecallSource";
 type Depth="preview"|"deep"|"continuous";
-type Result={sourcePages:number;sourcePageEnd:number;passagePages:number;passagePageEnd:number;sourceCount:number;passagePage:number;maxPassagePage:number;remaining:number;reused:number;computed:number;total:number;scanned:number;passages:number;partial:number;page:number;depth:Depth;truncated:boolean;items:(RecallItem&{score:number;passageStart:number;passageEnd:number;sourceLength:number})[]};
+type Result={evidenceTicket:string|null;sourcePages:number;sourcePageEnd:number;passagePages:number;passagePageEnd:number;sourceCount:number;passagePage:number;maxPassagePage:number;remaining:number;reused:number;computed:number;total:number;scanned:number;passages:number;partial:number;page:number;depth:Depth;truncated:boolean;items:(RecallItem&{score:number;passageStart:number;passageEnd:number;sourceLength:number})[]};
+type Answer={model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
 const depthKey="plan-b:semantic-depth";
 function preferredDepth():Depth{try{const d=localStorage.getItem(depthKey);return d==="deep"||d==="continuous"?d:"preview";}catch{return "preview";}}
 export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [models,setModels]=useState<{name:string;size:number}[]>([]),[model,setModel]=useState(""),[query,setQuery]=useState(""),[localOnly,setLocalOnly]=useState(false),[busy,setBusy]=useState(false),[result,setResult]=useState<Result|null>(null),[error,setError]=useState("");
+ const [selected,setSelected]=useState<string[]>([]),[chatModel,setChatModel]=useState(""),[prompt,setPrompt]=useState(""),[chatConfirmed,setChatConfirmed]=useState(false),[answer,setAnswer]=useState<Answer|null>(null);
  const [cache,setCache]=useState(false),[cacheStatus,setCacheStatus]=useState<{count:number;bytes:number}|null>(null);
  const [depth,setDepth]=useState<Depth>(preferredDepth),[page,setPage]=useState(1),[passagePage,setPassagePage]=useState(1),[sourcePages,setSourcePages]=useState(1),[passagePages,setPassagePages]=useState(1);
  const scopeKey=JSON.stringify({...filters,query:""});
  const guard=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
  useEffect(()=>{controller.current?.abort();setPage(1);setPassagePage(1);setSourcePages(1);setPassagePages(1);setResult(null);setLocalOnly(false);},[scopeKey]);
+ useEffect(()=>{setSelected([]);setPrompt(query);setChatConfirmed(false);setAnswer(null);},[result?.evidenceTicket]);
+ function toggleSource(digest:string,checked:boolean){
+  setSelected(prev=>checked?prev.length<5?[...prev,digest]:prev:prev.filter(x=>x!==digest));setChatConfirmed(false);setAnswer(null);
+ }
+ async function askNucleo(){
+  if(guard.current||!result?.evidenceTicket||!chatModel||!chatConfirmed||!prompt.trim()||!selected.length)return;
+  guard.current=true;setBusy(true);setError("");setAnswer(null);setChatConfirmed(false);
+  const c=new AbortController();controller.current=c;
+  try{
+   const r=await fetch("/api/local-ai/semantic-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model:chatModel,prompt,ticket:result.evidenceTicket,selected,confirmed:true,localOnlyConfirmed:true})});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Resposta não concluída");if(!c.signal.aborted)setAnswer(data as Answer);
+  }catch(e){setError(c.signal.aborted?"Consulta cancelada.":e instanceof Error?e.message:"Resposta não concluída");}
+  finally{controller.current=null;guard.current=false;setBusy(false);}
+ }
  function chooseDepth(d:Depth){setDepth(d);setPage(1);setPassagePage(1);setSourcePages(1);setPassagePages(1);setResult(null);setLocalOnly(false);try{localStorage.setItem(depthKey,d);}catch{/* browser storage unavailable */}}
  async function detect(){
   if(guard.current)return;guard.current=true;setBusy(true);setError("");
@@ -53,13 +69,22 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
    {cacheStatus&&<p className="small muted">{cacheStatus.count} vetores locais · {(cacheStatus.bytes/1048576).toFixed(2)} MiB de vetores</p>}
    <textarea className="input" rows={3} maxLength={500} value={query} disabled={busy} onChange={e=>{setQuery(e.target.value);setResult(null);}} placeholder="Descreva a lembrança ou o assunto que procura"/>
    <button className="btn btn-accent" disabled={busy||!model||!localOnly||!query.trim()} onClick={()=>void search()}>{busy?"Processando…":"Pesquisar por significado"}</button>
-   {busy&&controller.current&&<button className="btn" onClick={()=>controller.current?.abort()}>Cancelar busca</button>}
+   {busy&&controller.current&&<button className="btn" onClick={()=>controller.current?.abort()}>Cancelar consulta</button>}
    {error&&<p role="alert">{error}</p>}
    {result&&<><p role="status">Fontes: páginas {result.page}–{result.sourcePageEnd} · {result.scanned} de {result.sourceCount} fontes do lote · {result.passages} trechos comparados · {result.items.length} resultados</p>
     <p className="small muted">{result.reused} trechos reutilizados · {result.computed} calculados nesta consulta</p>
     {result.depth==="continuous"?<><p className="small muted">Trechos: páginas {result.passagePage}–{result.passagePageEnd} de {result.maxPassagePage} · {result.remaining} fontes com trechos posteriores.</p>{result.maxPassagePage>0&&<div style={{display:"flex",gap:8}}><button className="btn" disabled={busy||passagePage<=1} onClick={()=>{setPassagePage(p=>Math.max(1,p-passagePages));setResult(null);setLocalOnly(false);}}>Trechos anteriores</button><button className="btn" disabled={busy||result.passagePageEnd>=result.maxPassagePage||result.passagePageEnd>=4096} onClick={()=>{setPassagePage(result.passagePageEnd+1);setPassagePages(n=>Math.min(n,4096-result.passagePageEnd));setResult(null);setLocalOnly(false);}}>Próximos trechos</button></div>}</>:result.partial>0&&<p className="small muted">{result.partial} fontes longas examinadas parcialmente. Abra a fonte para ler tudo.</p>}
     {result.total>result.sourceCount&&<p className="small muted">Há {Math.ceil(result.total/60)} páginas no escopo. Altere a página para comparar outras fontes; resultados são classificados somente dentro do lote selecionado.</p>}
-    {result.items.map(i=><article className="panel" style={{padding:10,display:"grid",gap:6,overflowWrap:"anywhere"}} key={i.digest}><strong>{i.title}</strong><span className="small muted">{i.source} · similaridade: {i.score.toFixed(3)}</span><span style={{whiteSpace:"pre-wrap"}}>{i.excerpt}</span><span className="small muted">{i.sourceLength?`Trecho ${i.passageStart+1}–${i.passageEnd} de ${i.sourceLength} caracteres`:"Sem corpo textual"}</span><RecallSource archiveId={i.archiveId} cardId={i.cardId} spaceId={i.spaceId}/></article>)}
+    {result.items.map(i=><article className="panel" style={{padding:10,display:"grid",gap:6,overflowWrap:"anywhere"}} key={i.digest}><strong>{i.title}</strong><span className="small muted">{i.source} · similaridade: {i.score.toFixed(3)}</span><span style={{whiteSpace:"pre-wrap"}}>{i.excerpt}</span><span className="small muted">{i.sourceLength?`Trecho ${i.passageStart+1}–${i.passageEnd} de ${i.sourceLength} caracteres`:"Sem corpo textual"}</span><RecallSource archiveId={i.archiveId} cardId={i.cardId} spaceId={i.spaceId}/>{result.evidenceTicket&&<label><input type="checkbox" checked={selected.includes(i.digest)} disabled={busy||!selected.includes(i.digest)&&selected.length>=5} onChange={e=>toggleSource(i.digest,e.target.checked)}/> Usar este trecho na resposta do Núcleo</label>}</article>)}
+    {result.evidenceTicket&&<section className="panel" style={{padding:12,display:"grid",gap:8}}>
+     <strong>Consultar Núcleo com os trechos selecionados ({selected.length}/5)</strong>
+     <label>Modelo conversacional local <select className="input" value={chatModel} disabled={busy} onChange={e=>{setChatModel(e.target.value);setChatConfirmed(false);setAnswer(null);}}><option value="">Escolha um modelo de conversa</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
+     <textarea className="input" rows={3} value={prompt} maxLength={6000} disabled={busy} placeholder="Pergunte ao Núcleo sobre os trechos" onChange={e=>{setPrompt(e.target.value);setChatConfirmed(false);setAnswer(null);}}/>
+     <label><input type="checkbox" checked={chatConfirmed} disabled={busy||selected.length===0} onChange={e=>setChatConfirmed(e.target.checked)}/> Autorizo enviar apenas os trechos marcados e a pergunta ao Ollama local, sem nuvem.</label>
+     <button className="btn btn-accent" disabled={busy||!chatModel||!prompt.trim()||!chatConfirmed||selected.length===0} onClick={()=>void askNucleo()}>Consultar Núcleo</button>
+     {answer&&<><p role="status">Resposta do Núcleo · {answer.model}{answer.truncated?" · resposta truncada":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer.text}</div><strong>Fontes selecionadas e conferidas</strong>{answer.context.map(ref=><article key={ref.id} className="panel" style={{padding:8}}><strong>[{ref.id}] {ref.title}</strong><p className="small muted">{ref.source}</p><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{ref.excerpt}</p><RecallSource archiveId={ref.archiveId} cardId={ref.cardId} spaceId={ref.spaceId}/></article>)}<p className="small muted">A IA pode errar ou atribuir conclusões incorretas às fontes; confira as evidências.</p></>}
+     <p className="small muted">A seleção expira após dez minutos ou reinício do servidor. Nenhum diálogo é salvo automaticamente.</p>
+    </section>}
     <p className="small muted">Similaridade de -1 a 1, não probabilidade de acerto. Confira as fontes, particularmente conversas históricas. A pesquisa literal continua disponível.</p></>}
   </div>
  </details>;

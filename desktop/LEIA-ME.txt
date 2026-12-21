@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 40 (SEMANTIC-BATCH-001)
+PLAN-B DESKTOP 2.1 — ALPHA 41 (SEMANTIC-ANSWER-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -134,3 +134,5 @@ ALPHA 38: cache de pesquisa semântica opcional, vetores salvos no SQLite local 
 ALPHA 39: modo Contínua com páginas de trechos consecutivos, 40 caracteres de sobreposição. Avance as páginas para cobrir fontes longas sem pular o meio. Classificação por página, não global.
 
 ALPHA 40: pesquise várias páginas de fontes/trechos numa consulta, até quatro combinações. Ranking conjunto, no máximo 960 trechos, sem alterar registros.
+
+ALPHA 41: nos resultados de Pesquisa por significado, selecione até cinco fontes, escolha um modelo conversacional local, confirme e pergunte ao Núcleo. Referências são conferidas antes/depois da resposta; autorização de pesquisa expira após dez minutos.

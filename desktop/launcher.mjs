@@ -4,6 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import {supervise,startupShortcut} from "./supervisor.mjs";
 import { activeVersion, createBackup, restoreBackup, installUpdate, rollbackVersion } from "./maintenance.mjs";
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
@@ -19,6 +20,16 @@ function start(open=true){
   child(join(v.dir,"desktop","server.mjs"),open?["--open"]:[]);
 }
 function autoControl(){const v=activeVersion(root),file=join(v.dir,"desktop","autocontrol-cli.mjs");if(!existsSync(file))throw Error("AutoControl não disponível nesta versão");child(file);}
+async function supervised(){
+ const controller=new AbortController(),stop=()=>controller.abort();
+ process.on("SIGINT",stop);process.on("SIGTERM",stop);
+ console.log("Plan-B supervisionado. Ctrl+C para parar. Não é serviço Windows.");
+ try{
+  const result=await supervise({getVersion:()=>{const v=activeVersion(root);const m=v.manifest.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(!m||Number(m[1])<22)throw Error("Supervisão exige Alpha 22 ou posterior. Use o servidor normal.");return v;},dataDir,signal:controller.signal});
+  console.log("Supervisão encerrada:",result.reason);
+ }finally{process.off("SIGINT",stop);process.off("SIGTERM",stop);}
+}
+function startup(action){const report=startupShortcut({root,action});console.log("Atalho de inicialização:",report.state==="configured"?"configurado (Windows pode desativá-lo nas configurações)":"ausente",report.shortcut);}
 function diagnostic(args=[]){const v=activeVersion(root);child(join(v.dir,"desktop","diagnostic.mjs"),args);}
 function status(){
   const v=activeVersion(root);
@@ -30,7 +41,7 @@ async function menu(){
   const rl=createInterface({input:stdin,output:stdout});
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;
@@ -53,6 +64,15 @@ async function menu(){
         }else if(choice==="8"){rl.pause();autoControl();rl.resume();}
         else if(choice==="9"){rl.pause();start(false);rl.resume();}
         else if(choice==="10"){rl.pause();diagnostic(["--preparar-ia"]);rl.resume();}
+        else if(choice==="11"){rl.pause();await supervised();rl.resume();}
+        else if(choice==="12"){
+          console.log("1. Consultar atalho  2. Ativar ao entrar no Windows  3. Remover atalho");
+          const a=(await rl.question("Escolha: ")).trim();
+          if(a==="1")startup("status");
+          else if(a==="2"&&(await rl.question("Abrirá um console visível ao entrar no Windows. Digite ATIVAR: "))==="ATIVAR")startup("enable");
+          else if(a==="3"&&(await rl.question("Remover apenas o atalho desta instalação? Digite REMOVER: "))==="REMOVER")startup("disable");
+          else console.log("Cancelado.");
+        }
         else console.log("Escolha inválida.");
       }catch(e){console.error("Falha:",e.message);rl.resume();}
     }
@@ -62,6 +82,8 @@ try{
  const command=process.argv[2]??"menu";
  if(command==="start")start();
  else if(command==="serve")start(false);
+ else if(command==="supervise")await supervised();
+ else if(command==="startup-status")startup("status");
  else if(command==="diagnostic")diagnostic();
  else if(command==="setup-ai")diagnostic(["--preparar-ia"]);
  else if(command==="setup-status")diagnostic(["--status-ia"]);

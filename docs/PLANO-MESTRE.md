@@ -124,3 +124,6 @@ Cache local de vetores opt-in, identificado pelo modelo e pela fonte, persistên
 
 ## SEMANTIC-CONTINUOUS-001 — Alpha 39
 Busca contínua por páginas de trechos sobrepostos, cobertura navegável de conversas extensas sem lacunas, métricas de páginas e fontes, cache local reutilizável. Ver SEMANTIC-CONTINUOUS-001.md.
+
+## SEMANTIC-BATCH-001 — Alpha 40
+Pesquisa semântica em lote de até quatro combinações de páginas (fontes × trechos), um vetor da pergunta, ranking conjunto, cancelamento e revalidação antes da gravação opcional do cache. Ver SEMANTIC-BATCH-001.md.

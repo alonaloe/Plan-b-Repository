@@ -127,3 +127,6 @@ Busca contínua por páginas de trechos sobrepostos, cobertura navegável de con
 
 ## SEMANTIC-BATCH-001 — Alpha 40
 Pesquisa semântica em lote de até quatro combinações de páginas (fontes × trechos), um vetor da pergunta, ranking conjunto, cancelamento e revalidação antes da gravação opcional do cache. Ver SEMANTIC-BATCH-001.md.
+
+## SEMANTIC-ANSWER-001 — Alpha 41
+Consulta do Núcleo com resultados semânticos escolhidos, ticket volátil, até cinco trechos revalidados antes e depois da inferência, referências independentes da IA e confirmação explícita local. Ver SEMANTIC-ANSWER-001.md.

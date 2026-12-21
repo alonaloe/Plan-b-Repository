@@ -1,5 +1,5 @@
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence} from "./personal-recall.mjs";
 import {createCaptureOrganizer} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.40";
+const VERSION = "2.1-desktop-alpha.41";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -430,6 +430,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
   const semanticCache=createSemanticCache(s.db);
+  const semanticEvidence=createSemanticEvidence(s);
   const timer=setInterval(()=>{try{health.sample();}catch{}autopilot.tick();voice.tick();},10000);timer.unref();
   const server=createServer(async(req,res)=>{
     try{
@@ -506,7 +507,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         try{
           const result=await searchSemanticMemory(s,b,(m,i,signal,identity)=>ollama.embed(m,i,signal,identity),controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity});
           if(controller.signal.aborted||res.destroyed)return;
-          return json(res,result);
+          return json(res,{...result,evidenceTicket:semanticEvidence.issue(b.filters,result)});
         }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
       }
       if(kind==="personal-recall"){
@@ -644,6 +645,22 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="models"&&method==="GET")return json(res,{models:await ollama.models()});
         if(parts[2]==="context"&&method==="POST"){const b=await jsonBody(req);return json(res,s.contextSearch(b.query));}
+        if(parts[2]==="semantic-chat"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","ticket","selected","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o modelo local, a pergunta e os trechos selecionados");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+          if(typeof ollama.chat!=="function")fail(503,"Modelo conversacional indisponível");
+          const refs=semanticEvidence.resolve(b.ticket,b.selected);
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const answer=await ollama.chat({model:b.model,prompt:b.prompt,references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},controller.signal);
+            if(controller.signal.aborted||res.destroyed)return;
+            // Revalidate after inference, so a concurrent edit cannot leave an apparently current citation.
+            const current=semanticEvidence.resolve(b.ticket,b.selected);
+            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated,context:current});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
         if(parts[2]==="personal-chat"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","filters","refs","confirmed","localOnlyConfirmed","profileDigest"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o modelo local, pergunta e fontes selecionadas");

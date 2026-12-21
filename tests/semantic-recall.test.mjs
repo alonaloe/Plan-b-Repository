@@ -137,3 +137,48 @@ test("Identidade Ollama do cache vincula digest local e rejeita troca antes de e
  digest="b".repeat(64);await assert.rejects(()=>client.embed("model:local",["texto"],undefined,id),e=>e.status===409);assert.equal(sent,1);
  remote=true;await assert.rejects(()=>client.embeddingIdentity("model:local"),e=>e.status===400);
 });
+
+test("Busca contínua HTTP encontra fato em lacuna da busca ampliada, percorre páginas e reutiliza vetores",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-continuous-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[];
+ const ollama={embeddingIdentity:async()=>"a".repeat(64),embed:async(model,input)=>{calls.push(...input);return input.map(x=>/medidor|equipamento/.test(x)?[1,0]:[0,1]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const content="a".repeat(1650)+" equipamento "+"b".repeat(2300);
+  const a=await req("/api/conversationArchives",{title:"Arquivo longo",source:"teste",text:content},201);
+  await req("/api/conversationArchives",{title:"Arquivo curto",source:"teste",text:"Fim"},201);
+  const b={model:"test:local",filters:{query:"",kind:"conversation"},query:"medidor",confirmed:true,localOnlyConfirmed:true,cache:true};
+  let r=await req("/api/semantic-recall",{...b,depth:"deep"});assert.equal(r.items.find(x=>x.archiveId===a.id).score,0);
+  const query=(passagePage)=>req("/api/semantic-recall",{...b,depth:"continuous",passagePage});
+  r=await query(1);assert.equal(r.sourceCount,2);assert.equal(r.scanned,2);assert.equal(r.passages,5);assert.equal(r.remaining,1);assert.equal(r.maxPassagePage,4);
+  r=await query(2);assert.equal(r.scanned,1);assert.equal(r.items[0].archiveId,a.id);assert.equal(r.items[0].score,1);assert.match(r.items[0].excerpt,/equipamento/);
+  calls=[];r=await query(2);assert.equal(r.reused,4);assert.equal(r.computed,0);assert.equal(calls.length,1);
+  r=await query(4);assert.equal(r.remaining,0);assert.equal(r.scanned,1);
+  calls=[];r=await query(5);assert.equal(r.scanned,0);assert.equal(r.items.length,0);assert.equal(r.maxPassagePage,4);assert.equal(calls.length,0);
+  await req("/api/semantic-recall",{...b,depth:"preview",passagePage:2},400);
+  await req("/api/semantic-recall",{...b,depth:"continuous",passagePage:4097},400);
+  assert.equal((await req("/api/conversationArchives/"+a.id)).text,content);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Janelas contínuas cobrem cada unidade do texto sem lacunas, incluindo Unicode na fronteira",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{searchSemanticMemory}=await import("../desktop/personal-recall.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE records(id INTEGER,kind TEXT,data TEXT); CREATE TABLE voice_jobs(file_id INTEGER,card_id INTEGER,raw_text TEXT,edited_text TEXT,status TEXT)");
+  const content="a".repeat(259)+"😀"+"b".repeat(779)+"😀"+"c".repeat(1490);
+  const store={db,list:k=>k==="cards"?[{id:1,type:"nota",title:"Nota",body:content,status:"aberta",data:{}}]:[]};
+  const b={model:"test:local",filters:{query:""},query:"consulta",confirmed:true,localOnlyConfirmed:true,depth:"continuous"};
+  const texts=[];
+  let p=1,r;do{
+   r=await searchSemanticMemory(store,{...b,passagePage:p++},async(m,input)=>{if(input[0]!=="consulta")texts.push(...input.map(x=>x.slice(5).replace(/^…|…$/g,"")));return input.map(()=>[1,0]);});
+  }while(p<=r.maxPassagePage);
+  assert.ok(texts.every(x=>x.isWellFormed()));
+  let end=0;for(const [i,part] of texts.entries()){let start=i*260;if(start>0&&/[\uDC00-\uDFFF]/.test(content[start]))start--;assert.ok(start<=end,"lacuna de cobertura");assert.equal(part,content.slice(start,start+part.length));end=start+part.length;}
+  assert.equal(end,content.length);
+ }finally{db.close();}
+});

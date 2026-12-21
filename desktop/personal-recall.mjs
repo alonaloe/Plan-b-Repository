@@ -143,11 +143,19 @@ export function createSemanticCache(db){
 }
 // Bounded, on-demand search with configurable coverage. Optional local cache, scoped to the verified model.
 // Character offsets are UTF-16, as in the original JavaScript string.
-function passages(content,deep){
+// Continuous windows: 300 UTF-16 units with 40 units of overlap, 4 per page.
+// Count from length without allocating windows for the entire conversation.
+const continuousCount=length=>Math.max(1,1+Math.ceil((length-300)/260));
+const continuousPages=length=>Math.ceil(continuousCount(length)/4);
+function passages(content,depth,passagePage){
  const text=content??"",width=300;
- if(!deep)return [{start:0,end:Math.min(width,text.length),text:text.slice(0,width)+(text.length>width?"…":"")}];
  const length=text.length,max=4;
- const starts=length<=width?[0]:length<=max*width?Array.from({length:Math.ceil(length/width)},(_,i)=>i*width):Array.from({length:max},(_,i)=>Math.round(i*(length-width)/(max-1)));
+ let starts;
+ if(depth==="continuous"){
+  const first=(passagePage-1)*max,count=continuousCount(length);
+  starts=Array.from({length:Math.max(0,Math.min(max,count-first))},(_,i)=>(first+i)*260);
+ }else if(depth==="preview")starts=[0];
+ else starts=length<=width?[0]:length<=max*width?Array.from({length:Math.ceil(length/width)},(_,i)=>i*width):Array.from({length:max},(_,i)=>Math.round(i*(length-width)/(max-1)));
  return starts.map(start=>{let end=Math.min(length,start+width);
   // Do not split a surrogate pair at a passage boundary.
   if(start>0&&/[\uDC00-\uDFFF]/.test(text[start]))start--;
@@ -155,16 +163,19 @@ function passages(content,deep){
   return {start,end,text:(start?"…":"")+text.slice(start,end)+(end<length?"…":"")};});
 }
 export async function searchSemanticMemory(store,body,embed,signal,cacheOptions){
- if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page","cache"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
- const {depth="preview",page=1,cache=false}=body;
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["query","filters","model","confirmed","localOnlyConfirmed","depth","page","cache","passagePage"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true||typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!body.filters||typeof body.filters!=="object"||Array.isArray(body.filters)||body.filters.query!=="")fail(400,"Confirme o escopo, modelo local e a consulta semântica");
+ const {depth="preview",page=1,cache=false,passagePage=1}=body;
  if(typeof cache!=="boolean")fail(400,"Preferência de cache inválida");
  if(cache&&(!cacheOptions?.cache||typeof cacheOptions.identity!=="function"))fail(503,"Cache local indisponível");
- if(!["preview","deep"].includes(depth)||!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Profundidade ou página inválida");
+ if(!["preview","deep","continuous"].includes(depth)||!Number.isSafeInteger(page)||page<1||page>1000||!Number.isSafeInteger(passagePage)||passagePage<1||passagePage>4096||depth!=="continuous"&&passagePage!==1)fail(400,"Profundidade ou página inválida");
  const offset=(page-1)*60,scope=searchPersonalMemory(store,body.filters,new Date(),60,offset,true);
- const candidates=scope.items.flatMap(({_content,...r},i)=>passages(_content,depth==="deep").map(p=>({i,p,input:[r.title,p.text].filter(Boolean).join("\n")})));
- const partial=scope.items.filter(r=>r._content.length>(depth==="deep"?1200:300)).length;
- const coverage={total:scope.total,scanned:scope.items.length,passages:candidates.length,partial,page,depth,truncated:scope.total>scope.items.length||partial>0};
- if(!scope.items.length)return {...coverage,items:[],reused:0,computed:0};
+ const candidates=scope.items.flatMap(({_content,...r},i)=>passages(_content,depth,passagePage).map(p=>({i,p,input:[r.title,p.text].filter(Boolean).join("\n")})));
+ const scanned=new Set(candidates.map(c=>c.i)).size;
+ const maxPassagePage=depth==="continuous"?Math.max(0,...scope.items.map(r=>continuousPages(r._content.length))):scope.items.length?1:0;
+ const partial=scope.items.filter(r=>depth==="continuous"?continuousPages(r._content.length)>1||passagePage>1:r._content.length>(depth==="deep"?1200:300)).length;
+ const remaining=depth==="continuous"?scope.items.filter(r=>continuousPages(r._content.length)>passagePage).length:0;
+ const coverage={total:scope.total,sourceCount:scope.items.length,scanned,passages:candidates.length,partial,page,depth,passagePage,maxPassagePage,remaining,truncated:scope.total>scope.items.length||partial>0};
+ if(!candidates.length)return {...coverage,items:[],reused:0,computed:0};
  const vectors=[],entries=[];
  const identity=cache?await cacheOptions.identity(body.model,signal):null;
  if(cache&&(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity)))fail(503,"Identidade do modelo inválida");
@@ -200,6 +211,6 @@ export async function searchSemanticMemory(store,body,embed,signal,cacheOptions)
   const score=Math.max(-1,Math.min(1,query.reduce((sum,x,k)=>sum+x*vectors[j][k],0)));
   if(!best.has(c.i)||score>best.get(c.i).score)best.set(c.i,{score,p:c.p});
  }
- const items=scope.items.map(({_content,...r},i)=>{const {score,p}=best.get(i);return {...r,excerpt:p.text,passageStart:p.start,passageEnd:p.end,sourceLength:_content.length,score};}).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
+ const items=scope.items.flatMap(({_content,...r},i)=>{const winner=best.get(i);if(!winner)return [];const {score,p}=winner;return [{...r,excerpt:p.text,passageStart:p.start,passageEnd:p.end,sourceLength:_content.length,score}];}).sort((a,b)=>b.score-a.score).slice(0,10).map(r=>({...r,score:Number(r.score.toFixed(3))}));
  return {...coverage,items,reused,computed:misses.length};
 }

@@ -100,7 +100,7 @@ export function makeManifest(root){
   if(files.some(p=>!allowedPath(p)))throw Error("Nome de arquivo inválido no pacote");
   const entries=Object.fromEntries(files.map(p=>[p,sha(join(root,p))]));
   const id=createHash("sha256").update(JSON.stringify(entries)).digest("hex");
-  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.38",files:entries};
+  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.39",files:entries};
   writeFileSync(join(root,"package-manifest.json"),JSON.stringify(manifest,null,2));return manifest;
 }
 export function verifyPackage(root){

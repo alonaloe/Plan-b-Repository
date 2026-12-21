@@ -36,6 +36,12 @@ export function createVoiceJobs({store,engine,clock=Date.now,pressure=()=>[],loc
   else db.prepare("INSERT INTO voice_jobs(file_id,card_id,source_sha,language,status,created_at,updated_at) VALUES(?,?,?,?,'queued',?,?)").run(fileId,f.card_id,digest,language,now(),now());
   return publicJob(query(fileId));
  }
+ function summary(){
+  const counts={queued:0,running:0,done:0,failed:0,cancelled:0};
+  for(const row of db.prepare("SELECT status,count(*) AS n FROM voice_jobs GROUP BY status").all())if(Object.hasOwn(counts,row.status))counts[row.status]=row.n;
+  const reviewed=db.prepare("SELECT count(*) AS n FROM voice_jobs WHERE status='done' AND reviewed_at IS NOT NULL").get().n;
+  return {ready:engine.status().ready===true,paused:config.paused,automatic:config.automatic,language:config.language,active:activeId!==null,counts,reviewed,unreviewed:counts.done-reviewed,deferred};
+ }
  function status(){
   const rows=db.prepare("SELECT * FROM voice_jobs ORDER BY updated_at DESC,file_id DESC LIMIT 200").all();
   const counts=Object.fromEntries(db.prepare("SELECT status,count(*) AS n FROM voice_jobs GROUP BY status").all().map(r=>[r.status,r.n]));
@@ -45,6 +51,21 @@ export function createVoiceJobs({store,engine,clock=Date.now,pressure=()=>[],loc
   if(typeof b?.paused!=="boolean"||typeof b.automatic!=="boolean"||!languages.includes(b.language))fail(400,"Configuração de voz inválida");
   const next={paused:b.paused,automatic:b.automatic,language:b.language,since:b.automatic?(config.automatic&&config.since?config.since:now()):null};
   store.setMeta("voiceConfig",next);config=next;deferred=null;return status();
+ }
+ // Targeted updates preserve settings changed elsewhere. Compare only fields being changed.
+ function configurePatch(b){
+  const plain=v=>v&&typeof v==="object"&&!Array.isArray(v);
+  if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,expected,patch"||b.confirmed!==true||!plain(b.patch)||!plain(b.expected))fail(400,"Confirme a configuração de voz");
+  const keys=Object.keys(b.patch).sort();
+  if(!keys.length||keys.some(k=>!["paused","automatic","language"].includes(k))||keys.join(",")!==Object.keys(b.expected).sort().join(","))fail(400,"Campos de voz inválidos");
+  for(const k of keys){
+   const good=v=>k==="language"?languages.includes(v):typeof v==="boolean";
+   if(!good(b.patch[k])||!good(b.expected[k]))fail(400,"Configuração de voz inválida");
+   if(config[k]!==b.expected[k])fail(409,"Configuração de voz mudou; atualize o painel");
+  }
+  const updated={...config,...b.patch};
+  const next={paused:updated.paused,automatic:updated.automatic,language:updated.language,since:updated.automatic?(config.automatic&&config.since?config.since:now()):null};
+  store.setMeta("voiceConfig",next);config=next;deferred=null;
  }
  function cancel(id){
   const j=idOk(id)&&query(id);if(!j||!["queued","running"].includes(j.status))fail(409,"Transcrição não está em andamento ou na fila");
@@ -98,5 +119,5 @@ export function createVoiceJobs({store,engine,clock=Date.now,pressure=()=>[],loc
   }catch{deferred="Fila local indisponível";}
  }
  async function close(){closing=true;controller?.abort();await active;}
- return {status,configure,enqueue,cancel,review,get,search,tick,close,isRunning:()=>activeId!==null};
+ return {status,summary,configure,configurePatch,enqueue,cancel,review,get,search,tick,close,isRunning:()=>activeId!==null};
 }

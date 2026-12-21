@@ -172,3 +172,13 @@ para processar os itens restantes. Pause a execução iniciada nesta tela;
 sair da Central solicita cancelamento. O progresso confirmado permanece.
 Abra a fila no Hub para rever sugestões e recolocar falhas. A Central
 mostra apenas contadores e estado, não o conteúdo das suas capturas.
+
+ALPHA 50 — TRANSCRIÇÃO NA CENTRAL
+Veja na Central a fila de voz, falhas, conclusões e textos aguardando
+revisão. Pausar novos trabalhos permite que o áudio ativo termine e
+persiste a configuração; Retomar libera o worker local. O idioma e o
+modo automático não são alterados por essas ações. Abra Transcrições
+para revisar ou cancelar um áudio. O servidor deve permanecer ligado.
+Whisper, FFmpeg e o modelo local ainda precisam ser instalados conforme
+as instruções do painel Voz; a presença dos arquivos não comprova a
+inferência no seu computador.

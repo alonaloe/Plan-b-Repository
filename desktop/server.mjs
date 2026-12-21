@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.49";
+const VERSION = "2.1-desktop-alpha.50";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -529,7 +529,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="desktop-work"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");
         const a=autopilot.status();
-        return json(res,{queue:hubQueue.summary(),triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+        return json(res,{queue:hubQueue.summary(),triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
       }
       if(kind==="capture-hub"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação do hub inválida");
@@ -589,6 +589,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(method!=="POST"||q.size)fail(405,"Método não permitido");
         const b=await jsonBody(req);if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a operação de voz local");
         if(operation==="configure"){const r=voice.configure(b);voice.tick();return json(res,r);}
+        if(operation==="configure-summary"){voice.configurePatch(b);voice.tick();return json(res,voice.summary());}
         if(operation==="enqueue"){const r=voice.enqueue(b.fileId,b.language);voice.tick();return json(res,r,202);}
         if(operation==="cancel")return json(res,voice.cancel(b.fileId));
         if(operation==="review")return json(res,voice.review(b.fileId,b.text));

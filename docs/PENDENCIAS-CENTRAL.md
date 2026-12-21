@@ -1,18 +1,18 @@
 # Central de Comando — fila de pendências cumulativas
-Revisão Alpha 49, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
+Revisão Alpha 50, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
 
 | ID | Alpha de origem | Prioridade | Estado | Próximo passo / critério de saída |
 |---|---|---|---|---|
 | CC-01 | 1–7,21–23 | P0 | validação física pendente | Instalar pacote em Windows real, testar backup/restauração e atualização preservando dados, desligar internet e reabrir, testar supervisor e reinício. |
 | CC-02 | 1–7,21–22 | P1 | parcial | Instalador EXE único e preparação verificável de runtime, IA e voz; atualizações autenticadas, rollback e migrações. |
 | CC-03 | 4–7 | P1 | parcial | Mouse/teclado e lançamento de programas via AutoControl existentes, validar fisicamente e ampliar captura/OCR/IA visual e controle de janelas com ações auditáveis e parada. |
-| CC-04 | CORE-001/002,49 | P1 | parcial | Eventos de interface, painel de estado, erros e fila consolidada na Central de Comando; Alpha 49 integra resumo e retomada de triagem no painel; desfazer mais mutações, idempotência e testes de sessão. |
+| CC-04 | CORE-001/002,49–50 | P1 | parcial | Eventos de interface, painel de estado, erros e fila consolidada na Central de Comando; Alpha 49 integra resumo e retomada de triagem no painel; Alpha 50 integra estado e pausa/retomada de voz; desfazer mais mutações, idempotência e testes de sessão. |
 | CC-05 | 8–9 | P1 | parcial | Ollama local instalado no PC, avaliar hardware e testar inferência real; catálogo de IA e roteamento por capacidade/custo; conectores externos separados. |
 | CC-06 | 10 | P2 | parcial | Validar Google Agenda com conta real; armazenamento seguro de tokens, múltiplas contas, sincronização e demais serviços oficiais Google. |
 | CC-07 | 9–11 | P2 | parcial | Mapa geográfico: rotas, camadas e tiles licenciados offline; veículos e seguros: importação de anúncios, pesquisa/comparação via fontes permitidas, sem fingir integração Marketplace. |
 | CC-08 | 12–13 | P2 | parcial | Contas/valores, recorrência, extratos e conciliação; integração SoFi e outras instituições por APIs autorizadas, dados de mercado licenciados, monitoramento e simulações. Sem ordens/transferências reais automáticas. |
 | CC-09 | 14–15,22 | P1 | parcial | Autopilot contínuo com fila durável, regras, notificações, revisão e parada; diferenciar servidor encerrado/PC suspenso, não prometer execução nessas condições. |
-| CC-10 | 16–30 | P0 | validação física pendente | Testar microfone, Whisper, TTS, fila e chat real no telefone; acesso privado HTTPS/Tailscale configurado pelo proprietário, pareamento, revogação e recuperação. |
+| CC-10 | 16–30,50 | P0 | validação física pendente | Alpha 50 centraliza a fila de voz; testar microfone, Whisper, TTS, fila e chat real no telefone; acesso privado HTTPS/Tailscale configurado pelo proprietário, pareamento, revogação e recuperação. |
 | CC-11 | 23–30 | P1 | parcial | Sincronização autenticada bidirecional de dados, conflitos, tombstones, ids estáveis, recuperação de ponte e retomada após falhas. |
 | CC-12 | 31–35 | P1 | parcial | Exportação dos vínculos e perfil no backup JSON, vínculos semânticos no celular, sugestões relacionais e perfil integrado de forma explícita aos fluxos escolhidos. |
 | CC-13 | 36–43 | P1 | parcial | Busca semântica com ranking global e índice incremental; retomada de consulta individual Alpha 43, próxima etapa histórico multietapa e seleção de múltiplas consultas, perfil contextual e critérios de recuperação. |

@@ -1,7 +1,7 @@
 name: Plan-B Desktop Windows
 on:
   push:
-    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events, chatgpt/core-002-permissions, chatgpt/desktop-002-launcher, chatgpt/auto-001-readonly, chatgpt/auto-002-nucleo, chatgpt/mem-001-local-control, chatgpt/vision-001-memory-json, chatgpt/local-ai-001-ollama, chatgpt/geo-001-google-hub, chatgpt/google-002-calendar, chatgpt/veh-001-local, chatgpt/mamon-001-local, chatgpt/mamon-002-bridge, chatgpt/pilot-001-hybrid, chatgpt/pilot-002-host, chatgpt/capture-002-mobile, chatgpt/voice-001-local, chatgpt/capture-003-organizer, chatgpt/recall-001-local, chatgpt/recall-002-ollama, chatgpt/setup-001-launcher, chatgpt/uptime-001-windows, chatgpt/bridge-001-continuity, chatgpt/mobile-ai-001-local, chatgpt/mobile-memory-001, chatgpt/mobile-voice-001, chatgpt/mobile-speech-001]
+    branches: [chatgpt/desktop-001-local, chatgpt/core-001-live-events, chatgpt/core-002-permissions, chatgpt/desktop-002-launcher, chatgpt/auto-001-readonly, chatgpt/auto-002-nucleo, chatgpt/mem-001-local-control, chatgpt/vision-001-memory-json, chatgpt/local-ai-001-ollama, chatgpt/geo-001-google-hub, chatgpt/google-002-calendar, chatgpt/veh-001-local, chatgpt/mamon-001-local, chatgpt/mamon-002-bridge, chatgpt/pilot-001-hybrid, chatgpt/pilot-002-host, chatgpt/capture-002-mobile, chatgpt/voice-001-local, chatgpt/capture-003-organizer, chatgpt/recall-001-local, chatgpt/recall-002-ollama, chatgpt/setup-001-launcher, chatgpt/uptime-001-windows, chatgpt/bridge-001-continuity, chatgpt/mobile-ai-001-local, chatgpt/mobile-memory-001, chatgpt/mobile-voice-001, chatgpt/mobile-speech-001, chatgpt/mobile-history-001]
   workflow_dispatch:
 permissions:
   contents: read

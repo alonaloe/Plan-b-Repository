@@ -88,3 +88,6 @@ Permissão específica de transcrição interativa, áudio original preservado n
 
 ## MOBILE-SPEECH-001 — Alpha 27
 Resposta falada no celular mediante voz declarada local, leitura explícita, controle de ritmo, pausa e parada. Preserva o texto e não chama API de TTS. Ver MOBILE-SPEECH-001.md.
+
+## MOBILE-HISTORY-001 — Alpha 28
+Histórico opcional no celular por instalação do PC, reabertura e leitura local, exportação e contexto explícito dos últimos três diálogos do mesmo modelo; encaminhamento à captura revisável, sem gravação automática no PC. Ver MOBILE-HISTORY-001.md.

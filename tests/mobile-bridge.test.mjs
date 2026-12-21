@@ -39,7 +39,7 @@ test("Ponte móvel: loopback isolado, pareamento único, token revogável, captu
  let state=await desktop("start",{origin:""});assert.ok(state.localUrl.startsWith("http://127.0.0.1:"));let url=state.localUrl;
  const mobile=async(path,b,status=200,token,origin=url)=>{const r=await fetch(url+path,{method:"POST",headers:{origin,"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
  const response=await fetch(url+"/");assert.equal(response.status,200);assert.match(await response.text(),/Captura rápida/);
- for(const p of ["/app.js","/queue.js","/sw.js","/style.css","/manifest.webmanifest"])assert.equal((await fetch(url+p)).status,200);
+ for(const p of ["/app.js","/queue.js","/speech.js","/sw.js","/style.css","/manifest.webmanifest"])assert.equal((await fetch(url+p)).status,200);
  for(const p of ["/api/cards","/api/autocontrol/status","/api/mobile-bridge/status","/api/export","/api/quick-capture","/capture","/../desktop/server.mjs"])assert.equal((await fetch(url+p)).status,404);
  const wave=Buffer.alloc(76);wave.write("RIFF");wave.writeUInt32LE(68,4);wave.write("WAVE",8);wave.write("fmt ",12);wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);wave.writeUInt32LE(8000,24);wave.writeUInt32LE(16000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);wave.write("data",36);wave.writeUInt32LE(32,40);
  const capture={captureId:randomUUID(),category:"Ideia",text:"Captura fictícia",audio:{mime:"audio/wav",base64:wave.toString("base64")}};

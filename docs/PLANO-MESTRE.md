@@ -85,3 +85,6 @@ Memória pessoal disponível no celular de confiança por permissão específica
 
 ## MOBILE-VOICE-001 — Alpha 26
 Permissão específica de transcrição interativa, áudio original preservado no rascunho, Whisper local, revisão e envio explícito à IA. Captura offline, memória e chat textual preservados. Ver MOBILE-VOICE-001.md.
+
+## MOBILE-SPEECH-001 — Alpha 27
+Resposta falada no celular mediante voz declarada local, leitura explícita, controle de ritmo, pausa e parada. Preserva o texto e não chama API de TTS. Ver MOBILE-SPEECH-001.md.

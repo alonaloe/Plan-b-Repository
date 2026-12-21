@@ -139,3 +139,6 @@ Retomada de uma consulta semântica arquivada, com prévia local conferida, cons
 
 ## CAPTURE-HUB-001 — Alpha 44
 Hub universal de triagem de informações, ligado às capturas existentes de texto, link e áudio, inclusive importadas do celular. Estado, assunto e avaliação persistentes, paginação, busca e encaminhamento explícito do mesmo cartão ao mapa escolhido. Ver CAPTURE-HUB-001.md. Próxima fase: análise assistida de utilidade, duplicatas e fontes, sem execução automática de conteúdo recebido.
+
+## HUB-ANALYSIS-001 — Alpha 45
+Triagem assistida por Ollama local, uma captura explicitamente autorizada; resumo, usos, questões de verificação, tema e reflexão do usuário. Indício determinístico de duplicatas textuais; sugestão não executa ações, não verifica fontes e pode ser acrescentada à avaliação mediante revisão humana. Ver HUB-ANALYSIS-001.md e IMPORTACAO-DISPOSITIVOS.md.

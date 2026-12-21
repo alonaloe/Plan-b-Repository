@@ -16,17 +16,45 @@ const panel={padding:16,display:"grid",gap:12,minWidth:0} as const;
 const toBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(Error("Não foi possível ler o áudio"));r.onload=()=>resolve(String(r.result).split(",")[1]);r.readAsDataURL(blob);});
 type HubState="pendente"|"estudar"|"guardar"|"arquivado";
 type HubItem={id:number;title:string;text:string;createdAt:string;spaceId:number;spaceName:string;category:string;hasAudio:boolean;links:number;digest:string;state:HubState;topic:string;note:string};
+type HubAnalysis={id:number;digest:string;model:string;text:string;truncated:boolean;inputTruncated:boolean;duplicates:{count:number;ids:number[]};externalVerified:false};
 type HubResult={counts:Record<HubState|"todos",number>;total:number;page:number;items:HubItem[];spaces:{id:number;name:string}[]};
 const hubLabels={pendente:"A avaliar",estudar:"Estudar",guardar:"Guardar",arquivado:"Arquivado",todos:"Todos"};
 function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>void}){
  const {go}=useApp();
  const [filter,setFilter]=useState<HubState|"todos">("pendente"),[query,setQuery]=useState(""),[applied,setApplied]=useState(""),[page,setPage]=useState(1),[reload,setReload]=useState(0),[result,setResult]=useState<HubResult|null>(null),[selected,setSelected]=useState<HubItem|null>(null),[state,setState]=useState<HubState>("pendente"),[topic,setTopic]=useState(""),[note,setNote]=useState(""),[space,setSpace]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
- const lock=useRef(false);
- useEffect(()=>{let current=true;setSelected(null);setResult(null);setError("");setBusy(true);
+ const [models,setModels]=useState<{name:string}[]>([]),[aiModel,setAiModel]=useState(""),[consent,setConsent]=useState(false),[analysis,setAnalysis]=useState<HubAnalysis|null>(null);
+ const lock=useRef(false),analysisController=useRef<AbortController|null>(null),reviewRef=useRef<HTMLElement|null>(null);
+ useEffect(()=>{if(selected)reviewRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[selected?.id]);
+ useEffect(()=>()=>analysisController.current?.abort(),[]);
+ useEffect(()=>{let current=true;analysisController.current?.abort();analysisController.current=null;setSelected(null);setAnalysis(null);setConsent(false);setResult(null);setError("");setBusy(true);
   void api.post<HubResult>("/api/capture-hub/list",{state:filter,query:applied,page}).then(r=>{if(current)setResult(r);}).catch(e=>{if(current)setError(e instanceof Error?e.message:"Hub indisponível");}).finally(()=>{if(current)setBusy(false);});
   return()=>{current=false;};
  },[filter,applied,page,reload,refreshKey]);
- function open(i:HubItem){setSelected(i);setState(i.state);setTopic(i.topic);setNote(i.note);setSpace("");setNotice("");setError("");}
+ function open(i:HubItem){setAnalysis(null);setConsent(false);setSelected(i);setState(i.state);setTopic(i.topic);setNote(i.note);setSpace("");setNotice("");setError("");}
+ async function loadModels(){
+  if(busy||lock.current)return;lock.current=true;setBusy(true);setError("");setConsent(false);setAnalysis(null);
+  try{const r=await api.get<{models:{name:string}[]}>("/api/local-ai/models");setModels(r.models);setAiModel(r.models[0]?.name??"");if(!r.models.length)setError("Nenhum modelo conversacional local instalado.");}
+  catch(e){setError(e instanceof Error?e.message:"Ollama indisponível");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ async function analyze(){
+  if(!selected||!aiModel||!selected.text.trim()||!consent||busy||lock.current)return;
+  lock.current=true;setBusy(true);setConsent(false);setError("");setAnalysis(null);
+  const c=new AbortController();analysisController.current=c;
+  try{
+   const r=await fetch("/api/capture-hub/analyze",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify({id:selected.id,digest:selected.digest,model:aiModel,confirmed:true,localOnlyConfirmed:true})});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Análise não concluída");if(!c.signal.aborted)setAnalysis(data);
+  }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Análise não concluída");else if(analysisController.current===c)setNotice("Análise cancelada.");}
+  finally{lock.current=false;if(analysisController.current===c){analysisController.current=null;setBusy(false);}}
+ }
+ function addAnalysisNote(){
+  if(!analysis||analysis.id!==selected?.id||analysis.digest!==selected.digest)return;
+  const prefix=(note?note+"\n\n":"")+"Sugestão da IA ("+analysis.model+", não verificada): ";
+  const room=2000-prefix.length;if(room<30)return;
+  let excerpt=analysis.text;
+  if(excerpt.length>room)excerpt=excerpt.slice(0,room-1).replace(/[\uD800-\uDBFF]$/,"")+"…";
+  setNote(prefix+excerpt);
+ }
  async function review(){
   if(!selected||busy||lock.current)return;
   if(space&&!window.confirm("Encaminhar esta captura ao mapa escolhido? O cartão, texto e áudio continuam sendo o mesmo registro e serão visíveis no hub."))return;
@@ -43,14 +71,25 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
   <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{(Object.keys(hubLabels) as (HubState|"todos")[]).map(k=><button key={k} className={filter===k?"btn btn-accent":"btn"} disabled={busy} onClick={()=>{setFilter(k);setPage(1);setNotice("");}}>{hubLabels[k]} {result?result.counts[k]:""}</button>)}</div>
   <form style={{display:"flex",gap:8,flexWrap:"wrap"}} onSubmit={e=>{e.preventDefault();setApplied(query.trim());setPage(1);setReload(n=>n+1);}}><input aria-label="Pesquisar no hub" className="input" value={query} maxLength={200} onChange={e=>setQuery(e.target.value)} placeholder="Assunto, conteúdo ou observação" disabled={busy}/><button className="btn" disabled={busy}>Pesquisar</button></form>
   <button className="btn" disabled={busy} onClick={()=>setReload(n=>n+1)}>Atualizar hub</button>
-  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Processando…</p>}
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Processando…</p>}{busy&&analysisController.current&&<button className="btn" onClick={()=>analysisController.current?.abort()}>Cancelar análise</button>}
   {result&&<><p className="small muted">{result.total} registros · página {page} de {Math.max(1,Math.ceil(result.total/20))}</p>
    {!result.items.length&&<p>Nenhuma captura neste filtro.</p>}
    {result.items.map(i=><article key={i.id} className="panel" style={{padding:10,display:"grid",gap:5,overflowWrap:"anywhere"}}><strong>{i.title}</strong><span className="small muted">{hubLabels[i.state]} · {i.topic||i.category} · {i.spaceName}</span><span style={{whiteSpace:"pre-wrap"}}>{i.text.slice(0,250)}{i.text.length>250?"…":""}</span><span className="small muted">{i.hasAudio?"Áudio anexado · ":""}{i.links?i.links+" possível(is) link(s) não verificado(s)":"Sem link identificado"}</span><button className="btn" disabled={busy} onClick={()=>open(i)}>Avaliar informação</button></article>)}
    <div style={{display:"flex",gap:8}}><button className="btn" disabled={busy||page<=1} onClick={()=>setPage(n=>n-1)}>Anterior</button><button className="btn" disabled={busy||page*20>=result.total} onClick={()=>setPage(n=>n+1)}>Próxima</button></div>
-   {selected&&<section className="panel" style={panel}>
+   {selected&&<section ref={reviewRef} className="panel" style={panel}>
     <strong>Avaliar: {selected.title}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:280,overflow:"auto"}}>{selected.text||"Captura de áudio; abra o cartão ou o histórico para ouvir."}</div>
     <button className="btn" disabled={busy} onClick={()=>go({module:"mapas",spaceId:selected.spaceId,cardId:selected.id})}>Abrir cartão original</button>
+    <details className="panel" style={{padding:10}}><summary>Triagem assistida pelo Núcleo (IA local)</summary>
+     <div style={{display:"grid",gap:8,marginTop:8}}>
+      <p className="small muted">A IA analisa somente o título e os primeiros 8.000 caracteres desta captura. Não acessa links, Signal, outros registros ou anexos. A sugestão não determina a veracidade.</p>
+      <button className="btn" disabled={busy} onClick={()=>void loadModels()}>Detectar modelos locais</button>
+      {models.length>0&&<label>Modelo conversacional<select className="input" disabled={busy} value={aiModel} onChange={e=>{setAiModel(e.target.value);setConsent(false);setAnalysis(null);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>}
+      {!selected.text.trim()&&<p className="small muted">Escreva uma nota ou transcreva o áudio e cole o texto antes de analisar.</p>}
+      <label><input type="checkbox" checked={consent} disabled={busy||!selected.text.trim()} onChange={e=>setConsent(e.target.checked)}/> Autorizo analisar esta captura no Ollama local, sem nuvem.</label>
+      <button className="btn btn-accent" disabled={busy||!consent||!aiModel||!selected.text.trim()} onClick={()=>void analyze()}>Analisar informação</button>
+      {analysis&&<><strong>Sugestão do Núcleo · {analysis.model}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{analysis.text}</div><p className="small muted">{analysis.inputTruncated?"Texto de origem parcial. ":""}{analysis.truncated?"Resposta truncada. ":""}Nenhuma fonte externa verificada. {analysis.duplicates.count?analysis.duplicates.count+" outra(s) captura(s) com texto equivalente após normalizar espaços; IDs: "+analysis.duplicates.ids.join(", "):"Nenhuma cópia textual equivalente detectada."} Áudios não comparados.</p><button className="btn" disabled={busy||note.length+analysis.model.length+85>=2000} onClick={addAnalysisNote}>Acrescentar sugestão à minha avaliação (até 2.000 caracteres)</button></>}
+     </div>
+    </details>
     <label>Decisão<select className="input" disabled={busy} value={state} onChange={e=>setState(e.target.value as HubState)}>{(["pendente","estudar","guardar","arquivado"] as HubState[]).map(k=><option key={k} value={k}>{hubLabels[k]}</option>)}</select></label>
     <label>Assunto livre<input className="input" maxLength={100} disabled={busy} value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Ex.: estudo, produto, pesquisa"/></label>
     <label>Minha avaliação<textarea className="input" rows={3} maxLength={2000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)} placeholder="Por que vale a pena? Fonte confiável? O que verificar?"/></label>

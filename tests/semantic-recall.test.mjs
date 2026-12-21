@@ -416,3 +416,39 @@ test("Hub de captura: entrada antiga e nova, avaliação, encaminhamento sem per
   assert.ok(recalled.items.some(r=>r.cardId===item.id));
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Triagem IA consultiva do hub: consentimento, fonte única, duplicatas locais, não gravação e revalidação",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-ai-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],mutate;
+ const ollama={chat:async input=>{seen.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Sugestão fictícia: verificar a fonte.",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const add=text=>req("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text},201);
+  const a=await add("Tema fictício https://example.invalid/info");
+  const dup=await add("Tema   fictício https://example.invalid/info");
+  await add("Conteúdo privado não selecionado");
+  const item=(await req("/api/capture-hub/list",{state:"todos"})).items.find(c=>c.id===a.card.id);
+  const b={id:item.id,digest:item.digest,model:"chat:local",confirmed:true,localOnlyConfirmed:true};
+  await req("/api/capture-hub/analyze",{...b,confirmed:false},400);
+  await req("/api/capture-hub/analyze",{...b,localOnlyConfirmed:false},400);
+  await req("/api/capture-hub/analyze",{...b,text:"forjado"},400);
+  await req("/api/capture-hub/analyze",{...b,digest:"f".repeat(64)},409);
+  assert.equal(seen.length,0);
+  const answer=await req("/api/capture-hub/analyze",b);
+  assert.equal(answer.externalVerified,false);assert.equal(answer.duplicates.count,1);assert.deepEqual(answer.duplicates.ids,[dup.card.id]);
+  assert.equal(seen.length,1);assert.equal(seen[0].references.length,1);assert.equal(seen[0].references[0].excerpt,a.card.body);
+  assert.doesNotMatch(JSON.stringify(seen[0]),/Conteúdo privado não selecionado|Tema   fictício/);
+  assert.match(seen[0].prompt,/não afirme ter pesquisado/);
+  const current=await req("/api/cards/"+a.card.id);assert.equal(current.data.captureHub,undefined);
+  assert.equal((await req("/api/capture-hub/list",{state:"pendente"})).total,3);
+  mutate=()=>req("/api/cards/"+a.card.id,{body:"Captura alterada"},200,"PATCH");
+  await req("/api/capture-hub/analyze",b,409);
+  await req("/api/capture-hub/analyze",b,409);
+  assert.equal(seen.length,2);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

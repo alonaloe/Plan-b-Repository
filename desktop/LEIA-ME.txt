@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 44 (CAPTURE-HUB-001)
+PLAN-B DESKTOP 2.1 — ALPHA 45 (HUB-ANALYSIS-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -142,3 +142,5 @@ ALPHA 42: depois da resposta semântica, salve explicitamente a consulta no arqu
 ALPHA 43: carregue consultas semânticas recentes na Memória pessoal, selecione uma, revise a prévia, escolha um modelo conversacional e confirme Continuar conversa. Não exige embeddings. Salve a continuação explicitamente; o novo arquivo referencia o anterior sem copiá-lo integralmente.
 
 ALPHA 44: Captura rápida > Hub de informações. Guarde texto, link ou áudio sem precisar decidir a categoria. Revise a entrada, marque estudar/guardar/arquivar, escreva assunto e avaliação, encaminhe opcionalmente para mapa existente. O mesmo cartão e seus anexos permanecem no hub e na memória. Arquivar não exclui; links não são abertos/verificados.
+
+ALPHA 45: no Hub, Avaliar informação > Triagem assistida pelo Núcleo. Detecte modelos locais, confirme envio de uma captura ao Ollama e analise. Sugestões consultivas, questões para verificar, possível tema e reflexão; cópias textuais indicadas localmente. Acrescente o que desejar à avaliação, edite e salve. Nenhum link é consultado ou arquivo enviado sem ação.

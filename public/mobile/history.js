@@ -62,3 +62,26 @@ export async function removeConfirmed(storage,instance){
  const turns=v.turns.filter((_,i)=>!v.receipts.includes(digests[i]));
  return write(storage,instance,{...v,turns,receipts:[]});
 }
+
+export async function textDigest(text,subtle=globalThis.crypto.subtle){
+ const bytes=await subtle.digest("SHA-256",new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+}
+export function decodeArchivedTurn(record){
+ if(record?.source!=="Plan-B celular (histórico informado)"||typeof record.text!=="string")return null;
+ try{const a=JSON.parse(record.text),turn={at:a.data,model:a.modelo,question:a.pergunta,text:a.resposta,sources:a.fontes};
+ if(!valid(turn)||!turn.model.trim()||!turn.question.trim()||!turn.text.trim()||!Number.isFinite(Date.parse(turn.at))||archiveText(turn)!==record.text)return null;return turn;
+ }catch{return null;}
+}
+export async function restoreArchivedTurn(storage,instance,record){
+ const turn=decodeArchivedTurn(record);
+ if(!turn||record.instance!==instance||await turnDigest(turn)!==record.digest)throw Error("Diálogo não corresponde ao arquivo confirmado.");
+ const v=readHistory(storage,instance);if(!v.enabled)throw Error("Ative primeiro o histórico local.");
+ const digests=await Promise.all(v.turns.map(t=>turnDigest(t)));
+ if(JSON.stringify(readHistory(storage,instance))!==JSON.stringify(v))throw Error("Histórico mudou; tente novamente.");
+ const duplicate=digests.includes(record.digest);
+ if(!duplicate&&v.turns.length>=MAX_TURNS)throw Error("Histórico cheio; libere espaço antes de recuperar.");
+ const turns=duplicate?v.turns:[...v.turns,turn];
+ // Restoring a confirmed copy does not queue another upload.
+ const receipts=[...new Set([...v.receipts,record.digest])].filter(x=>x===record.digest||digests.includes(x));
+ return write(storage,instance,{...v,turns,receipts});
+}

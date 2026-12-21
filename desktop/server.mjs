@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.29";
+const VERSION = "2.1-desktop-alpha.30";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -450,8 +450,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair"){
-          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
-          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false));
+          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false));
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");

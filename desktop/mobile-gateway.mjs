@@ -10,7 +10,7 @@ const token=()=>randomBytes(32).toString("base64url");
 const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const equalHash=(a,b)=>same(hash(a),b);
 const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",webmanifest:"application/manifest+json",png:"image/png"};
-const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
+const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
 export function validateMobileOrigin(raw){
  if(raw==="")return null;
  if(typeof raw!=="string"||raw.length>250)fail(400,"Informe a URL HTTPS privada do Tailscale");

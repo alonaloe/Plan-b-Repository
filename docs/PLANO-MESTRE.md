@@ -145,3 +145,6 @@ Triagem assistida por Ollama local, uma captura explicitamente autorizada; resum
 
 ## HUB-IMPORT-001 — Alpha 46
 Entrada voluntária em lote de texto colado ou TXT/JSON genérico, prévia e seleção de até 100 entradas, origem, transação e deduplicação idempotente. Mantém o Hub e a memória existentes. Ver HUB-IMPORT-001.md.
+
+## HUB-TRIAGE-BATCH-001 — Alpha 47
+Fila voluntária de até vinte capturas por página, inferência local sequencial, progresso e cancelamento, falhas independentes, sugestões consultivas e relações lexicais com outros registros. Revisão explícita com digest; originais preservados. Resultados temporários, sem execução automática em segundo plano. Ver HUB-TRIAGE-BATCH-001.md e CC-17.

@@ -146,3 +146,12 @@ ALPHA 44: Captura rápida > Hub de informações. Guarde texto, link ou áudio s
 ALPHA 45: no Hub, Avaliar informação > Triagem assistida pelo Núcleo. Detecte modelos locais, confirme envio de uma captura ao Ollama e analise. Sugestões consultivas, questões para verificar, possível tema e reflexão; cópias textuais indicadas localmente. Acrescente o que desejar à avaliação, edite e salve. Nenhum link é consultado ou arquivo enviado sem ação.
 
 ALPHA 46: Captura rápida > Importar informações em lote. Cole texto ou selecione TXT/JSON UTF-8, informe origem, escolha linhas/blocos/lista JSON de strings, revise a prévia, marque e confirme. Até 100 entradas/512 KiB por lote, 8.000 caracteres por entrada. Textos idênticos já existentes são ignorados, nenhum original alterado.
+
+ALPHA 47 — TRIAGEM EM LOTE
+Em Captura rápida > Hub de informações, marque os textos da página, detecte
+o modelo Ollama local e confirme a análise. O Plan-B processa uma captura
+por vez (até vinte), mostra progresso, erros e sugestões. Cancelar preserva
+as sugestões concluídas nesta página. Revise cada sugestão antes de salvar.
+Relações por palavras em comum são locais, não são verificação factual nem
+comparação semântica. O modelo não recebe outras capturas. As sugestões
+são temporárias e não modificam os originais automaticamente.

@@ -493,3 +493,40 @@ test("Importação em lote do hub: prévia, origem, seleção, duplicatas, idemp
   assert.equal((await req("/api/capture-hub/list",{query:"Ignorar"})).total,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Triagem em lote: fila HTTP sequencial, falha isolada, relações lexicais, original preservado",async()=>{
+ const {randomUUID}=await import("node:crypto"),{runHubTriage}=await import("../src/modules/hub-triage.ts");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-triage-batch-")),distDir=join(root,"dist");let run,inFlight=0,max=0;
+ const seen=[],ollama={chat:async input=>{inFlight++;max=Math.max(max,inFlight);seen.push(input);try{await new Promise(r=>setTimeout(r,10));return {model:input.model,text:"Sugestão fictícia",truncated:false};}finally{inFlight--;}}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,ollama});
+  const req=async(path,b,method="POST",signal)=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b),signal});const data=await r.json();if(!r.ok)throw Error(data.error);return data;};
+  const add=text=>req("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text});
+  const a=await add("Pesquisa de telescópios astronômicos ópticos");
+  const related=await add("Telescópios astronômicos para observação lunar");
+  const stale=await add("Registro desatualizado fictício");
+  const unrelated=await add("Receita culinária fictícia");
+  const listing=await req("/api/capture-hub/list",{state:"todos"});
+  const target=id=>{const {digest}=listing.items.find(c=>c.id===id);return {id,digest};};
+  await req("/api/cards/"+stale.card.id,{body:"Novo texto"},"PATCH");
+  const request=(t,signal)=>req("/api/capture-hub/analyze",{...t,model:"chat:local",confirmed:true,localOnlyConfirmed:true},"POST",signal);
+  const results=[];await runHubTriage([target(a.card.id),target(stale.card.id),target(unrelated.card.id)],request,new AbortController().signal,x=>results.push(x));
+  assert.deepEqual(results.map(x=>x.status),["done","error","done"]);assert.equal(max,1);assert.equal(seen.length,2);
+  assert.equal(results[0].answer.related.method,"lexical");
+  assert.ok(results[0].answer.related.items.some(x=>x.id===related.card.id));
+  assert.ok(!results[0].answer.related.items.some(x=>x.id===unrelated.card.id));
+  assert.doesNotMatch(JSON.stringify(seen[0]),/observação lunar|Receita culinária/);
+  const saved=await req("/api/cards/"+a.card.id,undefined,"GET");assert.equal(saved.body,a.card.body);assert.equal(saved.data.captureHub,undefined);
+  assert.equal((await req("/api/capture-hub/list",{})).total,4);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Fila da triagem: cancelamento preserva conclusões e impede novas solicitações",async()=>{
+ const {runHubTriage}=await import("../src/modules/hub-triage.ts");
+ const c=new AbortController(),calls=[],results=[],targets=[1,2,3].map(id=>({id,digest:"x"}));
+ await runHubTriage(targets,async(t,signal)=>{calls.push(t.id);if(t.id===2)c.abort();assert.equal(signal,c.signal);return t.id;},c.signal,r=>results.push(r));
+ assert.deepEqual(calls,[1,2]);assert.deepEqual(results.map(r=>r.id),[1]);
+ await assert.rejects(()=>runHubTriage([targets[0],targets[0]],async()=>0,new AbortController().signal,()=>{}),/distintas/);
+ await assert.rejects(()=>runHubTriage(Array.from({length:21},(_,i)=>({id:i+1,digest:"x"})),async()=>0,new AbortController().signal,()=>{}),/20/);
+});

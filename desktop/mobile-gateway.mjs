@@ -115,8 +115,10 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
     }
     if(u.pathname==="/memory-search"){
      if(!device.memoryAllowed||!searchMemory)fail(403,"Acesso à memória não autorizado");
-     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["query","instance"].includes(k))||b.instance!==store.meta("instance")||typeof b.query!=="string"||b.query.trim().length<2||b.query.length>200)fail(400,"Pesquisa inválida ou computador diferente");
-     const items=searchMemory(b.query.trim());device.lastContact=new Date(clock()).toISOString();
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["query","instance","includeArchives"].includes(k))||b.instance!==store.meta("instance")||typeof b.query!=="string"||b.query.trim().length<2||b.query.length>200)fail(400,"Pesquisa inválida ou computador diferente");
+     if(b.includeArchives!==undefined&&typeof b.includeArchives!=="boolean")fail(400,"Filtro de conversas inválido");
+     if(b.includeArchives&&!device.archiveReadAllowed)fail(403,"Leitura de conversas não autorizada");
+     const items=searchMemory(b.query.trim(),b.includeArchives===true);device.lastContact=new Date(clock()).toISOString();
      return json(res,{instance:store.meta("instance"),items});
     }
     if(u.pathname==="/transcribe"){
@@ -141,8 +143,10 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      const withMemory=u.pathname==="/memory-chat";
      if(withMemory&&!device.memoryAllowed)fail(403,"Acesso à memória não autorizado");
      if(!device.chatModel||!chat)fail(403,"Este dispositivo tem permissão somente de captura");
-     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!(withMemory?["prompt","instance","query","refs","history"]:["prompt","instance","history"]).includes(k))||b.instance!==store.meta("instance")||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>4000)fail(400,"Pergunta inválida ou computador diferente");
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!(withMemory?["prompt","instance","query","refs","history","includeArchives"]:["prompt","instance","history"]).includes(k))||b.instance!==store.meta("instance")||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>4000)fail(400,"Pergunta inválida ou computador diferente");
      if(withMemory&&(typeof b.query!=="string"||b.query.trim().length<2||b.query.length>200||!Array.isArray(b.refs)||b.refs.length<1||b.refs.length>5))fail(400,"Selecione de uma a cinco fontes");
+     if(withMemory&&b.includeArchives!==undefined&&typeof b.includeArchives!=="boolean")fail(400,"Filtro de conversas inválido");
+     if(withMemory&&(b.includeArchives||b.refs.some(r=>r&&Object.hasOwn(r,"archiveId")))&&!device.archiveReadAllowed)fail(403,"Leitura de conversas não autorizada");
      if(b.history!==undefined&&(!Array.isArray(b.history)||b.history.length>3||b.history.some(t=>!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).length!==2||typeof t.question!=="string"||typeof t.answer!=="string"||t.question.length>1000||t.answer.length>1000)))fail(400,"Histórico de conversa inválido");
      device.chatRequests=device.chatRequests.filter(t=>t>now-60000);
      if(device.chatRequests.length>=5||device.chatController)fail(429,"Aguarde antes de consultar novamente");
@@ -150,7 +154,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      const ctl=new AbortController();device.chatController=ctl;
      const cancel=()=>{if(!res.writableEnded)ctl.abort();};res.once("close",cancel);
      try{
-      const answer=await chat({model:device.chatModel,prompt:b.prompt.trim(),...(b.history?.length?{history:b.history}:{}),...(withMemory?{memory:{query:b.query.trim(),refs:b.refs}}:{})},ctl.signal);
+      const answer=await chat({model:device.chatModel,prompt:b.prompt.trim(),...(b.history?.length?{history:b.history}:{}),...(withMemory?{memory:{query:b.query.trim(),refs:b.refs,includeArchives:b.includeArchives===true}}:{})},ctl.signal);
       if(res.destroyed)return;
       if(ctl.signal.aborted||devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
       if(answer?.model!==device.chatModel||typeof answer.text!=="string"||!answer.text.trim()||answer.text.length>20000)fail(503,"Resposta local inválida");

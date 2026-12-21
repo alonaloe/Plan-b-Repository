@@ -97,3 +97,6 @@ Arquivo de diálogos completo na Memória central do PC, opt-in separado, lotes 
 
 ## MOBILE-READ-001 — Alpha 30
 Pesquisa e abertura integral de conversas centrais no celular com autorização própria no pareamento, referências por aparelho e digest. Recuperação explícita de diálogos móveis no histórico local, sem novo upload. Ver MOBILE-READ-001.md.
+
+## UNIFIED-MEMORY-001 — Alpha 31
+Memória pessoal unificada: busca literal opcional em arquivos de conversas, cartões e transcrições; referências distintas e consulta local com até cinco trechos escolhidos, incluindo no celular com dupla autorização. Nenhum vínculo ou tarefa é criado automaticamente. Ver UNIFIED-MEMORY-001.md.

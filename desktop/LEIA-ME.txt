@@ -164,3 +164,11 @@ As fontes alteradas não podem receber sugestões antigas. Falhas podem
 ser recolocadas na fila. Excluir fila salva preserva os cartões e
 avaliações já registrados; não exclui cópias de backup anteriores.
 Há uma fila por banco. A execução nunca reinicia automaticamente.
+
+ALPHA 49 — TRABALHOS DO NÚCLEO NA CENTRAL
+Na Central do Desktop, veja o progresso da fila, as sugestões para revisar
+e se a IA ou a transcrição local estão ocupadas. Confirme Retomar fila
+para processar os itens restantes. Pause a execução iniciada nesta tela;
+sair da Central solicita cancelamento. O progresso confirmado permanece.
+Abra a fila no Hub para rever sugestões e recolocar falhas. A Central
+mostra apenas contadores e estado, não o conteúdo das suas capturas.

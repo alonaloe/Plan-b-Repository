@@ -151,3 +151,6 @@ Fila voluntária de até vinte capturas por página, inferência local sequencia
 
 ## HUB-TRIAGE-RESUME-001 — Alpha 48
 Fila consultiva persistente em SQLite, uma por banco, com revisão otimista, pontos por item, cancelamento e retomada voluntária após reinício. Erros repetíveis e fontes obsoletas bloqueadas; exclusão explícita da fila sem excluir cartões. Sem disparo em segundo plano. Ver HUB-TRIAGE-RESUME-001.md e CC-17.
+
+## CENTRAL-TRIAGE-001 — Alpha 49
+Painel Desktop de trabalhos do Núcleo, resumo privado da fila, ocupação IA/voz, Autopilot e retomada/pausa explícitas pelo mesmo executor do Hub. Navegação direta à fila para revisão, sem novo banco ou cópia das sugestões. Ver CENTRAL-TRIAGE-001.md, CC-04 e CC-17.

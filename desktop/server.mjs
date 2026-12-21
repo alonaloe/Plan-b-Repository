@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.48";
+const VERSION = "2.1-desktop-alpha.49";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -431,6 +431,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const organizer=createCaptureOrganizer(s,voice);
   const captureHub=createCaptureHub(s);
   const hubQueue=createHubTriageQueue(s,captureHub);
+  let hubStepRunning=false;
   const semanticCache=createSemanticCache(s.db);
   const semanticEvidence=createSemanticEvidence(s);
   const semanticArchive=createSemanticArchive(s,semanticEvidence);
@@ -525,6 +526,11 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Somente pesquisa de memória local");
         return json(res,searchPersonalMemory(s,await jsonBody(req)));
       }
+      if(kind==="desktop-work"){
+        if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");
+        const a=autopilot.status();
+        return json(res,{queue:hubQueue.summary(),triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+      }
       if(kind==="capture-hub"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação do hub inválida");
         const b=await jsonBody(req);
@@ -534,22 +540,23 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="review")return json(res,captureHub.review(b));
         if(parts[2]==="item")return json(res,captureHub.item(b));
         if(parts[2]==="queue-status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,{queue:hubQueue.view()});}
-        if(["queue-create","queue-clear","queue-retry","queue-step"].includes(parts[2])){
+        if(["queue-create","queue-clear","queue-retry","queue-step","queue-step-summary"].includes(parts[2])){
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
           if(parts[2]==="queue-create"){if(!modelName(b?.model))fail(400,"Selecione um modelo local");return json(res,{queue:hubQueue.create(b)},201);}
           if(parts[2]==="queue-clear")return json(res,{queue:hubQueue.clear(b)});
           if(parts[2]==="queue-retry")return json(res,{queue:hubQueue.retry(b)});
           if(typeof ollama.chat!=="function")fail(503,"Modelo conversacional indisponível");
           const job=hubQueue.prepare(b);
-          aiRunning=true;const controller=new AbortController();
+          hubStepRunning=true;aiRunning=true;const controller=new AbortController();
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
             let result;
             try{const answer=await analyzeHub(job.request,controller.signal);result={status:"done",answer};}
             catch(e){result={status:"error",message:"Não foi possível analisar com o modelo local. Verifique o Ollama e repita a falha."};}
             if(controller.signal.aborted||res.destroyed)return;
-            return json(res,{queue:hubQueue.finish(job.queue,job.target,result)});
-          }finally{res.off("close",cancel);aiRunning=false;}
+            const queue=hubQueue.finish(job.queue,job.target,result);
+            return json(res,{queue:parts[2]==="queue-step-summary"?hubQueue.summary():queue});
+          }finally{res.off("close",cancel);hubStepRunning=false;aiRunning=false;}
         }
         if(parts[2]==="analyze"){
           if(!modelName(b?.model))fail(400,"Selecione um modelo local");

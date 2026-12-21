@@ -584,11 +584,48 @@ test("Fila persistente: conexão cancelada não grava resposta e permite retomar
   const {items}=await (await post("/api/capture-hub/list",{})).json();
   const {queue:q}=await (await post("/api/capture-hub/queue-create",{targets:items.map(({id,digest})=>({id,digest})),model:"chat:local",confirmed:true,localOnlyConfirmed:true})).json();
   const body={id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true},controller=new AbortController();
-  const request=post("/api/capture-hub/queue-step",body,controller.signal);const rejection=assert.rejects(request);
+  const request=post("/api/capture-hub/queue-step-summary",body,controller.signal);const rejection=assert.rejects(request);
   await started;assert.equal((await post("/api/capture-hub/queue-step",body)).status,409);
   assert.equal((await post("/api/capture-hub/queue-clear",{id:q.id,revision:q.revision,confirmed:true})).status,409);
   controller.abort();await rejection;let timeout;try{await Promise.race([cancelSeen,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("Cancelamento não chegou ao servidor")),3000);})]);}finally{clearTimeout(timeout);}release();
   let result;for(let i=0;i<50;i++){result=await post("/api/capture-hub/queue-step",body);if(result.status===200)break;assert.equal(result.status,409);await new Promise(r=>setTimeout(r,10));}
   assert.equal(result.status,200);const resumed=(await result.json()).queue;assert.equal(resumed.revision,1);assert.equal(resumed.items[0].status,"done");assert.equal(calls,2);
+ }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Central: resumo privado de trabalhos, processamento compartilhado, revisão e estado em tempo real",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-central-queue-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,entered,release;const started=new Promise(r=>entered=r),gate=new Promise(r=>release=r);let calls=0;
+ const ollama={chat:async input=>{calls++;if(calls===1){entered();await gate;}return {model:input.model,text:"Sugestão privada fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());assert.equal(r.headers.get("cache-control"),"no-store");return r.json();};
+  const work=()=>req("/api/desktop-work");
+  const empty=await work();assert.equal(empty.queue,null);assert.equal(empty.triageActive,false);assert.equal(empty.localAiBusy,false);assert.equal(empty.autopilot.enabled,false);
+  await req("/api/desktop-work?x=1",undefined,405);
+  await req("/api/desktop-work",{},405);
+  assert.equal((await fetch(run.url+"/api/desktop-work",{headers:{origin:"https://example.invalid"}})).status,403);
+  const add=async text=>(await req("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text},201)).card;
+  const a=await add("Texto privado fictício A"),b=await add("Texto privado fictício B");
+  const {items}=await req("/api/capture-hub/list",{state:"todos"});const targets=[a,b].map(x=>{const {id,digest}=items.find(i=>i.id===x.id);return {id,digest};});
+  const {queue:q}=await req("/api/capture-hub/queue-create",{targets,model:"chat:local",confirmed:true,localOnlyConfirmed:true},201);
+  const initial=await work();assert.equal(initial.queue.pending,2);assert.equal(initial.queue.total,2);assert.equal(initial.queue.reviewable,0);
+  assert.doesNotMatch(JSON.stringify(initial),/Texto privado|digest|items|answer/);
+  const body={id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true};
+  await req("/api/capture-hub/queue-step-summary",{...body,confirmed:false},400);
+  const step=req("/api/capture-hub/queue-step-summary",body);
+  await started;const busy=await work();assert.equal(busy.triageActive,true);assert.equal(busy.localAiBusy,true);
+  await req("/api/capture-hub/queue-step",body,409);
+  release();const completed=await step;assert.equal(completed.queue.done,1);assert.equal(completed.queue.pending,1);
+  assert.doesNotMatch(JSON.stringify(completed),/Sugestão privada|Texto privado|digest|items/);
+  const after=await work();assert.equal(after.triageActive,false);assert.equal(after.queue.reviewable,1);
+  const full=await req("/api/capture-hub/queue-status",{});assert.equal(full.queue.items[0].answer.text,"Sugestão privada fictícia");
+  await req("/api/capture-hub/queue-step-summary",body,409);
+  await req("/api/cards/"+a.id,{body:"Editado"},200,"PATCH");const stale=await work();assert.equal(stale.queue.outdated,1);assert.equal(stale.queue.reviewable,0);
+  q.revision=after.queue.revision;const done=await req("/api/capture-hub/queue-step-summary",{...body,revision:q.revision});assert.equal(done.queue.pending,0);assert.equal(done.queue.done,2);
+  assert.equal(calls,2);assert.equal((await req("/api/cards/"+b.id)).data.captureHub,undefined);
+  await run.close();run=await start();const reopened=await work();assert.equal(reopened.queue.done,2);assert.equal(reopened.queue.reviewable,1);assert.equal(reopened.triageActive,false);
  }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
 });

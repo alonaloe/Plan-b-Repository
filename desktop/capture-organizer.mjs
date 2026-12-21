@@ -154,8 +154,19 @@ export function createHubTriageQueue(store,hub){
  const key="hubTriageQueueV1",read=()=>store.meta(key)??null;
  const write=q=>store.setMeta(key,q);
  const validBody=(b,keys)=>b&&typeof b==="object"&&!Array.isArray(b)&&Object.keys(b).sort().join(",")===keys;
- const fresh=i=>{try{hub.item({id:i.id,digest:i.digest});return true;}catch{return false;}};
+ const fresh=i=>{const card=store.get("cards",i.id);return !!card?.data?.quickCapture&&hubDigest(card)===i.digest;};
  const view=()=>{const q=read();return q?{...q,items:q.items.map(i=>({...i,fresh:fresh(i)}))}:null;};
+ function summary(){
+  const q=read();if(!q)return null;
+  const counts={pending:0,done:0,error:0,stale:0,reviewable:0,retryable:0,outdated:0};
+  for(const i of q.items){
+   counts[i.status]++;const current=fresh(i);
+   if(!current||i.status==="stale")counts.outdated++;
+   if(current&&i.status==="done")counts.reviewable++;
+   if(current&&i.status==="error")counts.retryable++;
+  }
+  return {id:q.id,revision:q.revision,model:q.model,createdAt:q.createdAt,total:q.items.length,...counts};
+ }
  function create(b){
   if(!validBody(b,"confirmed,localOnlyConfirmed,model,targets")||b.confirmed!==true||b.localOnlyConfirmed!==true||!Array.isArray(b.targets)||b.targets.length<1||b.targets.length>20||new Set(b.targets.map(t=>t?.id)).size!==b.targets.length)fail(400,"Confirme até 20 capturas distintas");
   if(read())fail(409,"Já existe uma fila salva; exclua-a explicitamente antes de criar outra");
@@ -194,5 +205,5 @@ export function createHubTriageQueue(store,hub){
   if(!validBody(b,"confirmed,id,revision")||b.confirmed!==true)fail(400,"Confirme a exclusão das sugestões e da fila");
   requireQueue(b);write(null);return null;
  }
- return {view,create,prepare,finish,retry,clear};
+ return {view,summary,create,prepare,finish,retry,clear};
 }

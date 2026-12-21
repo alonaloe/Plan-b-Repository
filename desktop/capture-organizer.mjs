@@ -82,11 +82,11 @@ export function createCaptureHub(store){
   const needle=norm(query.trim());
   const results=captures.filter(c=>{
    const h=hubInfo(c);
-   return (state==="todos"||state===h.state)&&norm([c.title,c.body,c.data.quickCapture.category,h.topic,h.note,names.get(c.spaceId)].join(" ")).includes(needle);
+   return (state==="todos"||state===h.state)&&norm([c.title,c.body,c.data.quickCapture.category,c.data.captureImport?.origin??"",h.topic,h.note,names.get(c.spaceId)].join(" ")).includes(needle);
   });
   const items=results.slice((page-1)*20,page*20).map(c=>{
    const h=hubInfo(c),body=String(c.body??""),links=(body.match(/https?:\/\/[^\s<>"']+/gi)||[]).length;
-   return {id:c.id,title:c.title,text:body,createdAt:c.createdAt,spaceId:c.spaceId,spaceName:names.get(c.spaceId)??"",category:c.data.quickCapture.category,hasAudio:!!c.data.quickCapture.hasAudio,links,digest:hubDigest(c),...h};
+   return {id:c.id,title:c.title,text:body,createdAt:c.createdAt,spaceId:c.spaceId,spaceName:names.get(c.spaceId)??"",category:c.data.quickCapture.category,hasAudio:!!c.data.quickCapture.hasAudio,importOrigin:typeof c.data.captureImport?.origin==="string"?c.data.captureImport.origin:null,links,digest:hubDigest(c),...h};
   });
   return {counts,total:results.length,page,items,spaces};
  }

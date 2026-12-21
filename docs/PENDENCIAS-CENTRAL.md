@@ -1,5 +1,5 @@
 # Central de Comando — fila de pendências cumulativas
-Revisão Alpha 45, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
+Revisão Alpha 46, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
 
 | ID | Alpha de origem | Prioridade | Estado | Próximo passo / critério de saída |
 |---|---|---|---|---|
@@ -20,7 +20,7 @@ Revisão Alpha 45, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não repr
 | CC-15 | MEM-001/002 | P1 | parcial | Importação privado-local de exportações maiores, PDF/MD/TXT, anexos e origens, prévia de deduplicação; sem acesso automático a conversas privadas de outras contas. |
 | CC-16 | 8–43 | P0 | validação física pendente | Testar toda a sequência no Windows real e telefone, registrar modelo/pacote e resultados; distinguir teste automatizado de modelo e hardware reais. |
 | CC-17 | 44 | P1 | parcial | Hub de recepção e triagem: texto/link/áudio, estado e rota implementados. Alpha 45 adiciona triagem consultiva de uma captura e duplicatas textuais; falta análise em lote, evidências externas verificadas, duplicatas semânticas, anexos adicionais e importação voluntária. |
-| CC-18 | 45 | P2 | planejado | Importação voluntária do Signal e de outros dispositivos por compartilhamento, arquivo ou ponte privada; origem, seleção, prévia, deduplicação, privacidade, reversibilidade. Ver IMPORTACAO-DISPOSITIVOS.md. |
+| CC-18 | 45–46 | P2 | parcial | Alpha 46: importação manual de texto TXT/JSON, origem, seleção, prévia e deduplicação. Pendentes compartilhamento específico de dispositivos, anexos, reverter lote e mecanismo compatível com Signal sem acesso privado automático. Ver IMPORTACAO-DISPOSITIVOS.md. |
 
 ## Ordem recomendada
 1. Núcleo com memória e continuidade; índice e preferências locais.

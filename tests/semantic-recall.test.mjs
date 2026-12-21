@@ -452,3 +452,44 @@ test("Triagem IA consultiva do hub: consentimento, fonte única, duplicatas loca
   assert.equal(seen.length,2);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Importação em lote do hub: prévia, origem, seleção, duplicatas, idempotência e persistência",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-batch-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const old=await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Já existente"},201);
+  const input={origin:"Arquivo fictício",format:"blocks",raw:"Já existente\r\n\r\nPrimeiro texto\r\nsegunda linha\r\n\r\nOutro texto\r\n\r\nOutro texto\r\n\r\nIgnorar"};
+  const p=await req("/api/capture-hub/import-preview",input);
+  assert.equal(p.items.length,4);assert.equal(p.duplicatesInBatch,1);assert.equal(p.items[0].existingId,old.card.id);assert.equal(p.items[1].text,"Primeiro texto\r\nsegunda linha");
+  assert.equal((await req("/api/capture-hub/list",{})).total,1);
+  const b={...input,digest:p.digest,selected:[p.items[0].key,p.items[1].key,p.items[2].key],confirmed:true};
+  await req("/api/capture-hub/import",{...b,confirmed:false},400);
+  await req("/api/capture-hub/import",{...b,raw:input.raw+" alteração"},400);
+  await req("/api/capture-hub/import",{...b,selected:["f".repeat(64)]},400);
+  await req("/api/capture-hub/import-preview",{...input,raw:"x".repeat(8001)},400);
+  await req("/api/capture-hub/import-preview",{...input,format:"json",raw:'[{"text":"não aceito"}]'},400);
+  const concurrent=await req("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text:"Outro texto"},201);
+  const saved=await req("/api/capture-hub/import",b,201);
+  assert.equal(saved.imported,1);assert.equal(saved.duplicates,2);
+  assert.equal(saved.receipts[2].id,concurrent.card.id);
+  const retry=await req("/api/capture-hub/import",b);assert.equal(retry.imported,0);assert.equal(retry.duplicates,3);assert.deepEqual(retry.receipts.map(x=>x.id),saved.receipts.map(x=>x.id));
+  const row=await req("/api/cards/"+saved.receipts[1].id);
+  assert.equal(row.body,p.items[1].text);assert.equal(row.data.captureImport.origin,input.origin);assert.equal(row.data.quickCapture.category,"Outro");
+  assert.equal((await req("/api/cards/"+old.card.id)).data.captureImport,undefined);
+  const jsonInput={origin:"Segundo arquivo",format:"json",raw:JSON.stringify(["Registro de exemplo","Outro exemplo"])};
+  const jp=await req("/api/capture-hub/import-preview",jsonInput);
+  await req("/api/capture-hub/import",{...jsonInput,digest:jp.digest,selected:jp.items.map(i=>i.key),confirmed:true},201);
+  await run.close();run=await start();
+  const list=await req("/api/capture-hub/list",{state:"pendente",query:"Arquivo fictício"});
+  assert.equal(list.total,1);assert.equal(list.items[0].importOrigin,input.origin);
+  assert.equal((await req("/api/capture-hub/list",{state:"todos"})).total,5);
+  assert.equal((await req("/api/capture-hub/list",{query:"Ignorar"})).total,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

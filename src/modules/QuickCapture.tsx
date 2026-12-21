@@ -15,10 +15,55 @@ const max=5*1024*1024;
 const panel={padding:16,display:"grid",gap:12,minWidth:0} as const;
 const toBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onerror=()=>reject(Error("Não foi possível ler o áudio"));r.onload=()=>resolve(String(r.result).split(",")[1]);r.readAsDataURL(blob);});
 type HubState="pendente"|"estudar"|"guardar"|"arquivado";
-type HubItem={id:number;title:string;text:string;createdAt:string;spaceId:number;spaceName:string;category:string;hasAudio:boolean;links:number;digest:string;state:HubState;topic:string;note:string};
+type HubItem={id:number;title:string;text:string;createdAt:string;spaceId:number;spaceName:string;category:string;hasAudio:boolean;importOrigin:string|null;links:number;digest:string;state:HubState;topic:string;note:string};
 type HubAnalysis={id:number;digest:string;model:string;text:string;truncated:boolean;inputTruncated:boolean;duplicates:{count:number;ids:number[]};externalVerified:false};
 type HubResult={counts:Record<HubState|"todos",number>;total:number;page:number;items:HubItem[];spaces:{id:number;name:string}[]};
 const hubLabels={pendente:"A avaliar",estudar:"Estudar",guardar:"Guardar",arquivado:"Arquivado",todos:"Todos"};
+type BatchFormat="lines"|"blocks"|"json";
+type BatchPreview={digest:string;origin:string;duplicatesInBatch:number;items:{key:string;text:string;existingId:number|null}[]};
+function BatchImport({onImported}:{onImported:()=>void}){
+ const [origin,setOrigin]=useState(""),[format,setFormat]=useState<BatchFormat>("blocks"),[raw,setRaw]=useState(""),[preview,setPreview]=useState<BatchPreview|null>(null),[selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState("");
+ const lock=useRef(false);
+ function reset(){setPreview(null);setSelected([]);setMessage("");setError("");}
+ async function readFile(file:File){
+  if(lock.current)return;reset();if(file.size>512*1024){setError("Arquivo maior que 512 KiB.");return;}
+  lock.current=true;setBusy(true);
+  try{
+   const name=file.name.toLowerCase();if(!name.endsWith(".txt")&&!name.endsWith(".json"))throw Error("Escolha TXT ou JSON.");
+   const text=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());setRaw(text);setFormat(name.endsWith(".json")?"json":"blocks");
+   if(!origin.trim())setOrigin(Array.from(file.name).slice(0,80).join(""));
+  }catch(e){setError(e instanceof Error?e.message:"Não foi possível ler o arquivo UTF-8");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ async function prepare(){
+  if(lock.current||!origin.trim()||!raw.trim())return;lock.current=true;setBusy(true);reset();
+  try{const p=await api.post<BatchPreview>("/api/capture-hub/import-preview",{origin,format,raw});setPreview(p);setSelected(p.items.filter(i=>i.existingId===null).map(i=>i.key));}
+  catch(e){setError(e instanceof Error?e.message:"Prévia indisponível");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ async function commit(){
+  if(lock.current||!preview||!selected.length||!window.confirm("Importar os textos marcados para o Hub local? Textos idênticos já existentes serão ignorados. Nenhum arquivo original será alterado."))return;
+  lock.current=true;setBusy(true);setMessage("");setError("");
+  try{const r=await api.post<{imported:number;duplicates:number}>("/api/capture-hub/import",{origin,format,raw,digest:preview.digest,selected,confirmed:true});setMessage(r.imported+" novos registros · "+r.duplicates+" já existentes.");setPreview(null);setSelected([]);onImported();}
+  catch(e){setError(e instanceof Error?e.message:"Importação não concluída; você pode tentar novamente.");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ return <details className="panel" style={panel}>
+  <summary><strong>Importar informações em lote</strong></summary>
+  <p className="small muted">Cole textos ou carregue TXT/JSON UTF-8 de até 512 KiB. Até 100 entradas de 8.000 caracteres por lote. Nenhum aplicativo externo é acessado.</p>
+  <label>Origem (informada por você)<input className="input" value={origin} maxLength={120} disabled={busy} placeholder="Ex.: notas pessoais, exportação manual" onChange={e=>{reset();setOrigin(e.target.value);}}/></label>
+  <label>Arquivo opcional<input type="file" accept=".txt,.json,text/plain,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void readFile(f);e.target.value="";}}/></label>
+  <label>Separação<select className="input" value={format} disabled={busy} onChange={e=>{reset();setFormat(e.target.value as BatchFormat);}}><option value="blocks">Linha em branco entre registros</option><option value="lines">Um registro por linha</option><option value="json">JSON: lista de strings</option></select></label>
+  <textarea className="input" rows={5} value={raw} maxLength={512*1024} disabled={busy} placeholder="Cole as informações aqui" onChange={e=>{reset();setRaw(e.target.value);}}/>
+  <button className="btn" disabled={busy||!origin.trim()||!raw.trim()} onClick={()=>void prepare()}>Prévia e detecção de duplicatas</button>
+  {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}{busy&&<p role="status">Processando…</p>}
+  {preview&&<><p role="status">{preview.items.length} textos distintos · {preview.duplicatesInBatch} repetições no lote · {selected.length} selecionados</p>
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={busy} onClick={()=>setSelected(preview.items.filter(i=>i.existingId===null).map(i=>i.key))}>Marcar novos</button><button className="btn" disabled={busy} onClick={()=>setSelected([])}>Desmarcar todos</button></div>
+   <div style={{maxHeight:400,overflow:"auto",display:"grid",gap:8}}>{preview.items.map(i=><label key={i.key} className="panel" style={{padding:8,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}><input type="checkbox" checked={selected.includes(i.key)} disabled={busy||i.existingId!==null} onChange={e=>setSelected(v=>e.target.checked?[...v,i.key]:v.filter(k=>k!==i.key))}/> {i.existingId!==null?"Já existe #"+i.existingId+" — ":"Novo — "}{i.text}</label>)}</div>
+   <button className="btn btn-accent" disabled={busy||!selected.length} onClick={()=>void commit()}>Confirmar importação ({selected.length})</button>
+  </>}
+ </details>;
+}
 function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>void}){
  const {go}=useApp();
  const [filter,setFilter]=useState<HubState|"todos">("pendente"),[query,setQuery]=useState(""),[applied,setApplied]=useState(""),[page,setPage]=useState(1),[reload,setReload]=useState(0),[result,setResult]=useState<HubResult|null>(null),[selected,setSelected]=useState<HubItem|null>(null),[state,setState]=useState<HubState>("pendente"),[topic,setTopic]=useState(""),[note,setNote]=useState(""),[space,setSpace]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
@@ -74,7 +119,7 @@ function CaptureHub({refreshKey,onReviewed}:{refreshKey:number;onReviewed:()=>vo
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Processando…</p>}{busy&&analysisController.current&&<button className="btn" onClick={()=>analysisController.current?.abort()}>Cancelar análise</button>}
   {result&&<><p className="small muted">{result.total} registros · página {page} de {Math.max(1,Math.ceil(result.total/20))}</p>
    {!result.items.length&&<p>Nenhuma captura neste filtro.</p>}
-   {result.items.map(i=><article key={i.id} className="panel" style={{padding:10,display:"grid",gap:5,overflowWrap:"anywhere"}}><strong>{i.title}</strong><span className="small muted">{hubLabels[i.state]} · {i.topic||i.category} · {i.spaceName}</span><span style={{whiteSpace:"pre-wrap"}}>{i.text.slice(0,250)}{i.text.length>250?"…":""}</span><span className="small muted">{i.hasAudio?"Áudio anexado · ":""}{i.links?i.links+" possível(is) link(s) não verificado(s)":"Sem link identificado"}</span><button className="btn" disabled={busy} onClick={()=>open(i)}>Avaliar informação</button></article>)}
+   {result.items.map(i=><article key={i.id} className="panel" style={{padding:10,display:"grid",gap:5,overflowWrap:"anywhere"}}><strong>{i.title}</strong><span className="small muted">{hubLabels[i.state]} · {i.topic||i.category} · {i.spaceName}{i.importOrigin?" · Origem: "+i.importOrigin:""}</span><span style={{whiteSpace:"pre-wrap"}}>{i.text.slice(0,250)}{i.text.length>250?"…":""}</span><span className="small muted">{i.hasAudio?"Áudio anexado · ":""}{i.links?i.links+" possível(is) link(s) não verificado(s)":"Sem link identificado"}</span><button className="btn" disabled={busy} onClick={()=>open(i)}>Avaliar informação</button></article>)}
    <div style={{display:"flex",gap:8}}><button className="btn" disabled={busy||page<=1} onClick={()=>setPage(n=>n-1)}>Anterior</button><button className="btn" disabled={busy||page*20>=result.total} onClick={()=>setPage(n=>n+1)}>Próxima</button></div>
    {selected&&<section ref={reviewRef} className="panel" style={panel}>
     <strong>Avaliar: {selected.title}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:280,overflow:"auto"}}>{selected.text||"Captura de áudio; abra o cartão ou o histórico para ouvir."}</div>
@@ -137,6 +182,7 @@ export default function QuickCapture(){
  <p className="small muted">Até 3 minutos de gravação e 5 MiB por áudio. O áudio original é armazenado localmente. A transcrição opcional usa o motor local abaixo. Salve antes de fechar esta tela. Backup integral do Launcher inclui áudio; exportação JSON não.</p>
  {message&&<p role="status">{message}</p>}
  </section>
+ <BatchImport onImported={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>
  <CaptureHub refreshKey={hubRefresh} onReviewed={()=>{void refresh().catch(()=>{});bump();}}/>
  <PersonalRecall/>
  <VoicePanel audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>

@@ -19,7 +19,7 @@ function start(open=true){
   child(join(v.dir,"desktop","server.mjs"),open?["--open"]:[]);
 }
 function autoControl(){const v=activeVersion(root),file=join(v.dir,"desktop","autocontrol-cli.mjs");if(!existsSync(file))throw Error("AutoControl não disponível nesta versão");child(file);}
-function diagnostic(){const v=activeVersion(root);child(join(v.dir,"desktop","diagnostic.mjs"));}
+function diagnostic(args=[]){const v=activeVersion(root);child(join(v.dir,"desktop","diagnostic.mjs"),args);}
 function status(){
   const v=activeVersion(root);
   console.log("Plan-B:",v.manifest.version,"\nVersão:",v.manifest.id,"\nAnterior:",v.previous??"nenhuma","\nNode:",process.version,"\nDados:",dataDir,"\nBloqueio em uso:",existsSync(join(dataDir,".planb.lock"))?"sim":"não");
@@ -30,7 +30,7 @@ async function menu(){
   const rl=createInterface({input:stdin,output:stdout});
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;
@@ -52,6 +52,7 @@ async function menu(){
           else console.log("Cancelado.");
         }else if(choice==="8"){rl.pause();autoControl();rl.resume();}
         else if(choice==="9"){rl.pause();start(false);rl.resume();}
+        else if(choice==="10"){rl.pause();diagnostic(["--preparar-ia"]);rl.resume();}
         else console.log("Escolha inválida.");
       }catch(e){console.error("Falha:",e.message);rl.resume();}
     }
@@ -62,6 +63,8 @@ try{
  if(command==="start")start();
  else if(command==="serve")start(false);
  else if(command==="diagnostic")diagnostic();
+ else if(command==="setup-ai")diagnostic(["--preparar-ia"]);
+ else if(command==="setup-status")diagnostic(["--status-ia"]);
  else if(command==="autocontrol")autoControl();
  else if(command==="status")status();
  else if(command==="backup")console.log(createBackup(root));

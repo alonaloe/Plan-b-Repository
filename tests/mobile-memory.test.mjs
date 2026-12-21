@@ -41,7 +41,9 @@ test("Memória móvel: autorização separada, prévias limitadas, fontes escolh
   await mobile("/memory-chat",{...prompt,refs:[]},400,memory.token);
   await mobile("/memory-chat",{...prompt,refs:[{cardId,fileId,digest:"0".repeat(64)}]},409,memory.token);
   assert.equal(calls.length,0);
-  const answer=await mobile("/memory-chat",prompt,200,memory.token);
+  const history=[{question:"Ontem",answer:"Contexto anterior"}];
+  const answer=await mobile("/memory-chat",{...prompt,history},200,memory.token);
+  assert.deepEqual(calls[0].history,history);
   assert.equal(answer.sources.length,1);assert.equal(answer.sources[0].id,"M1");assert.equal(calls[0].references.length,1);
   assert.match(calls[0].references[0].excerpt,/aprovado/);assert.doesNotMatch(JSON.stringify(calls[0]),/segredo|Família/);
   await mobile("/chat",{instance:run.instance,prompt:"Sem memória"},200,memory.token);

@@ -10,7 +10,7 @@ const token=()=>randomBytes(32).toString("base64url");
 const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const equalHash=(a,b)=>same(hash(a),b);
 const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",webmanifest:"application/manifest+json",png:"image/png"};
-const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
+const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
 export function validateMobileOrigin(raw){
  if(raw==="")return null;
  if(typeof raw!=="string"||raw.length>250)fail(400,"Informe a URL HTTPS privada do Tailscale");
@@ -75,7 +75,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    if(device.requests.length>=30||inflight>=3)fail(429,"Aguarde antes de reenviar");
    device.requests.push(now);inflight++;
    try{
-    const b=await body(req,u.pathname==="/check"?1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?32768:8*1024*1024);
+    const b=await body(req,u.pathname==="/check"?1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?65536:8*1024*1024);
     if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
     if(u.pathname==="/check"){
      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");
@@ -110,15 +110,16 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      const withMemory=u.pathname==="/memory-chat";
      if(withMemory&&!device.memoryAllowed)fail(403,"Acesso à memória não autorizado");
      if(!device.chatModel||!chat)fail(403,"Este dispositivo tem permissão somente de captura");
-     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!(withMemory?["prompt","instance","query","refs"]:["prompt","instance"]).includes(k))||b.instance!==store.meta("instance")||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>4000)fail(400,"Pergunta inválida ou computador diferente");
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!(withMemory?["prompt","instance","query","refs","history"]:["prompt","instance","history"]).includes(k))||b.instance!==store.meta("instance")||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>4000)fail(400,"Pergunta inválida ou computador diferente");
      if(withMemory&&(typeof b.query!=="string"||b.query.trim().length<2||b.query.length>200||!Array.isArray(b.refs)||b.refs.length<1||b.refs.length>5))fail(400,"Selecione de uma a cinco fontes");
+     if(b.history!==undefined&&(!Array.isArray(b.history)||b.history.length>3||b.history.some(t=>!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).length!==2||typeof t.question!=="string"||typeof t.answer!=="string"||t.question.length>1000||t.answer.length>1000)))fail(400,"Histórico de conversa inválido");
      device.chatRequests=device.chatRequests.filter(t=>t>now-60000);
      if(device.chatRequests.length>=5||device.chatController)fail(429,"Aguarde antes de consultar novamente");
      device.chatRequests.push(now);
      const ctl=new AbortController();device.chatController=ctl;
      const cancel=()=>{if(!res.writableEnded)ctl.abort();};res.once("close",cancel);
      try{
-      const answer=await chat({model:device.chatModel,prompt:b.prompt.trim(),...(withMemory?{memory:{query:b.query.trim(),refs:b.refs}}:{})},ctl.signal);
+      const answer=await chat({model:device.chatModel,prompt:b.prompt.trim(),...(b.history?.length?{history:b.history}:{}),...(withMemory?{memory:{query:b.query.trim(),refs:b.refs}}:{})},ctl.signal);
       if(res.destroyed)return;
       if(ctl.signal.aborted||devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
       if(answer?.model!==device.chatModel||typeof answer.text!=="string"||!answer.text.trim()||answer.text.length>20000)fail(503,"Resposta local inválida");

@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 13 (MAMON-002)
+PLAN-B DESKTOP 2.1 — ALPHA 28 (MOBILE-HISTORY-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -103,3 +103,6 @@ Na Ponte celular, escolha um modelo local e marque "Permitir transcrição de pe
 
 ALPHA 27 — OUVIR A RESPOSTA NO CELULAR
 Depois de receber uma resposta do PC, escolha uma voz local do dispositivo, velocidade 0,75x/1x/1,25x e toque Ouvir. Controles de pausa/retomada e parar. A interface aceita somente vozes que o navegador declara localService=true; sem uma voz local, exibe texto e orientação, sem recorrer a uma voz de nuvem. Preferência inicial por português do Brasil. A leitura usa a síntese do próprio aparelho e não precisa estar conectada ao PC depois que a resposta foi recebida na página. Não gera arquivo nem salva áudio automaticamente; não inicia leitura sozinho. Interrompe ao iniciar outra consulta, gravar/transcrever, sair da página ou remover vínculo. Capacidade e controles dependem do navegador, voz instalada e sistema. Testes com simulador de síntese; áudio físico pendente.
+
+ALPHA 28 — CONTINUAR CONVERSA NO CELULAR
+Na interface móvel vinculada, marque Guardar novos diálogos neste aparelho. Até 30 por instalação; exporte e limpe quando cheio. Reabra diálogos e ouça respostas mesmo sem consulta nova. Para continuar o contexto, marque antes de cada consulta: últimos três diálogos do mesmo modelo, primeiros 1.000 caracteres de cada pergunta/resposta. O histórico é local ao navegador e não é criptografado pelo Plan-B; desmarcar não apaga os anteriores. Use apenas aparelho de confiança. Apagar todos os históricos remove somente os históricos locais, não as capturas nem notas já enviadas ao PC. Use Levar pergunta e resposta para captura e confirme Guardar no aparelho para arquivar no PC. Sem sincronização automática; não inclui transcrição/IA no celular sem o PC.

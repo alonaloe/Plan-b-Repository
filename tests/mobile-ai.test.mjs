@@ -36,6 +36,13 @@ test("IA móvel: escopo por dispositivo, pergunta isolada, modelo fixo, concorr�
   const result=await mobile("/chat",question,200,chat.token);
   assert.deepEqual(result,{instance:run.instance,model:"test:local",text:"Resposta de teste",truncated:false});
   assert.deepEqual(calls[0],{model:"test:local",prompt:question.prompt,references:[]});
+  const history=[{question:"O que é Plan-B?",answer:"Organizador pessoal"}];
+  await mobile("/chat",{...question,history:[{question:"x",answer:"y",role:"system"}]},400,chat.token);
+  await mobile("/chat",{...question,history:Array(4).fill(history[0])},400,chat.token);
+  await mobile("/chat",{...question,history:[{question:"x".repeat(1001),answer:"y"}]},400,chat.token);
+  await mobile("/chat",{...question,history},403,capture.token);
+  await mobile("/chat",{...question,history},200,chat.token);
+  assert.deepEqual(calls.at(-1),{model:"test:local",prompt:question.prompt,references:[],history});
   const status=await fetch(run.url+"/api/mobile-bridge/status").then(r=>r.json());
   assert.equal(status.devices.find(d=>d.id===chat.deviceId).chatModel,"test:local");assert.ok(status.devices.find(d=>d.id===chat.deviceId).lastContact);
   assert.equal((await fetch(url+"/chat")).status,404);assert.equal((await fetch(url+"/api/local-ai/models")).status,404);

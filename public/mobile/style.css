@@ -8,3 +8,5 @@
 #voicePanel{display:grid;gap:9px;padding:12px;border:1px solid #54483a;border-radius:10px}
 
 #speechPanel{display:grid;gap:8px;padding:12px;border:1px solid #54483a;border-radius:10px}#speechPanel h3{margin:0;font-size:17px}.speech-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.speech-controls button{padding:9px 5px}
+
+#chatHistoryPanel{display:grid;gap:9px;padding:12px;border:1px solid #54483a;border-radius:10px}#chatHistoryPanel h3{margin:0;font-size:17px}.history-option{display:flex;align-items:center;gap:8px}.history-option input{width:auto;flex:none}#chatHistoryList{max-height:360px;overflow:auto}#chatHistoryList li{display:grid;gap:6px}

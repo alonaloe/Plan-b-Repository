@@ -1,5 +1,5 @@
-// Local, evidence-based suggestions. No model execution and no automatic writes.
-import {createHash} from "node:crypto";
+// Local, evidence-based suggestions. No automatic writes. Semantic hypotheses are separately confirmed.
+import {createHash,randomUUID} from "node:crypto";
 import {resolvePersonalContext} from "./personal-recall.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -28,10 +28,17 @@ function source(store,k){
 export function createMemoryLinks(store){
  const db=store.db;
  db.exec("CREATE TABLE IF NOT EXISTS memory_links (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL, b TEXT NOT NULL, digest_a TEXT NOT NULL, digest_b TEXT NOT NULL, terms TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(a,b))");
+ // Additive migration preserves Alpha 32 rows. No mutation of original records.
+ if(!db.prepare("PRAGMA table_info(memory_links)").all().some(c=>c.name==="semantic"))db.exec("ALTER TABLE memory_links ADD COLUMN semantic TEXT");
+ const tickets=new Map(),ttl=10*60*1000;
+ const prune=()=>{for(const [id,t] of tickets)if(t.expires<=Date.now())tickets.delete(id);};
  const read=(a,b)=>db.prepare("SELECT id FROM memory_links WHERE a=? AND b=?").get(a,b);
- function preview(body){
+ function resolve(body){
   if(!body||typeof body!=="object"||Array.isArray(body)||!Array.isArray(body.refs)||body.refs.length<2||body.refs.length>5)fail(400,"Selecione de 2 a 5 fontes");
-  const refs=resolvePersonalContext(store,body.filters,body.refs);
+  return resolvePersonalContext(store,body.filters,body.refs);
+ }
+ function preview(body){
+  const refs=resolve(body);
   const sources=refs.map(r=>({r,k:key(r),s:source(store,key(r)),terms:tokens(r.title+" "+r.excerpt)}));
   const pairs=[];
   for(let i=0;i<sources.length;i++)for(let j=i+1;j<sources.length;j++){
@@ -44,15 +51,53 @@ export function createMemoryLinks(store){
   }
   return {suggestions:pairs.sort((a,b)=>b.terms.length-a.terms.length||a.digest.localeCompare(b.digest))};
  }
+ // Only model-proposed source IDs from the selected context and exact quotes are accepted.
+ function semanticPreview(body,refs,answer){
+  if(answer.truncated)fail(503,"Análise semântica incompleta; tente menos fontes");
+  let raw;
+  try{raw=JSON.parse(answer.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi,""));}catch{fail(503,"O modelo não entregou sugestões estruturadas; tente novamente");}
+  if(!Array.isArray(raw)||raw.length>10)fail(503,"Resposta semântica inválida");
+  const current=resolve(body);
+  if(JSON.stringify(current)!==JSON.stringify(refs))fail(409,"Fontes alteradas durante a análise");
+  prune();
+  const suggestions=[],seen=new Set();
+  const quote=(v,r)=>typeof v==="string"&&v.trim()===v&&v.length>=4&&v.length<=180&&(r.excerpt.includes(v)||r.title.includes(v));
+  for(const row of raw){
+   if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).sort().join(",")!=="a,b,quoteA,quoteB,reason")continue;
+   let a=current.find(r=>r.id===row.a),b=current.find(r=>r.id===row.b),qa=row.quoteA,qb=row.quoteB;
+   if(!a||!b||a===b||a.cardId!=null&&a.cardId===b.cardId||!quote(qa,a)||!quote(qb,b)||typeof row.reason!=="string"||!row.reason.trim()||row.reason.length>500)continue;
+   if(key(a)>key(b)){[a,b]=[b,a];[qa,qb]=[qb,qa];}
+   const sa=source(store,key(a)),sb=source(store,key(b));if(!sa||!sb)continue;
+   const pair=sa.key+"|"+sb.key;if(seen.has(pair))continue;seen.add(pair);
+   const semantic={model:body.model,reason:row.reason.trim(),quoteA:qa,quoteB:qb};
+   const ticket=randomUUID(),p={a:sa,b:sb,terms:[],semantic,digest:ticket,existingId:read(sa.key,sb.key)?.id??null};
+   while(tickets.size>=50)tickets.delete(tickets.keys().next().value);
+   tickets.set(ticket,{p,body:{filters:body.filters,refs:body.refs},context:refs,expires:Date.now()+ttl});
+   suggestions.push(p);
+  }
+  return {suggestions,discarded:raw.length-suggestions.length};
+ }
+ function acceptedPair(p){
+   const prior=read(p.a.key,p.b.key);
+   if(prior)return {id:prior.id,duplicate:true};
+   if(db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n>=200)fail(409,"Limite de vínculos atingido");
+   const row=db.prepare("INSERT INTO memory_links(a,b,digest_a,digest_b,terms,created_at,semantic) VALUES(?,?,?,?,?,?,?)").run(p.a.key,p.b.key,p.a.digest,p.b.digest,JSON.stringify(p.terms),new Date().toISOString(),p.semantic?JSON.stringify(p.semantic):null);
+   return {id:Number(row.lastInsertRowid),duplicate:false};
+ }
  function accept(b){
   if(!b||b.confirmed!==true||typeof b.digest!=="string")fail(400,"Confirme o vínculo escolhido");
   return store.transaction(()=>{
+   if(b.semantic===true){
+    prune();const t=tickets.get(b.digest);if(!t)fail(409,"Sugestão semântica expirou; analise novamente");
+    const fresh=resolve(t.body);
+    if(JSON.stringify(fresh)!==JSON.stringify(t.context))fail(409,"Fontes alteradas; analise novamente");
+    const a=source(store,t.p.a.key),c=source(store,t.p.b.key);
+    if(!a||!c||a.digest!==t.p.a.digest||c.digest!==t.p.b.digest)fail(409,"Fontes alteradas; analise novamente");
+    return acceptedPair(t.p);
+   }
    const p=preview(b).suggestions.find(p=>p.digest===b.digest);
    if(!p)fail(409,"A sugestão mudou; pesquise novamente");
-   if(p.existingId!=null)return {id:p.existingId,duplicate:true};
-   if(db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n>=200)fail(409,"Limite de vínculos atingido");
-   const row=db.prepare("INSERT INTO memory_links(a,b,digest_a,digest_b,terms,created_at) VALUES(?,?,?,?,?,?)").run(p.a.key,p.b.key,p.a.digest,p.b.digest,JSON.stringify(p.terms),new Date().toISOString());
-   return {id:Number(row.lastInsertRowid),duplicate:false};
+   return acceptedPair(p);
   });
  }
  function list(){
@@ -60,7 +105,7 @@ export function createMemoryLinks(store){
   return {total:db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n,items:rows.map(r=>{
    const a=source(store,r.a),b=source(store,r.b);
    const status=!a||!b?"missing":a.digest!==r.digest_a||b.digest!==r.digest_b?"changed":"current";
-   return {id:r.id,a,b,status,terms:status==="current"?JSON.parse(r.terms):[],createdAt:r.created_at};
+   return {id:r.id,a,b,status,terms:status==="current"?JSON.parse(r.terms):[],semantic:status==="current"&&r.semantic?JSON.parse(r.semantic):null,createdAt:r.created_at};
   })};
  }
  function remove(b){
@@ -68,5 +113,5 @@ export function createMemoryLinks(store){
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,accept,list,remove};
+ return {preview,resolve,semanticPreview,accept,list,remove};
 }

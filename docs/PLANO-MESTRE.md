@@ -103,3 +103,6 @@ Memória pessoal unificada: busca literal opcional em arquivos de conversas, car
 
 ## MEMORY-LINKS-001 — Alpha 32
 Sugestão textual de pares em até cinco fontes escolhidas, evidências por palavras comuns, confirmação explícita e vínculo simétrico persistente no SQLite, sinalização de alterações e exclusões. Sem semântica, sem vinculação automática, sem exportação JSON ou experiência móvel de vínculos. Ver MEMORY-LINKS-001.md.
+
+## SEMANTIC-MEMORY-001 — Alpha 33
+Hipóteses de relação pelo significado dos trechos selecionados, inferência Ollama local, referências e citações literais conferidas, ticket temporário e confirmação persistente; migração preserva vínculos textuais. Sem busca vetorial global. Ver SEMANTIC-MEMORY-001.md.

@@ -92,3 +92,48 @@ test("Busca ampliada cobre até 1200 caracteres e preserva limites Unicode",asyn
   assert.equal(r.items[0].passageEnd,text.length);assert.ok(inputs.every(x=>x.isWellFormed()));
  }finally{db.close();}
 });
+
+test("Cache HTTP opt-in persiste após reinício, invalida fonte e modelo, permite limpar sem alterar registros",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-cache-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],digest="a".repeat(64),mutate;
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,input,signal,identity)=>{
+  assert.ok(!identity||identity===digest);calls.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}
+  return input.map(t=>/reserva|Poupar/.test(t)?[1,0]:[0,1]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const c=await req("/api/cards",{type:"nota",title:"Poupar",body:"Recursos"},201);
+  const b={model:"test:local",filters:{query:""},query:"reserva",confirmed:true,localOnlyConfirmed:true,cache:true};
+  const query=()=>req("/api/semantic-recall",b);
+  await req("/api/semantic-recall",{...b,cache:false});assert.equal((await req("/api/semantic-cache")).count,0);
+  assert.equal((await query()).computed,1);assert.equal((await req("/api/semantic-cache")).count,1);
+  await run.close();run=await start();calls=[];
+  let r=await query();assert.equal(r.reused,1);assert.equal(r.computed,0);assert.equal(calls.flat().length,1);
+  await req("/api/cards/"+c.id,{body:"Texto editado"},200,"PATCH");
+  assert.equal((await req("/api/semantic-cache")).count,0);assert.equal((await query()).computed,1);
+  digest="b".repeat(64);assert.equal((await query()).computed,1);assert.equal((await req("/api/semantic-cache")).count,2);
+  await req("/api/semantic-cache",{confirmed:false},400);
+  assert.equal((await req("/api/semantic-cache",{confirmed:true})).count,0);
+  assert.equal((await req("/api/personal-recall",{query:"editado"})).total,1);
+  mutate=()=>req("/api/cards/"+c.id,{body:"Concorrente"},200,"PATCH");
+  await req("/api/semantic-recall",b,409);assert.equal((await req("/api/semantic-cache")).count,0);
+  await query();await req("/api/cards/"+c.id,undefined,200,"DELETE");assert.equal((await req("/api/semantic-cache")).count,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Identidade Ollama do cache vincula digest local e rejeita troca antes de enviar texto",async()=>{
+ let digest="a".repeat(64),sent=0,remote=false;
+ const client=createOllamaClient(async(url,opts)=>{
+  const value=url.endsWith("/api/tags")?{models:[{name:"model:local",size:100,digest,details:{format:"gguf"},...(remote?{remote_host:"cloud"}:{})}]}:url.endsWith("/api/show")?{details:{format:"gguf"},capabilities:["embedding"]}:(sent++,{model:"model:local",embeddings:[[1,0]]});
+  return new Response(JSON.stringify(value),{status:200});
+ });
+ const id=await client.embeddingIdentity("model:local");
+ assert.equal(id,digest);await client.embed("model:local",["texto"],undefined,id);assert.equal(sent,1);
+ digest="b".repeat(64);await assert.rejects(()=>client.embed("model:local",["texto"],undefined,id),e=>e.status===409);assert.equal(sent,1);
+ remote=true;await assert.rejects(()=>client.embeddingIdentity("model:local"),e=>e.status===400);
+});

@@ -118,3 +118,6 @@ Pesquisa por significado com embeddings Ollama local, comparação por cosseno d
 
 ## SEMANTIC-DEPTH-001 — Alpha 37
 Pesquisa ampliada por trechos distribuídos, paginação do escopo de memória, melhor passagem por fonte e indicação da cobertura. Preferência de profundidade por navegador local; confirmação explícita por escopo. Ver SEMANTIC-DEPTH-001.md.
+
+## SEMANTIC-CACHE-001 — Alpha 38
+Cache local de vetores opt-in, identificado pelo modelo e pela fonte, persistência SQLite, invalidação por edição/exclusão, limpeza explícita, limite de tamanho e métricas de reaproveitamento. Ver SEMANTIC-CACHE-001.md.

@@ -121,5 +121,22 @@ export function createCaptureHub(store){
   const matches=store.list("cards").filter(c=>c.id!==id&&c.data?.quickCapture&&key(c.body)===original);
   return {count:matches.length,ids:matches.slice(0,10).map(c=>c.id)};
  }
- return {list,review,analysisInput,duplicateInfo};
+ // Local lexical links, not factual verification or semantic similarity.
+ function relatedInfo(id){
+  const card=store.get("cards",id);if(!card?.data?.quickCapture)fail(404,"Captura não encontrada");
+  const stop=new Set("para pelo pela pelos pelas sobre entre como quando onde porque então mais muito este esta isso esse essa aquilo foram sendo ainda pode você temos tenho tema the and with from this that about your have will what when where".split(" ").map(norm));
+  const words=v=>new Set((norm(String(v??"").slice(0,8000)).match(/[\p{L}\p{N}]{4,}/gu)||[]).filter(w=>!stop.has(w)&&!/^[0-9]+$/.test(w)));
+  const query=words(card.body),key=v=>String(v??"").trim().replace(/\s+/g," ");
+  const candidates=store.list("cards").filter(c=>c.id!==id&&c.data?.quickCapture);
+  const compared=candidates.slice(0,500),matches=[];
+  for(const other of compared){
+   if(key(other.body)===key(card.body))continue;
+   const tokens=words(other.body),shared=[...query].filter(w=>tokens.has(w));
+   if(shared.length<2)continue;
+   matches.push({id:other.id,title:String(other.title??"").slice(0,200),shared:shared.length,score:shared.length/Math.sqrt(query.size*tokens.size)});
+  }
+  matches.sort((a,b)=>b.score-a.score||a.id-b.id);
+  return {method:"lexical",scanned:compared.length,total:candidates.length,items:matches.slice(0,5).map(({id,title,shared})=>({id,title,shared}))};
+ }
+ return {list,review,analysisInput,duplicateInfo,relatedInfo};
 }

@@ -369,3 +369,50 @@ test("Retomada de consulta arquivada após reinício: prévia exata, sem embeddi
   assert.equal((await req("/api/local-ai/semantic-history")).length,1);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Hub de captura: entrada antiga e nova, avaliação, encaminhamento sem perda, filtros, reinício e rejeição de alteração concorrente",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-inbox-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const destination=await req("/api/spaces",{name:"Estudos fictícios"},201);
+  const bytes=Buffer.from("RIFF0000WAVE","ascii");
+  const payload={captureId:randomUUID(),category:"Outro",text:"Tema fictício https://example.invalid/info",audio:{mime:"audio/wav",base64:bytes.toString("base64")}};
+  const a=await req("/api/quick-capture",payload,201);
+  await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Outra captura"},201);
+  const normal=await req("/api/cards",{title:"Nota fora do hub",body:"outro",type:"nota"},201);
+  const listing=async(state="pendente",query="",page=1)=>req("/api/capture-hub/list",{state,query,page});
+  let list=await listing();assert.equal(list.counts.todos,2);assert.equal(list.counts.pendente,2);assert.equal(list.total,2);
+  assert.ok(!list.items.some(i=>i.id===normal.id));
+  const item=list.items.find(i=>i.id===a.card.id);assert.equal(item.links,1);assert.equal(item.hasAudio,true);
+  const review={id:item.id,digest:item.digest,state:"estudar",topic:"Tema de estudo",note:"Verificar a fonte",spaceId:destination.id,confirmed:true};
+  await req("/api/capture-hub/review",{...review,confirmed:false},400);
+  await req("/api/capture-hub/review",{...review,extra:"forjado"},400);
+  await req("/api/capture-hub/review",{...review,spaceId:999999},404);
+  await req("/api/capture-hub/review",{...review,id:normal.id},404);
+  const saved=await req("/api/capture-hub/review",review);assert.equal(saved.spaceId,destination.id);
+  await req("/api/capture-hub/review",review,409);
+  const c=await req("/api/cards/"+item.id);assert.equal(c.body,a.card.body);assert.equal(c.data.quickCapture.digest,a.card.data.quickCapture.digest);assert.equal(c.spaceId,destination.id);
+  const audio=await fetch(run.url+"/api/quick-capture/audio/"+a.attachments[0].id,{headers:{origin:run.url}});assert.equal(audio.status,200);assert.deepEqual(Buffer.from(await audio.arrayBuffer()),bytes);
+  const dup=await req("/api/quick-capture",payload);assert.equal(dup.duplicate,true);assert.equal(dup.card.id,item.id);
+  assert.equal((await listing("estudar","verificar")).total,1);assert.equal((await listing()).total,1);
+  await run.close();run=await start();
+  list=await listing("todos","Tema de estudo");assert.equal(list.total,1);assert.equal(list.items[0].state,"estudar");
+  const review2={...review,digest:list.items[0].digest,state:"arquivado",spaceId:null};
+  await req("/api/cards/"+item.id,{body:"Texto atualizado"},200,"PATCH");
+  await req("/api/capture-hub/review",review2,409);
+  const fresh=(await listing("estudar")).items[0];
+  await req("/api/capture-hub/review",{...review2,digest:fresh.digest});
+  assert.equal((await listing("arquivado")).total,1);
+  assert.equal((await req("/api/quick-capture")).length,2);
+  assert.equal((await listing("todos","",2)).items.length,0);
+  const recalled=await req("/api/personal-recall",{query:"Texto atualizado",kind:"capture",category:"all",period:"all",openOnly:false,includeArchives:false});
+  assert.ok(recalled.items.some(r=>r.cardId===item.id));
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

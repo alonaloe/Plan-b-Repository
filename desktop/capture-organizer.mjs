@@ -61,3 +61,46 @@ export function createCaptureOrganizer(store,voice){
  }
  return {preview,accept};
 }
+
+// Inbox triage uses existing captures; original ID, text, audio and receipts remain unchanged.
+const hubStates=["pendente","estudar","guardar","arquivado"];
+const hubInfo=card=>{
+ const h=card.data?.captureHub;
+ return {state:hubStates.includes(h?.state)?h.state:"pendente",topic:typeof h?.topic==="string"?h.topic:"",note:typeof h?.note==="string"?h.note:""};
+};
+const hubDigest=card=>hash([card.id,card.spaceId,card.title,card.body,card.updatedAt,card.data]);
+export function createCaptureHub(store){
+ function list(body){
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["state","query","page"].includes(k)))fail(400,"Filtros do hub inválidos");
+  const {state="pendente",query="",page=1}=body;
+  if(!["todos",...hubStates].includes(state)||typeof query!=="string"||query.length>200||!Number.isSafeInteger(page)||page<1||page>100000)fail(400,"Filtros do hub inválidos");
+  const spaces=store.list("spaces").map(({id,name})=>({id,name}));
+  const names=new Map(spaces.map(s=>[s.id,s.name]));
+  const captures=store.list("cards").filter(c=>c.data?.quickCapture);
+  const counts={todos:captures.length,pendente:0,estudar:0,guardar:0,arquivado:0};
+  for(const c of captures)counts[hubInfo(c).state]++;
+  const needle=norm(query.trim());
+  const results=captures.filter(c=>{
+   const h=hubInfo(c);
+   return (state==="todos"||state===h.state)&&norm([c.title,c.body,c.data.quickCapture.category,h.topic,h.note,names.get(c.spaceId)].join(" ")).includes(needle);
+  });
+  const items=results.slice((page-1)*20,page*20).map(c=>{
+   const h=hubInfo(c),body=String(c.body??""),links=(body.match(/https?:\/\/[^\s<>"']+/gi)||[]).length;
+   return {id:c.id,title:c.title,text:body,createdAt:c.createdAt,spaceId:c.spaceId,spaceName:names.get(c.spaceId)??"",category:c.data.quickCapture.category,hasAudio:!!c.data.quickCapture.hasAudio,links,digest:hubDigest(c),...h};
+  });
+  return {counts,total:results.length,page,items,spaces};
+ }
+ function review(b){
+  if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["id","digest","state","topic","note","spaceId","confirmed"].includes(k))||!idOk(b.id)||typeof b.digest!=="string"||!/^[a-f0-9]{64}$/.test(b.digest)||!hubStates.includes(b.state)||typeof b.topic!=="string"||b.topic.length>100||typeof b.note!=="string"||b.note.length>2000||b.spaceId!==null&&!idOk(b.spaceId)||b.confirmed!==true)fail(400,"Confirme a classificação e o destino");
+  return store.transaction(()=>{
+   const card=store.get("cards",b.id);
+   if(!card?.data?.quickCapture)fail(404,"Captura não encontrada");
+   if(hubDigest(card)!==b.digest)fail(409,"Captura alterada; recarregue o hub");
+   const destination=b.spaceId===null?card.spaceId:b.spaceId;
+   store.requireRecord("spaces",destination);
+   const updated=store.save("cards",card.id,{spaceId:destination,data:{...card.data,captureHub:{state:b.state,topic:b.topic.trim(),note:b.note.trim(),reviewedAt:new Date().toISOString()}}});
+   return {id:updated.id,spaceId:updated.spaceId,digest:hubDigest(updated),...hubInfo(updated)};
+  });
+ }
+ return {list,review};
+}

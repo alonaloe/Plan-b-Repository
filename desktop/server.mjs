@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.33";
+const VERSION = "2.1-desktop-alpha.34";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -418,6 +418,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(method!=="POST")fail(405,"Método inválido");
         const b=await jsonBody(req);
         if(parts[2]==="preview")return json(res,memoryLinks.preview(b));
+        if(parts[2]==="neighborhood")return json(res,memoryLinks.neighborhood(b));
         if(parts[2]==="semantic"){
           if(!plain(b)||Object.keys(b).some(k=>!["model","filters","refs","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model))fail(400,"Confirme o modelo local e as fontes selecionadas");
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");

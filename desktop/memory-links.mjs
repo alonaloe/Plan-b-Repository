@@ -108,10 +108,42 @@ export function createMemoryLinks(store){
    return {id:r.id,a,b,status,terms:status==="current"?JSON.parse(r.terms):[],semantic:status==="current"&&r.semantic?JSON.parse(r.semantic):null,createdAt:r.created_at};
   })};
  }
+ // Traverse only confirmed links whose original sources still match their digests.
+ // No inference or transitive fact claims: a second-hop node only has a recorded path.
+ function neighborhood(body){
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["filters","ref","depth","includeArchives"].includes(k))||![1,2].includes(body.depth)||typeof body.includeArchives!=="boolean")fail(400,"Filtros de vínculos inválidos");
+  const ctx=resolvePersonalContext(store,body.filters,[body.ref])[0],root=source(store,key(ctx));
+  if(!root)fail(409,"Fonte indisponível");
+  const permitted=k=>body.includeArchives||!k.startsWith("a:");
+  if(!permitted(root.key))fail(400,"Inclua arquivos para explorar esta fonte");
+  const rows=db.prepare("SELECT * FROM memory_links ORDER BY id DESC LIMIT 200").all().filter(r=>permitted(r.a)&&permitted(r.b));
+  const nodes=new Map([[root.key,{...root,depth:0}]]),queue=[root.key],edges=new Map(),unavailable=new Set();let truncated=false;
+  const cache=new Map([[root.key,root]]);
+  const get=k=>{if(!cache.has(k))cache.set(k,source(store,k));return cache.get(k);};
+  for(let pos=0;pos<queue.length;pos++){
+   const k=queue[pos],depth=nodes.get(k).depth;
+   if(depth>=body.depth)continue;
+   for(const r of rows){
+    if(r.a!==k&&r.b!==k)continue;
+    const a=get(r.a),b=get(r.b);
+    if(!a||!b||a.digest!==r.digest_a||b.digest!==r.digest_b){unavailable.add(r.id);continue;}
+    if(!edges.has(r.id)&&edges.size>=50){truncated=true;continue;}
+    const other=r.a===k?b:a;
+    if(!nodes.has(other.key)){
+     if(nodes.size>=25){truncated=true;continue;}
+     nodes.set(other.key,{...other,depth:depth+1});queue.push(other.key);
+    }
+    if(!edges.has(r.id)){
+     edges.set(r.id,{id:r.id,a:r.a,b:r.b,terms:JSON.parse(r.terms),semantic:r.semantic?JSON.parse(r.semantic):null});
+    }
+   }
+  }
+  return {root:root.key,nodes:[...nodes.values()],edges:[...edges.values()],unavailable:unavailable.size,truncated};
+ }
  function remove(b){
   if(!b||b.confirmed!==true||!Number.isSafeInteger(b.id)||b.id<1)fail(400,"Confirme a remoção do vínculo");
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,resolve,semanticPreview,accept,list,remove};
+ return {preview,resolve,semanticPreview,accept,list,remove,neighborhood};
 }

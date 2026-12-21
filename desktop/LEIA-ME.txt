@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 33 (SEMANTIC-MEMORY-001)
+PLAN-B DESKTOP 2.1 — ALPHA 34 (MEMORY-GRAPH-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -120,3 +120,5 @@ Alpha 32: em Captura rápida > Memória pessoal > Vínculos da memória, selecio
 O Launcher de versões anteriores pode rejeitar o novo módulo memory-links.mjs. Nesse caso, extraia a Alpha 32 em NOVA pasta e restaure o snapshot do Launcher antigo ou copie Dados com ambos os servidores fechados. Preserve a instalação antiga.
 
 Alpha 33: análise semântica opcional dos vínculos via Ollama estritamente local, com 2 a 5 fontes, citações literais conferidas e hipótese identificada como IA. Confirme a sugestão em até dez minutos. Sem gravação automática.
+
+Alpha 34: em cada resultado de Memória pessoal, abra Explorar conexões salvas. Navegue vínculos diretos ou de segundo nível, inclusive registros fora da pesquisa. Fontes alteradas ou ausentes não entram na rede.

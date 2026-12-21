@@ -70,3 +70,6 @@ Síntese contextual opcional com Ollama local: seleção de até cinco fontes, d
 
 ## SETUP-001 — Alpha 21
 Preparação no Launcher e Núcleo: diagnóstico por componente de hardware, Ollama, arquivos Whisper/FFmpeg/modelo; instruções oficiais, criação de pasta e testes explícitos com pergunta fictícia ou WAV de amostra. Sem instalar ou baixar automaticamente. Ver docs/SETUP-001.md.
+
+## UPTIME-001 — Alpha 22
+Servidor supervisionado opcional com IPC de atividade, fechamento gracioso, retentativas limitadas quando não existe lock e atalho de inicialização no usuário Windows explícito e removível. Ponte celular não reativa sozinha. Ver docs/UPTIME-001.md.

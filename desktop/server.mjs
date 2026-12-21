@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.21";
+const VERSION = "2.1-desktop-alpha.22";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -647,5 +647,18 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const run=await startDesktop({distDir,dataDir});
   console.log("Plan-B Desktop local:",run.url,"\nBanco:",join(dataDir,"plan-b.sqlite"),"\nMantenha esta janela aberta. Ctrl+C encerra.");
   if(process.argv.includes("--open"))openWindow(run.url,dataDir);
-  process.on("SIGINT",async()=>{await run.close();process.exit(0);});
+  const managed=process.argv.includes("--managed")&&typeof process.send==="function";
+  let heartbeat,closing=false;
+  async function shutdown(){
+    if(closing)return;closing=true;clearInterval(heartbeat);
+    try{await run.close();process.exit(0);}catch{process.exit(1);}
+  }
+  process.on("SIGINT",shutdown);process.on("SIGTERM",shutdown);
+  if(managed){
+    const publish=type=>{if(process.connected)try{process.send({type,url:run.url},()=>{});}catch{}};
+    process.on("message",m=>{if(m?.type==="shutdown")void shutdown();});
+    process.on("disconnect",()=>void shutdown());
+    heartbeat=setInterval(()=>publish("heartbeat"),10000);heartbeat.unref();
+    publish("ready");
+  }
 }

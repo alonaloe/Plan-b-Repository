@@ -94,3 +94,6 @@ Histórico opcional no celular por instalação do PC, reabertura e leitura loca
 
 ## MOBILE-SYNC-001 — Alpha 29
 Arquivo de diálogos completo na Memória central do PC, opt-in separado, lotes de até cinco, confirmação SHA-256 e deduplicação no SQLite. Limpeza seletiva do histórico já confirmado. Fluxo celular → PC, sem restauração inversa automática. Ver MOBILE-SYNC-001.md.
+
+## MOBILE-READ-001 — Alpha 30
+Pesquisa e abertura integral de conversas centrais no celular com autorização própria no pareamento, referências por aparelho e digest. Recuperação explícita de diálogos móveis no histórico local, sem novo upload. Ver MOBILE-READ-001.md.

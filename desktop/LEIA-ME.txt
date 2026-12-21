@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 29 (MOBILE-SYNC-001)
+PLAN-B DESKTOP 2.1 — ALPHA 30 (MOBILE-READ-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -109,3 +109,6 @@ Na interface móvel vinculada, marque Guardar novos diálogos neste aparelho. At
 
 ALPHA 29 — ARQUIVAR DIÁLOGOS NO COMPUTADOR
 Na interface móvel, habilite o histórico e, separadamente, Arquivar automaticamente diálogos salvos na Memória central do PC quando conectado. A autorização inclui os diálogos anteriores desta instalação e os próximos que forem salvos. O envio é feito em lotes de até cinco, depois das capturas normais, com confirmação por hash do conteúdo e proteção contra duplicação. Na Memória central do Núcleo Desktop, busque o título/pergunta; o registro conserva pergunta, resposta completa, data, modelo e fontes informadas pelo aparelho, sem executar comandos. Sem conexão, permanece no navegador; a página visível tenta novamente. Limpar somente diálogos confirmados no PC libera espaço sem excluir as conversas ainda pendentes ou a cópia no PC. Essa confirmação representa uma gravação anterior; se você apagou/restaurou os arquivos do PC depois, não garante que a cópia ainda exista. O fluxo é celular para PC, não restaura conversas do PC no celular e não usa nuvem. Use aparelho de confiança, preserve backups. Testes físicos pendentes.
+
+ALPHA 30 — CONSULTAR CONVERSAS ARQUIVADAS NO CELULAR
+Na Ponte celular do Desktop marque a nova permissão de leitura integral de conversas antes de gerar o código; o acesso inclui todas as conversas da Memória central, inclusive importadas. Funciona sem modelo de IA, mas recuperar um diálogo no histórico local requer também permissão de IA e histórico habilitado. Pesquise no celular por palavra (ou deixe vazio para as dez mais recentes), abra um resultado e consulte o texto completo, até 1 MiB. O PC exige referência emitida para este aparelho e confere o digest; depois de dez minutos, alterações ou exclusão, refaça a busca. Diálogos de origem móvel e formato reconhecido podem ser recuperados explicitamente no histórico, sem duplicar ou reenviar. Arquivos importados de outros formatos são apenas visualizados. O histórico recuperado permanece local sem criptografia própria; a visualização não é salva automaticamente. Use aparelho de confiança; revogue no PC quando necessário. Sem leitura offline de arquivo central, exceto diálogos recuperados. Não é sincronização integral automática. Teste de celular físico pendente.

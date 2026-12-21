@@ -6,18 +6,19 @@ type Audio={id:number;title:string;name:string};
 type Result={fileId:number;cardId:number;title:string;preview:string;reviewed:boolean};
 const panel={padding:16,display:"grid",gap:12,minWidth:0} as const;
 const labels:Record<string,string>={queued:"Na fila",running:"Transcrevendo",done:"Concluída",failed:"Falhou",cancelled:"Cancelada"};
-export default function VoicePanel({audios}:{audios:Audio[]}){
+export default function VoicePanel({audios,focusVoice=false}:{audios:Audio[];focusVoice?:boolean}){
  const [status,setStatus]=useState<Status|null>(null),[selected,setSelected]=useState(""),[detail,setDetail]=useState<Job|null>(null),[edited,setEdited]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false),[q,setQ]=useState(""),[results,setResults]=useState<Result[]|null>(null);
- const lock=useRef(false);
+ const lock=useRef(false),sectionRef=useRef<HTMLElement|null>(null);
+ useEffect(()=>{if(focusVoice)sectionRef.current?.scrollIntoView({behavior:"smooth",block:"start"});},[focusVoice]);
  async function refresh(){const s=await api.get<Status>("/api/voice/status");setStatus(s);}
  useEffect(()=>{let alive=true;async function read(){if(lock.current)return;try{const s=await api.get<Status>("/api/voice/status");if(alive)setStatus(s);}catch{if(alive)setMessage("Transcrição local indisponível.");}}void read();const t=window.setInterval(()=>void read(),5000);return()=>{alive=false;clearInterval(t);};},[]);
  async function act(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMessage("");try{await fn();}catch(e){setMessage(e instanceof Error?e.message:"Não foi possível concluir.");}finally{lock.current=false;setBusy(false);}}
- const configure=(patch:Partial<Status["config"]>)=>void act(async()=>{if(!status)return;const cfg={...status.config,...patch};setStatus(await api.post<Status>("/api/voice/configure",{paused:cfg.paused,automatic:cfg.automatic,language:cfg.language,confirmed:true}));await refresh();});
+ const configure=(patch:Partial<Pick<Status["config"],"paused"|"automatic"|"language">>)=>void act(async()=>{if(!status)return;const expected=Object.fromEntries(Object.keys(patch).map(k=>[k,status.config[k as keyof typeof patch]]));try{await api.post("/api/voice/configure-summary",{patch,expected,confirmed:true});}finally{await refresh();}});
  const enqueue=(id:number)=>void act(async()=>{await api.post("/api/voice/enqueue",{fileId:id,language:status?.config.language??"auto",confirmed:true});await refresh();setMessage("Áudio registrado na fila. O original permanece salvo.");});
  const open=(id:number)=>void act(async()=>{const j=await api.get<Job>("/api/voice/job?id="+id);setDetail(j);setEdited(j.editedText??j.rawText??"");});
  function download(text:string,id:number){const u=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));const a=document.createElement("a");a.href=u;a.download="Plan-B-Transcricao-"+id+".txt";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
  const names=new Map(audios.map(a=>[a.id,a.title]));
- return <section className="panel" style={panel}>
+ return <section ref={sectionRef} className="panel" style={panel}>
  <h2>Transcrição local de áudio</h2>
  <strong>{status?.engine.ready?"Arquivos do motor encontrados (Whisper CPU)":status?"Motor local ainda não instalado":"Verificando motor…"}</strong>
  {!status?.engine.ready&&<div className="small muted"><p>Coloque os binários confiáveis, DLLs necessários e modelo multilíngue na pasta Voz dentro de Dados. O motor e o modelo não estão incluídos no ZIP.</p>{status?.engine.files.map(f=><div key={f}><code>{f}</code></div>)}<p><a href="https://github.com/ggml-org/whisper.cpp/releases" target="_blank" rel="noreferrer">Whisper.cpp</a> · <a href="https://ffmpeg.org/download.html" target="_blank" rel="noreferrer">FFmpeg</a> · <a href="https://huggingface.co/ggerganov/whisper.cpp" target="_blank" rel="noreferrer">Modelo ggml-base.bin</a></p><button className="chip" disabled={busy} onClick={()=>void act(refresh)}>Verificar instalação</button></div>}

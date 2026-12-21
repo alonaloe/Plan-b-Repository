@@ -154,3 +154,6 @@ Fila consultiva persistente em SQLite, uma por banco, com revisão otimista, pon
 
 ## CENTRAL-TRIAGE-001 — Alpha 49
 Painel Desktop de trabalhos do Núcleo, resumo privado da fila, ocupação IA/voz, Autopilot e retomada/pausa explícitas pelo mesmo executor do Hub. Navegação direta à fila para revisão, sem novo banco ou cópia das sugestões. Ver CENTRAL-TRIAGE-001.md, CC-04 e CC-17.
+
+## CENTRAL-VOICE-001 — Alpha 50
+Central Desktop exibe contadores privados da fila de voz, pendências de revisão e prontidão do motor. Pausa e retomada persistentes e direcionadas, sem sobrescrever idioma/modo automático; atalho para as transcrições. O worker existente continua no servidor, não há execução com PC suspenso/desligado. Ver CENTRAL-VOICE-001.md, CC-04 e CC-10.

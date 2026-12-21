@@ -629,3 +629,42 @@ test("Central: resumo privado de trabalhos, processamento compartilhado, revisã
   await run.close();run=await start();const reopened=await work();assert.equal(reopened.queue.done,2);assert.equal(reopened.queue.reviewable,1);assert.equal(reopened.triageActive,false);
  }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Central de voz: resumo sem conteúdo, pausa persistente, configuração parcial e retomada do áudio seguinte",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-central-voice-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run,calls=0,entered,release,ready=true;
+ const started=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+ const voiceEngine={status:()=>({ready,model:"ggml-base.bin",engine:"whisper.cpp",files:["caminho fictício privado"]}),transcribe:async({language})=>{calls++;assert.equal(language,"pt");if(calls===1){entered();await gate;}return {text:"Transcrição privada fictícia",seconds:1,engine:"whisper.cpp",model:"ggml-base.bin"};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,voiceEngine});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());assert.equal(r.headers.get("cache-control"),"no-store");return r.json();};
+  const summary=async()=>(await req("/api/desktop-work")).voice;
+  const change=(patch,expected,status=200,confirmed=true)=>req("/api/voice/configure-summary",{patch,expected,confirmed},status);
+  const waitFor=async predicate=>{for(let n=0;n<100;n++){const x=await summary();if(predicate(x))return x;await new Promise(r=>setTimeout(r,10));}throw Error("Estado de voz não atingido");};
+  const initial=await summary();assert.equal(initial.ready,true);assert.deepEqual(initial.counts,{queued:0,running:0,done:0,failed:0,cancelled:0});
+  await change({paused:true},{paused:false},400,false);
+  await change({paused:true},{paused:true},409);
+  await change({since:"forjado"},{since:null},400);
+  await change({paused:true},{paused:false});
+  await change({language:"pt",automatic:true},{language:"auto",automatic:false});
+  const bytes=Buffer.from("RIFF0000WAVE000000000000");
+  const capture=async text=>req("/api/quick-capture",{captureId:randomUUID(),category:"Outro",text,audio:{mime:"audio/wav",base64:bytes.toString("base64")}},201);
+  const a=await capture("Título privado A"),b=await capture("Título privado B");
+  for(const x of [a,b])await req("/api/voice/enqueue",{fileId:x.attachments[0].id,language:"pt",confirmed:true},202);
+  assert.equal((await summary()).counts.queued,2);assert.equal(calls,0);
+  await change({paused:false},{paused:true});await started;
+  const active=await summary();assert.equal(active.active,true);assert.equal(active.counts.running,1);assert.equal(active.counts.queued,1);
+  assert.equal((await req("/api/desktop-work")).localAiBusy,true);
+  const paused=await change({paused:true},{paused:false});assert.equal(paused.active,true);assert.equal(paused.automatic,true);assert.equal(paused.language,"pt");
+  assert.equal((await req("/api/voice/status")).config.paused,true);
+  release();const finished=await waitFor(x=>x.counts.done===1&&!x.active);assert.equal(finished.counts.queued,1);assert.equal(finished.unreviewed,1);assert.equal(calls,1);
+  assert.doesNotMatch(JSON.stringify(finished),/Título privado|Transcrição privada|caminho fictício|fileId|preview|rawText/);
+  await run.close();run=await start();const reopened=await summary();assert.equal(reopened.paused,true);assert.equal(reopened.counts.queued,1);assert.equal(reopened.counts.done,1);assert.equal(calls,1);
+  ready=false;await change({paused:false},{paused:true});assert.equal((await summary()).ready,false);assert.equal(calls,1);
+  ready=true;await change({paused:false},{paused:false});const done=await waitFor(x=>x.counts.done===2&&!x.active);assert.equal(done.unreviewed,2);assert.equal(calls,2);
+  const reviewed=await req("/api/voice/review",{fileId:a.attachments[0].id,text:"Revisão privada fictícia",confirmed:true});assert.equal(reviewed.rawText,"Transcrição privada fictícia");
+  const final=await summary();assert.equal(final.reviewed,1);assert.equal(final.unreviewed,1);assert.doesNotMatch(JSON.stringify(final),/Revisão privada|Transcrição privada/);
+  assert.equal((await req("/api/cards/"+a.card.id)).body,a.card.body);
+  const audio=await fetch(run.url+"/api/quick-capture/audio/"+a.attachments[0].id);assert.equal(audio.status,200);assert.deepEqual(Buffer.from(await audio.arrayBuffer()),bytes);
+ }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
+});

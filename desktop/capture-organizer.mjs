@@ -102,5 +102,24 @@ export function createCaptureHub(store){
    return {id:updated.id,spaceId:updated.spaceId,digest:hubDigest(updated),...hubInfo(updated)};
   });
  }
- return {list,review};
+ function analysisInput(b){
+  if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["id","digest","model","confirmed","localOnlyConfirmed"].includes(k))||!idOk(b.id)||typeof b.digest!=="string"||!/^[a-f0-9]{64}$/.test(b.digest)||b.confirmed!==true||b.localOnlyConfirmed!==true)fail(400,"Confirme a captura e o envio ao modelo local");
+  const card=store.get("cards",b.id);
+  if(!card?.data?.quickCapture)fail(404,"Captura não encontrada");
+  if(hubDigest(card)!==b.digest)fail(409,"Captura alterada; recarregue o hub");
+  if(typeof card.body!=="string"||!card.body.trim())fail(400,"A análise precisa de texto. Transcreva ou escreva uma nota antes.");
+  let end=Math.min(card.body.length,8000);
+  if(end<card.body.length&&/[\uDC00-\uDFFF]/.test(card.body[end]))end--;
+  return {id:card.id,title:String(card.title??"").slice(0,200),text:card.body.slice(0,end),truncated:end<card.body.length};
+ }
+ function duplicateInfo(id){
+  const card=store.get("cards",id);
+  if(!card?.data?.quickCapture)fail(404,"Captura não encontrada");
+  const key=v=>String(v??"").trim().replace(/\s+/g," ");
+  const original=key(card.body);
+  if(!original)return {count:0,ids:[]};
+  const matches=store.list("cards").filter(c=>c.id!==id&&c.data?.quickCapture&&key(c.body)===original);
+  return {count:matches.length,ids:matches.slice(0,10).map(c=>c.id)};
+ }
+ return {list,review,analysisInput,duplicateInfo};
 }

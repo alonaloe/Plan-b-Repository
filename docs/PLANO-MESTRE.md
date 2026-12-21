@@ -130,3 +130,6 @@ Pesquisa semântica em lote de até quatro combinações de páginas (fontes × 
 
 ## SEMANTIC-ANSWER-001 — Alpha 41
 Consulta do Núcleo com resultados semânticos escolhidos, ticket volátil, até cinco trechos revalidados antes e depois da inferência, referências independentes da IA e confirmação explícita local. Ver SEMANTIC-ANSWER-001.md.
+
+## SEMANTIC-ARCHIVE-001 — Alpha 42
+Arquivamento explícito de consultas semânticas concluídas no histórico central, com pergunta, resposta e fontes selecionadas revalidadas; consulta posterior no arquivo de conversas e nos backups existentes. Ver SEMANTIC-ARCHIVE-001.md.

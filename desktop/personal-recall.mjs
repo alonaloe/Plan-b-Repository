@@ -248,3 +248,37 @@ export function createSemanticEvidence(store,{clock=Date.now,ttlMs=600000,maxTic
   }
  };
 }
+
+// Only completed server-generated answers may be archived; unsaved answers stay in bounded volatile memory.
+export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=600000,maxTickets=16}={}){
+ const pending=new Map();
+ const prune=()=>{for(const [id,r] of pending)if(r.expires<=clock())pending.delete(id);};
+ return {
+  prune,
+  issue({ticket,selected,prompt,answer}){
+   prune();
+   if(typeof answer.text!=="string"||Buffer.byteLength(answer.text,"utf8")>128*1024)return null;
+   while(pending.size>=maxTickets)pending.delete(pending.keys().next().value);
+   const id=randomUUID();
+   pending.set(id,{ticket,selected:[...selected],prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
+   return id;
+  },
+  save(body){
+   prune();
+   if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["ticket","confirmed"].includes(k))||body.confirmed!==true||typeof body.ticket!=="string")fail(400,"Confirme o arquivamento da resposta e dos trechos");
+   const r=pending.get(body.ticket);if(!r)fail(409,"Resposta expirada ou já arquivada; consulte o histórico ou refaça a pergunta");
+   const result=store.transaction(()=>{
+    const refs=evidence.resolve(r.ticket,r.selected);
+    const text=["Registro histórico de uma consulta à IA local; não constitui confirmação de fatos. Os trechos são cópias da fonte no momento do arquivamento.",
+      "Modelo: "+r.model+(r.truncated?" (resposta truncada)":""),
+      "Você:\n"+r.prompt,"Núcleo:\n"+r.text,
+      "Fontes selecionadas (contexto, não validação das conclusões):",
+      ...refs.map(v=>"["+v.id+"] "+v.title+"\n"+v.source+"\n"+v.excerpt)].join("\n\n");
+    const title="Núcleo local — "+Array.from(r.prompt.trim().replace(/\s+/g," ")).slice(0,85).join("");
+    return store.importConversation({title,source:"Núcleo local · busca semântica",text});
+   });
+   pending.delete(body.ticket);
+   return result;
+  }
+ };
+}

@@ -271,3 +271,60 @@ test("Evidências semânticas são voláteis, expiram e limitam tickets",async()
   time=10;assert.throws(()=>e.resolve(id3,selected),x=>x.status===409);
  }finally{db.close();}
 });
+
+test("Arquivamento semântico explícito: persistência após reinício, fontes selecionadas, recusa de adulteração e exclusão",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-semantic-archive-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run;
+ const ollama={embed:async(m,input)=>input.map(x=>/medidor/.test(x)?[1,0]:[0,1]),chat:async input=>({model:input.model,text:"Resposta de teste [M1]",truncated:true})};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const a=await req("/api/cards",{type:"nota",title:"Equipamento",body:"medidor de teste"},201);
+  await req("/api/cards",{type:"nota",title:"Outra",body:"não selecionar este segredo"},201);
+  const answer=async()=>{
+   const r=await req("/api/semantic-recall",{model:"test:local",filters:{query:""},query:"medidor",confirmed:true,localOnlyConfirmed:true});
+   return req("/api/local-ai/semantic-chat",{model:"chat:local",prompt:"Onde está o medidor?",ticket:r.evidenceTicket,selected:[r.items.find(x=>x.cardId===a.id).digest],confirmed:true,localOnlyConfirmed:true});
+  };
+  const r=await answer(),b={ticket:r.archiveTicket,confirmed:true};
+  assert.equal((await req("/api/conversationArchives")).length,0);
+  await req("/api/local-ai/semantic-archive",{...b,confirmed:false},400);
+  await req("/api/local-ai/semantic-archive",{...b,text:"forjado"},400);
+  await req("/api/local-ai/semantic-archive",{...b,ticket:"forjado"},409);
+  const saved=await req("/api/local-ai/semantic-archive",b,201);
+  assert.equal(saved.duplicate,false);
+  await req("/api/local-ai/semantic-archive",b,409);
+  const dup=await answer();assert.equal((await req("/api/local-ai/semantic-archive",{ticket:dup.archiveTicket,confirmed:true})).duplicate,true);
+  const stale=await answer();
+  await req("/api/cards/"+a.id,{body:"fonte alterada"},200,"PATCH");
+  await req("/api/local-ai/semantic-archive",{ticket:stale.archiveTicket,confirmed:true},409);
+  const unsaved=await answer();
+  await run.close();run=await start();
+  await req("/api/local-ai/semantic-archive",{ticket:unsaved.archiveTicket,confirmed:true},409);
+  const found=await req("/api/conversationArchives?q=medidor");
+  assert.equal(found.length,1);assert.equal(found[0].id,saved.id);
+  const archive=await req("/api/conversationArchives/"+saved.id);
+  assert.match(archive.text,/Onde está o medidor\?/);assert.match(archive.text,/Resposta de teste \[M1\]/);
+  assert.match(archive.text,/medidor de teste/);assert.match(archive.text,/resposta truncada/);
+  assert.doesNotMatch(archive.text,/não selecionar este segredo|fonte alterada|forjado/);
+  await req("/api/conversationArchives/"+saved.id,undefined,200,"DELETE");
+  assert.equal((await req("/api/conversationArchives")).length,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Tickets de salvamento são limitados, expiram e não guardam respostas enormes",async()=>{
+ const {createSemanticArchive}=await import("../desktop/personal-recall.mjs");
+ let clock=0;
+ const store={transaction:fn=>fn(),importConversation:()=>({id:1,duplicate:false})};
+ const evidence={resolve:()=>[]};
+ const archive=createSemanticArchive(store,evidence,{clock:()=>clock,ttlMs:10,maxTickets:2});
+ const payload={ticket:"busca",selected:["fonte"],prompt:"pergunta",answer:{model:"local",text:"resposta"}};
+ const a=archive.issue(payload),b=archive.issue(payload),c=archive.issue(payload);
+ assert.throws(()=>archive.save({ticket:a,confirmed:true}),e=>e.status===409);
+ assert.equal(archive.save({ticket:b,confirmed:true}).id,1);
+ clock=10;archive.prune();assert.throws(()=>archive.save({ticket:c,confirmed:true}),e=>e.status===409);
+ assert.equal(archive.issue({...payload,answer:{model:"local",text:"x".repeat(130*1024)}}),null);
+});

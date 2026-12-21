@@ -136,3 +136,6 @@ Arquivamento explícito de consultas semânticas concluídas no histórico centr
 
 ## SEMANTIC-RESUME-001 — Alpha 43
 Retomada de uma consulta semântica arquivada, com prévia local conferida, consentimento, pergunta nova e resposta arquivável com referência ao histórico anterior. Sem nova busca de embeddings, sem cópia recursiva de arquivos. Ver SEMANTIC-RESUME-001.md. Pendências acumuladas: PENDENCIAS-CENTRAL.md.
+
+## CAPTURE-HUB-001 — Alpha 44
+Hub universal de triagem de informações, ligado às capturas existentes de texto, link e áudio, inclusive importadas do celular. Estado, assunto e avaliação persistentes, paginação, busca e encaminhamento explícito do mesmo cartão ao mapa escolhido. Ver CAPTURE-HUB-001.md. Próxima fase: análise assistida de utilidade, duplicatas e fontes, sem execução automática de conteúdo recebido.

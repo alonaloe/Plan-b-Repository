@@ -1,5 +1,5 @@
 # Central de Comando — fila de pendências cumulativas
-Revisão Alpha 43, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
+Revisão Alpha 44, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
 
 | ID | Alpha de origem | Prioridade | Estado | Próximo passo / critério de saída |
 |---|---|---|---|---|
@@ -19,6 +19,7 @@ Revisão Alpha 43, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não repr
 | CC-14 | SEC-001 | P0 | pendente | Login, isolamento de usuário, controle de operações, proteção de credenciais e dados, revogação, testes de autorização antes de publicar dados reais/acesso remoto. |
 | CC-15 | MEM-001/002 | P1 | parcial | Importação privado-local de exportações maiores, PDF/MD/TXT, anexos e origens, prévia de deduplicação; sem acesso automático a conversas privadas de outras contas. |
 | CC-16 | 8–43 | P0 | validação física pendente | Testar toda a sequência no Windows real e telefone, registrar modelo/pacote e resultados; distinguir teste automatizado de modelo e hardware reais. |
+| CC-17 | 44 | P1 | parcial | Hub de recepção e triagem: texto/link/áudio, estado e rota implementados. Avaliar automaticamente utilidade e confiabilidade com evidências, detectar duplicatas, ampliar anexos/importação manual e conectar ao Núcleo; compartilhamento móvel e Signal apenas por interfaces autorizadas, sem leitura automática de mensagens privadas. |
 
 ## Ordem recomendada
 1. Núcleo com memória e continuidade; índice e preferências locais.

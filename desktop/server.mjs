@@ -1,6 +1,6 @@
 import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistory} from "./personal-recall.mjs";
-import {createCaptureOrganizer} from "./capture-organizer.mjs";
+import {createCaptureOrganizer,createCaptureHub} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.43";
+const VERSION = "2.1-desktop-alpha.44";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -429,6 +429,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
   const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
+  const captureHub=createCaptureHub(s);
   const semanticCache=createSemanticCache(s.db);
   const semanticEvidence=createSemanticEvidence(s);
   const semanticArchive=createSemanticArchive(s,semanticEvidence);
@@ -514,6 +515,13 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="personal-recall"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Somente pesquisa de memória local");
         return json(res,searchPersonalMemory(s,await jsonBody(req)));
+      }
+      if(kind==="capture-hub"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação do hub inválida");
+        const b=await jsonBody(req);
+        if(parts[2]==="list")return json(res,captureHub.list(b));
+        if(parts[2]==="review")return json(res,captureHub.review(b));
+        fail(404,"Operação do hub inválida");
       }
       if(kind==="capture-organizer"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de organização inválida");

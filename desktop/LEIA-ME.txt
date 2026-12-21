@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 43 (SEMANTIC-RESUME-001)
+PLAN-B DESKTOP 2.1 — ALPHA 44 (CAPTURE-HUB-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -140,3 +140,5 @@ ALPHA 41: nos resultados de Pesquisa por significado, selecione até cinco fonte
 ALPHA 42: depois da resposta semântica, salve explicitamente a consulta no arquivo local de conversas. Inclui pergunta, resposta e cópias dos trechos selecionados, com aviso de que são históricos. Reabra pelo link ou pela pesquisa de conversas.
 
 ALPHA 43: carregue consultas semânticas recentes na Memória pessoal, selecione uma, revise a prévia, escolha um modelo conversacional e confirme Continuar conversa. Não exige embeddings. Salve a continuação explicitamente; o novo arquivo referencia o anterior sem copiá-lo integralmente.
+
+ALPHA 44: Captura rápida > Hub de informações. Guarde texto, link ou áudio sem precisar decidir a categoria. Revise a entrada, marque estudar/guardar/arquivar, escreva assunto e avaliação, encaminhe opcionalmente para mapa existente. O mesmo cartão e seus anexos permanecem no hub e na memória. Arquivar não exclui; links não são abertos/verificados.

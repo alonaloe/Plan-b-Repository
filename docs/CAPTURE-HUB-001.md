@@ -1,0 +1,14 @@
+# Alpha 44 — Hub de informações / recepção universal
+## Motivação
+Uma estação de recepção para registrar qualquer informação antes de decidir seu valor ou destino. Capturar primeiro, avaliar depois: receber ideias, links, mensagens copiadas, áudios, temas de estudo e produtos. Não exigir uma categoria precoce, preservar o registro bruto. A Central de Comando poderá futuramente auxiliar a análise de relevância, duplicatas, fontes e encaminhamentos.
+## Implementação
+- Captura rápida passa a sugerir categoria Outro inicialmente no Desktop, mas mantém as categorias anteriores e aceita as capturas móveis já importadas. Hub mostra todas as capturas existentes; registros antigos sem triagem entram como A avaliar. A pesquisa literal usa título, texto, categoria, assunto, avaliação e mapa, com 20 registros por página. Contagens abrangem todas as capturas.
+- Cada registro tem estado A avaliar, Estudar, Guardar ou Arquivado, assunto livre e avaliação privada. Pode encaminhar o mesmo cartão a um mapa existente; não duplica nem apaga texto, áudio, identificador ou recibo de importação. Mantém referência do original e visibilidade no hub. Se excluir o mapa de destino, as regras existentes de exclusão de cartões continuam a valer; arquivar pelo hub não exclui nada.
+- A avaliação é registrada em data.captureHub, preservando metadados de captura, de voz e os anexos. A API valida estado, texto, destino válido, digest da versão e confirmação; revisões concorrentes são rejeitadas, transação SQLite. A memória literal/semântica existente pode localizar o conteúdo original. Notas de triagem são pesquisáveis no hub, não são automaticamente incluídas no prompt do Núcleo.
+- Links são strings inertes; indicador de possíveis links não é verificação de segurança ou veracidade. Nenhuma URL é acessada automaticamente. Não importa Signal automaticamente, não quebra criptografia, não analisa mérito ou veracidade por IA nesta versão.
+## Próximos passos
+- Triagem assistida local com consentimento: resumir, listar questões de verificação, sugerir tema/destino, identificar duplicatas e grau de incerteza; decisão humana, sem eliminar o original.
+- Fluxo de compartilhamento explícito (quando tecnicamente suportado), anexos adicionais com validação, metadados de procedência e exportação. Sem copiar contas/senhas/históricos privados ao GitHub.
+- Consolidar Hub no painel da Central de Comando e permitir processamento em lote com monitoramento.
+## Testes
+HTTP/SQLite: capturas anteriores e novas, exclusão de notas fora do hub, filtro, mudança de mapa, preservação dos bytes do áudio e recibo, confirmação obrigatória, destino inexistente, alteração concorrente, persistência após reinício, arquivamento sem exclusão e recuperação na memória. Teste físico Windows/celular e análise gerativa de triagem pendentes.

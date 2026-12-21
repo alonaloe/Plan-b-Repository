@@ -184,3 +184,5 @@ as instruções do painel Voz; a presença dos arquivos não comprova a
 inferência no seu computador.
 
 Alpha 51: em Captura rápida > Transcrição local, salve a revisão e escolha Enviar revisão salva ao Hub. O texto vira uma nota pendente vinculada ao áudio, que continua no original. A mesma revisão não duplica a nota; alterações posteriores não sobrescrevem as versões anteriores.
+
+Alpha 52: no Hub, abra uma captura e escolha Relacionar com minha memória (IA local). Selecione um modelo de embeddings do Ollama, confirme o escopo e consulte páginas de até 60 fontes. Arquivos de conversas são opcionais. Similaridade não equivale a verificação; nenhum vínculo é criado automaticamente.

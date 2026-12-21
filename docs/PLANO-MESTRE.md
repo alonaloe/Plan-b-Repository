@@ -160,3 +160,6 @@ Central Desktop exibe contadores privados da fila de voz, pendências de revisã
 
 ### Alpha 51 — Voz → Hub
 - Envio explícito de revisão persistida ao Hub, nota vinculada à captura original, sem duplicação de áudio e com deduplicação por origem/conteúdo. Revisões novas criam snapshots independentes; originais preservados. Ver VOICE-HUB-001.md.
+
+### Alpha 52 — Hub → memória semântica
+- Pesquisa local por significado com base na captura, modelo de embeddings, escopo de cartões/voz e arquivos opcionais, exclusão da própria origem, paginação e fontes consultáveis. Não escreve vínculos automaticamente. Ver HUB-MEMORY-001.md.

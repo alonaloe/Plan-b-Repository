@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.51";
+const VERSION = "2.1-desktop-alpha.52";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -557,6 +557,23 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             const queue=hubQueue.finish(job.queue,job.target,result);
             return json(res,{queue:parts[2]==="queue-step-summary"?hubQueue.summary():queue});
           }finally{res.off("close",cancel);hubStepRunning=false;aiRunning=false;}
+        }
+        if(parts[2]==="related-memory"){
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,id,includeArchives,localOnlyConfirmed,model,page"||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.includeArchives!=="boolean"||!Number.isSafeInteger(b.page)||b.page<1||b.page>1000)fail(400,"Confirme a busca por significado e o escopo local");
+          const target={id:b.id,digest:b.digest,model:b.model,confirmed:true,localOnlyConfirmed:true};
+          const input=captureHub.analysisInput(target);
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+          if(typeof ollama.embed!=="function")fail(503,"Modelo de embeddings indisponível");
+          const body=input.text.trim(),query=body.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
+          const filters={query:"",kind:"all",includeArchives:b.includeArchives};
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const result=await searchSemanticMemory(s,{query,filters,model:b.model,confirmed:true,localOnlyConfirmed:true,depth:"deep",page:b.page},(m,i,signal)=>ollama.embed(m,i,signal),controller.signal,undefined,b.id);
+            if(controller.signal.aborted||res.destroyed)return;
+            captureHub.analysisInput(target);
+            return json(res,{...result,id:b.id,digest:b.digest,model:b.model,queryTruncated:input.truncated||body.length>query.length,includeArchives:b.includeArchives,externalVerified:false});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="analyze"){
           if(!modelName(b?.model))fail(400,"Selecione um modelo local");

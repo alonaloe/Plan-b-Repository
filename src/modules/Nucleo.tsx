@@ -1,3 +1,4 @@
+import {ProfileConsent} from "./PersonalProfile";
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send, Volume2, VolumeX, Trash2, Repeat, Wand2, Paperclip, X, ThumbsUp, ThumbsDown, Copy, FileText, Globe, WifiOff, Cpu, Check } from "lucide-react";
 import AISetupPanel from "./AISetupPanel";
@@ -19,13 +20,14 @@ type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; 
 type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 type LocalModel = {name:string;size:number};
 type ContextRef = {id:number;title:string;source:string;start:number;excerpt:string;digest:string};
-type LocalAiReply = {model:string;text:string;references:Array<{id:number;title:string;source:string}>;truncated:boolean};
+type LocalAiReply = {profileApplied?:boolean;model:string;text:string;references:Array<{id:number;title:string;source:string}>;truncated:boolean};
 
 function LocalAiPanel({screen}:{screen?:ScreenCapture}){
   const [models,setModels]=useState<LocalModel[]>([]),[model,setModel]=useState("");
   const [prompt,setPrompt]=useState(screen?"Descreva o que está visível nesta tela e indique, sem executar, os próximos passos.":""),[query,setQuery]=useState("");
   const [refs,setRefs]=useState<ContextRef[]>([]),[selected,setSelected]=useState<number[]>([]);
   const [localOnly,setLocalOnly]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[reply,setReply]=useState<LocalAiReply|null>(null);
+  const [profileDigest,setProfileDigest]=useState<string|null>(null);
   const lock=useRef(false),controller=useRef<AbortController|null>(null);
   useEffect(()=>()=>controller.current?.abort(),[]);
   async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setError("");try{await fn();}catch(e){setError(e instanceof Error?e.message:"IA local indisponível");}finally{lock.current=false;setBusy(false);}}
@@ -34,12 +36,12 @@ function LocalAiPanel({screen}:{screen?:ScreenCapture}){
   }
   async function ask(){
     if(!model||!localOnly||!prompt.trim()||lock.current)return;
-    if(!confirm(`Enviar esta pergunta${screen?" e a imagem capturada":selected.length?` e ${selected.length} trechos selecionados`:""} ao Ollama local? Nenhuma ação será executada.`))return;
+    if(!confirm(`Enviar esta pergunta${screen?" e a imagem capturada":selected.length?` e ${selected.length} trechos selecionados`:""}${profileDigest?" e o perfil selecionado":""} ao Ollama local? Nenhuma ação será executada.`))return;
     setReply(null);
     await task(async()=>{
       const abort=new AbortController();controller.current=abort;
       try{
-        const r=await fetch("/api/local-ai/chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:abort.signal,body:JSON.stringify({model,prompt,refs:refs.filter(x=>selected.includes(x.id)).map(({id,start,digest})=>({id,start,digest})),...(screen?{image:screen}:{}),confirmed:true,localOnlyConfirmed:true})});
+        const r=await fetch("/api/local-ai/chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:abort.signal,body:JSON.stringify({model,prompt,refs:refs.filter(x=>selected.includes(x.id)).map(({id,start,digest})=>({id,start,digest})),...(screen?{image:screen}:{}),confirmed:true,localOnlyConfirmed:true,...(profileDigest?{profileDigest}:{})})});
         const data=await r.json();if(!r.ok)throw Error(data.error||"Consulta local não concluída");setReply(data as LocalAiReply);
       }finally{controller.current=null;}
     });
@@ -51,6 +53,7 @@ function LocalAiPanel({screen}:{screen?:ScreenCapture}){
       <button className="chip" disabled={busy} onClick={()=>void task(refresh)}>Detectar modelos instalados</button>
       {models.length>0&&<select className="input" aria-label="Modelo IA local" disabled={busy} value={model} onChange={e=>setModel(e.target.value)}>{models.map(m=><option key={m.name} value={m.name}>{m.name} ({(m.size/1e9).toFixed(1)} GB)</option>)}</select>}
       <label className="small"><input type="checkbox" checked={localOnly} disabled={busy} onChange={e=>setLocalOnly(e.target.checked)}/> Confirmei que o Ollama está configurado em modo somente local, sem recursos de nuvem.</label>
+      <ProfileConsent digest={profileDigest} onChange={setProfileDigest} disabled={busy}/>
       <textarea className="input" aria-label="Pergunta ao modelo local" placeholder="Pergunte ao Núcleo local" value={prompt} onChange={e=>setPrompt(e.target.value)} disabled={busy} maxLength={6000} rows={3}/>
       {!screen&&<>
         <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input className="input" aria-label="Buscar trechos da memória" placeholder="Buscar termos na memória" value={query} maxLength={200} disabled={busy} onChange={e=>setQuery(e.target.value)}/><button className="chip" disabled={busy||!query.trim()} onClick={()=>void task(async()=>{setSelected([]);setRefs(await api.post<ContextRef[]>("/api/local-ai/context",{query}));})}>Pesquisar contexto</button></div>
@@ -59,7 +62,7 @@ function LocalAiPanel({screen}:{screen?:ScreenCapture}){
       <button className="chip" disabled={busy||!model||!localOnly||!prompt.trim()} onClick={()=>void ask()}>Consultar IA local</button>
       {busy&&<button className="chip" disabled={!controller.current} onClick={()=>controller.current?.abort()}>Cancelar consulta</button>}
       {error&&<p role="alert" className="small">{error}</p>}
-      {reply&&<div style={{display:"grid",gap:5}}><strong>{reply.model}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{reply.text}</div>{reply.references.length>0&&<p className="muted small">Contexto enviado: {reply.references.map(r=>r.title+" (#"+r.id+")").join(" · ")}</p>}{reply.truncated&&<p className="small muted">Resposta atingiu o limite de geração.</p>}<button className="chip" onClick={()=>setReply(null)}>Limpar resposta</button></div>}
+      {reply&&<div style={{display:"grid",gap:5}}><strong>{reply.model}</strong>{reply.profileApplied&&<span className="small muted">Perfil pessoal incluído nesta consulta.</span>}<div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{reply.text}</div>{reply.references.length>0&&<p className="muted small">Contexto enviado: {reply.references.map(r=>r.title+" (#"+r.id+")").join(" · ")}</p>}{reply.truncated&&<p className="small muted">Resposta atingiu o limite de geração.</p>}<button className="chip" onClick={()=>setReply(null)}>Limpar resposta</button></div>}
       <p className="muted small" aria-live="polite">{busy?"Processando localmente…":"Modo consultivo; a resposta não executa ações nem é gravada no histórico automaticamente."}</p>
     </div>
   </details>;

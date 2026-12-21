@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.32";
+const VERSION = "2.1-desktop-alpha.33";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -418,6 +418,18 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(method!=="POST")fail(405,"Método inválido");
         const b=await jsonBody(req);
         if(parts[2]==="preview")return json(res,memoryLinks.preview(b));
+        if(parts[2]==="semantic"){
+          if(!plain(b)||Object.keys(b).some(k=>!["model","filters","refs","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model))fail(400,"Confirme o modelo local e as fontes selecionadas");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+          const refs=memoryLinks.resolve(b);
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const answer=await ollama.chat({model:b.model,prompt:'Compare as fontes selecionadas pelo significado, mesmo sem palavras comuns. Devolva somente um array JSON de até dez objetos com exatamente as chaves a, b, quoteA, quoteB, reason. a e b são IDs M1, M2 etc. quoteA e quoteB são sequências literais de 4 a 180 caracteres copiadas dos títulos ou trechos correspondentes (não da origem). reason explica a hipótese em português em até 500 caracteres. Não invente relações, não trate diálogos antigos como fatos. Se não existir hipótese útil, retorne [].',references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},controller.signal);
+            if(controller.signal.aborted||res.destroyed)return;
+            return json(res,memoryLinks.semanticPreview(b,refs,answer));
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
         if(parts[2]==="accept"){const r=memoryLinks.accept(b);return json(res,r,r.duplicate?200:201);}
         if(parts[2]==="remove")return json(res,memoryLinks.remove(b));
         fail(404,"Operação inválida");

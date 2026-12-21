@@ -157,3 +157,6 @@ Painel Desktop de trabalhos do Núcleo, resumo privado da fila, ocupação IA/vo
 
 ## CENTRAL-VOICE-001 — Alpha 50
 Central Desktop exibe contadores privados da fila de voz, pendências de revisão e prontidão do motor. Pausa e retomada persistentes e direcionadas, sem sobrescrever idioma/modo automático; atalho para as transcrições. O worker existente continua no servidor, não há execução com PC suspenso/desligado. Ver CENTRAL-VOICE-001.md, CC-04 e CC-10.
+
+### Alpha 51 — Voz → Hub
+- Envio explícito de revisão persistida ao Hub, nota vinculada à captura original, sem duplicação de áudio e com deduplicação por origem/conteúdo. Revisões novas criam snapshots independentes; originais preservados. Ver VOICE-HUB-001.md.

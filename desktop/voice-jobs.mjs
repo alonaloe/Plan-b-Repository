@@ -1,5 +1,5 @@
 // Persistent, single-worker transcription queue. Audio and raw transcript are immutable by this feature.
-import {createHash} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 import {voiceFormats,languages} from "./local-voice.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -18,7 +18,8 @@ export function createVoiceJobs({store,engine,clock=Date.now,pressure=()=>[],loc
  let config=store.meta("voiceConfig")??{};config={paused:config.paused===true,automatic:config.automatic===true,since:typeof config.since==="string"?config.since:null,language:languages.includes(config.language)?config.language:"auto"};
  let active=null,controller=null,activeId=null,closing=false,deferred=null;
  const query=id=>db.prepare("SELECT * FROM voice_jobs WHERE file_id=?").get(id);
- function publicJob(r){return {fileId:r.file_id,cardId:r.card_id,status:r.status,language:r.language,createdAt:r.created_at,updatedAt:r.updated_at,error:r.error,rawText:r.raw_text,editedText:r.edited_text,reviewedAt:r.reviewed_at,seconds:r.seconds,engine:r.engine,model:r.model};}
+ const revision=r=>r.status==="done"&&r.reviewed_at&&typeof r.edited_text==="string"?sha(JSON.stringify([r.file_id,r.source_sha,r.edited_text,r.reviewed_at])):null;
+ function publicJob(r){return {revision:revision(r),fileId:r.file_id,cardId:r.card_id,status:r.status,language:r.language,createdAt:r.created_at,updatedAt:r.updated_at,error:r.error,rawText:r.raw_text,editedText:r.edited_text,reviewedAt:r.reviewed_at,seconds:r.seconds,engine:r.engine,model:r.model};}
  function audio(id){
   if(!idOk(id))fail(400,"Arquivo inválido");
   const f=db.prepare("SELECT * FROM files WHERE id=?").get(id),c=f&&store.get("cards",f.card_id);
@@ -76,6 +77,25 @@ export function createVoiceJobs({store,engine,clock=Date.now,pressure=()=>[],loc
   const j=idOk(id)&&query(id);if(!j||j.status!=="done"||typeof text!=="string"||!text.trim()||text.length>40000)fail(400,"Revise uma transcrição concluída");
   db.prepare("UPDATE voice_jobs SET edited_text=?,reviewed_at=?,updated_at=? WHERE file_id=?").run(text.trim(),now(),now(),id);return publicJob(query(id));
  }
+ // Explicit snapshot of a saved review. A repeat is idempotent, a new text creates a new linked note.
+ function sendToHub(b){
+  if(!b||Object.keys(b).sort().join(",")!=="confirmed,fileId,revision"||b.confirmed!==true||!idOk(b.fileId)||typeof b.revision!=="string"||!/^[a-f0-9]{64}$/.test(b.revision))fail(400,"Confirme uma revisão salva");
+  return store.transaction(()=>{
+   const j=query(b.fileId);
+   if(!j||j.status!=="done"||!j.reviewed_at||typeof j.edited_text!=="string"||!j.edited_text.trim()||j.edited_text.length>40000||!j.edited_text.isWellFormed())fail(409,"Salve a revisão antes de enviar ao Hub");
+   if(revision(j)!==b.revision)fail(409,"A revisão mudou; reabra a transcrição");
+   const f=audio(b.fileId),source=store.requireRecord("cards",j.card_id);
+   if(f.card_id!==j.card_id||sha(f.bytes)!==j.source_sha)fail(409,"Áudio original alterado");
+   const category=source.data.quickCapture.category,text=j.edited_text;
+   const sourceCaptureId=source.data.quickCapture.id;
+   const key=sha(JSON.stringify([sourceCaptureId,j.source_sha,text]));
+   const existing=store.list("cards").find(c=>c.data?.quickCapture&&c.data?.captureVoice?.key===key);
+   if(existing)return {id:existing.id,duplicate:true};
+   const card=store.add("cards",{spaceId:source.spaceId,type:"nota",title:Array.from("Transcrição — "+text.replace(/\s+/g," ")).slice(0,100).join(""),body:text,status:"aberta",data:{quickCapture:{id:randomUUID(),digest:sha(JSON.stringify([category,text,null])),category,hasAudio:false},captureVoice:{key,sourceCaptureId,sourceAudioSha:j.source_sha,reviewedAt:j.reviewed_at}}});
+   store.add("links",{fromId:source.id,toId:card.id,label:"Transcrição revisada da captura"});
+   return {id:card.id,duplicate:false};
+  });
+ }
  function get(id){const j=idOk(id)&&query(id);if(!j)fail(404,"Transcrição não encontrada");return publicJob(j);}
  function search(q){
   if(typeof q!=="string"||!q.trim()||q.length>200)fail(400,"Informe texto de pesquisa");
@@ -119,5 +139,5 @@ export function createVoiceJobs({store,engine,clock=Date.now,pressure=()=>[],loc
   }catch{deferred="Fila local indisponível";}
  }
  async function close(){closing=true;controller?.abort();await active;}
- return {status,summary,configure,configurePatch,enqueue,cancel,review,get,search,tick,close,isRunning:()=>activeId!==null};
+ return {status,summary,configure,configurePatch,enqueue,cancel,review,sendToHub,get,search,tick,close,isRunning:()=>activeId!==null};
 }

@@ -668,3 +668,44 @@ test("Central de voz: resumo sem conteúdo, pausa persistente, configuração pa
   const audio=await fetch(run.url+"/api/quick-capture/audio/"+a.attachments[0].id);assert.equal(audio.status,200);assert.deepEqual(Buffer.from(await audio.arrayBuffer()),bytes);
  }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Voz → Hub: revisão explícita, vínculo, idempotência, nova versão, pesquisa e preservação após reinício",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-voice-hub-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ const raw="Transcrição automática fictícia";
+ const voiceEngine={status:()=>({ready:true}),transcribe:async()=>({text:raw,seconds:1,engine:"whisper.cpp",model:"ggml-base.bin"})};
+ let prompt;
+ const ollama={chat:async b=>{prompt=JSON.stringify(b.references);return {text:"Análise fictícia",model:b.model,truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,voiceEngine,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const bytes=Buffer.from("RIFF0000WAVE000000000000");
+  const source=await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Nota original fictícia",audio:{mime:"audio/wav",base64:bytes.toString("base64")}},201);
+  const fileId=source.attachments[0].id;
+  const send=(revision,status=200,extra={})=>req("/api/voice/send-to-hub",{fileId,revision,confirmed:true,...extra},status);
+  await send("f".repeat(64),409);
+  await req("/api/voice/enqueue",{fileId,language:"pt",confirmed:true},202);
+  let j;for(let n=0;n<100;n++){j=await req("/api/voice/job?id="+fileId);if(j.status==="done")break;await new Promise(r=>setTimeout(r,20));}assert.equal(j.status,"done");assert.equal(j.revision,null);
+  await send("f".repeat(64),409);
+  const reviewed=await req("/api/voice/review",{fileId,text:"Projeto fictício: organizar um observatório.",confirmed:true});
+  assert.match(reviewed.revision,/^[a-f0-9]{64}$/);assert.equal(reviewed.rawText,raw);
+  await send(reviewed.revision,400,{confirmed:false});await send(reviewed.revision,400,{text:"forjado"});await send("f".repeat(64),409);
+  const first=await send(reviewed.revision,201);assert.equal(first.duplicate,false);assert.deepEqual(await send(reviewed.revision),{id:first.id,duplicate:true});
+  const card=await req("/api/cards/"+first.id);assert.equal(card.body,reviewed.editedText);assert.equal(card.spaceId,source.card.spaceId);assert.equal(card.data.quickCapture.category,"Ideia");assert.equal(card.data.quickCapture.hasAudio,false);
+  assert.equal((await req("/api/links")).filter(l=>l.fromId===source.card.id&&l.toId===first.id&&l.label==="Transcrição revisada da captura").length,1);
+  const hub=await req("/api/capture-hub/list",{state:"pendente",query:"observatório"});assert.equal(hub.total,1);assert.equal(hub.items[0].id,first.id);assert.match(hub.items[0].importOrigin,/Transcrição revisada/);
+  const target={id:first.id,digest:hub.items[0].digest,model:"chat:local",confirmed:true,localOnlyConfirmed:true};await req("/api/capture-hub/analyze",target);assert.match(prompt,/observatório/);
+  const recalled=await req("/api/personal-recall",{query:"observatório"});assert.ok(recalled.items.some(x=>x.cardId===first.id&&x.source==="cópia de transcrição revisada"));
+  // More than 8k, no truncation at capture or transfer; local triage still discloses its input cap.
+  const long="Revisão alternativa fictícia. "+"texto ".repeat(1700)+"fim íntegro";
+  const secondReview=await req("/api/voice/review",{fileId,text:long,confirmed:true});await send(reviewed.revision,409);
+  const second=await send(secondReview.revision,201);assert.notEqual(second.id,first.id);assert.equal((await req("/api/cards/"+second.id)).body,long);assert.equal((await req("/api/cards/"+first.id)).body,reviewed.editedText);
+  const found=(await req("/api/capture-hub/list",{state:"pendente",query:"fim íntegro"})).items[0];assert.equal(found.id,second.id);
+  const analysis=await req("/api/capture-hub/analyze",{...target,id:found.id,digest:found.digest});assert.equal(analysis.inputTruncated,true);
+  await run.close();run=await start();assert.deepEqual(await send(secondReview.revision),{id:second.id,duplicate:true});
+  assert.equal((await req("/api/cards/"+source.card.id)).body,source.card.body);const current=await req("/api/voice/job?id="+fileId);assert.equal(current.rawText,raw);assert.equal(current.editedText,long);
+  const audio=await fetch(run.url+"/api/quick-capture/audio/"+fileId);assert.equal(audio.status,200);assert.deepEqual(Buffer.from(await audio.arrayBuffer()),bytes);
+  await req("/api/cards/"+first.id,undefined,200,"DELETE");assert.equal((await req("/api/voice/job?id="+fileId)).rawText,raw);
+  assert.doesNotMatch(JSON.stringify((await req("/api/desktop-work")).voice),/observatório|fim íntegro|revision|sourceAudioSha/);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

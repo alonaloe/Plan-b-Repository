@@ -182,3 +182,5 @@ para revisar ou cancelar um áudio. O servidor deve permanecer ligado.
 Whisper, FFmpeg e o modelo local ainda precisam ser instalados conforme
 as instruções do painel Voz; a presença dos arquivos não comprova a
 inferência no seu computador.
+
+Alpha 51: em Captura rápida > Transcrição local, salve a revisão e escolha Enviar revisão salva ao Hub. O texto vira uma nota pendente vinculada ao áudio, que continua no original. A mesma revisão não duplica a nota; alterações posteriores não sobrescrevem as versões anteriores.

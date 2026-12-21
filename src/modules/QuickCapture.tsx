@@ -266,7 +266,7 @@ export default function QuickCapture(){
  <BatchImport onImported={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>
  <CaptureHub focusQueue={nav.triage===true} refreshKey={hubRefresh} onReviewed={()=>{void refresh().catch(()=>{});bump();}}/>
  <PersonalRecall/>
- <VoicePanel focusVoice={nav.voice===true} audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
+ <VoicePanel onSentToHub={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}} focusVoice={nav.voice===true} audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
  <MobileBridge onImport={()=>{void refresh();bump();setHubRefresh(n=>n+1);}}/>
  <section className="panel" style={panel}><h2>Últimas capturas ({history.length})</h2>{!history.length&&<p className="small muted">Nenhuma captura registrada.</p>}
  {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a></div>)}<CaptureOrganizer card={card} files={attachments.filter(a=>types.includes(a.mime))} onCreated={()=>bump()}/></article>)}</section>

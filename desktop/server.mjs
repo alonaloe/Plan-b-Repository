@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.50";
+const VERSION = "2.1-desktop-alpha.51";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -593,6 +593,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(operation==="enqueue"){const r=voice.enqueue(b.fileId,b.language);voice.tick();return json(res,r,202);}
         if(operation==="cancel")return json(res,voice.cancel(b.fileId));
         if(operation==="review")return json(res,voice.review(b.fileId,b.text));
+        if(operation==="send-to-hub"){const result=voice.sendToHub(b);return json(res,result,result.duplicate?200:201);}
         fail(404,"Operação de voz inválida");
       }
       if(kind==="mobile-bridge"){

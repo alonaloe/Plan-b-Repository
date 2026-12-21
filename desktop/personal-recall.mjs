@@ -58,7 +58,7 @@ export function searchPersonalMemory(store,body,date=new Date(),internalLimit=30
   const isCapture=!!c.data?.quickCapture,origin=inherited.get(c.id),type=Object.hasOwn(types,c.type)?types[c.type]:null;
   if(!type)continue;
   const matches=kind==="all"||kind===type||(isCapture&&(kind==="capture"||kind==="idea"&&c.data.quickCapture.category==="Ideia"));
-  if(matches)add(c,{kind:isCapture?"capture":type,source:isCapture?"captura de texto":origin?"cartão de captura":"cartão",content:c.body},origin);
+  if(matches)add(c,{kind:isCapture?"capture":type,source:isCapture?(c.data.captureVoice?"cópia de transcrição revisada":"captura de texto"):origin?"cartão de captura":"cartão",content:c.body},origin);
  }
  if(["all","capture","voice","idea"].includes(kind)){
   for(const j of store.db.prepare("SELECT file_id,card_id,raw_text,edited_text FROM voice_jobs WHERE status='done'").iterate()){

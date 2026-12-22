@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.54";
+const VERSION = "2.1-desktop-alpha.55";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -187,6 +187,23 @@ function saveProfile(s,b){
   const profile=validateProfile(b.profile),digest=createHash("sha256").update(JSON.stringify(profile)).digest("hex");
   s.setMeta(profileKey,{profile,digest,updatedAt:now()});
   return readProfile(s);
+}
+// Backups contain preferences only by explicit opt-in. Restoring never replaces an existing profile.
+function portableProfile(s){
+  const {profile,digest}=readProfile(s);
+  return profile?{version:1,profile,digest}:undefined;
+}
+function restorePortableProfile(s,section,confirmed){
+  if(section===undefined)return undefined;
+  if(!plain(section)||Object.keys(section).sort().join(",")!=="digest,profile,version"||section.version!==1)fail(400,"Seção de perfil inválida");
+  const profile=validateProfile(section.profile),digest=createHash("sha256").update(JSON.stringify(profile)).digest("hex");
+  if(section.digest!==digest)fail(400,"Integridade do perfil inválida");
+  if(!confirmed)return "skipped";
+  const current=readProfile(s);
+  if(current.digest===digest)return "unchanged";
+  if(current.profile!==null)return "conflict";
+  saveProfile(s,{confirmed:true,expectedDigest:null,profile});
+  return "restored";
 }
 const memoryDigest=r=>createHash("sha256").update(JSON.stringify([r.id,r.title,r.source,r.start,r.excerpt])).digest("hex");
 function memoryExcerpt(row,start){
@@ -359,7 +376,7 @@ function createStore(dataDir) {
     for(const kind of Object.keys(schema))b[exportNames[kind]??kind]=list(kind).map(row=>{if(kind!=="messages"||!plain(row.meta))return row;const {undoToken,undoDone,...meta}=row.meta;return {...row,meta};});
     return b;
   }
-  function importData(b,restoreLinks){
+  function importData(b,restoreLinks,restoreProfile=false){
     if(!plain(b)||b.formato!=="plan-b-backup-v2")fail(400,"Backup Plan-B 2 inválido");
     const fingerprint=createHash("sha256").update(JSON.stringify(b)).digest("hex");
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
@@ -379,8 +396,9 @@ function createStore(dataDir) {
       const archives=b.conversationArchives??[];if(!Array.isArray(archives)||archives.length>10000)fail(400,"Arquivo de conversas inválido");for(const archive of archives){const r=importConversation(archive);if(Number.isSafeInteger(archive.id)&&archive.id>0)maps.conversationArchives.set(archive.id,r.id);}
       const importedLinks=restoreLinks(b.memoryLinks,maps);if(b.memoryLinks!==undefined)setMeta("memoryLinksLastImport",importedLinks);
       if(Array.isArray(b.settings)){const allowed=Object.fromEntries(b.settings.filter(x=>x&&Object.hasOwn(defaults,x.key)).map(x=>[x.key,x.value]));setMeta("settings",{...settings(),...allowed});}
+      const profileResult=restorePortableProfile({meta,setMeta},b.personalProfile,restoreProfile);
       setMeta("import:"+fingerprint,true);
-      return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0,...(b.memoryLinks!==undefined?{memoryLinks:importedLinks}:{})};
+      return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0,...(b.memoryLinks!==undefined?{memoryLinks:importedLinks}:{}),...(profileResult!==undefined?{personalProfile:profileResult}:{})};
     });
   }
   return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData,createNucleoRecord,undoNucleoRecord,importConversation,searchConversations,contextSearch,resolveContext};
@@ -841,8 +859,15 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="overview"&&method==="GET")return json(res,s.overview());
       if(kind==="settings"){if(method==="GET")return json(res,s.settings());if(method==="PATCH"){const b=await jsonBody(req);s.setMeta("settings",{...s.settings(),...Object.fromEntries(Object.keys(defaults).filter(k=>Object.hasOwn(b,k)).map(k=>[k,b[k]]))});return json(res,s.settings());}}
       if(kind==="usage")return json(res,method==="GET"?[]:{ok:true});
-      if(kind==="export"&&method==="GET")return json(res,{...s.exportData(),memoryLinks:memoryLinks.exportPortable()},200,{"content-disposition":"attachment; filename=plan-b-local-registros.json"});
-      if(kind==="import"&&method==="POST")return json(res,s.importData(await jsonBody(req),memoryLinks.importPortable));
+      if(kind==="export"&&method==="GET"){
+        if(parts.length!==2||q.size>1||q.size===1&&q.get("includeProfile")!=="1")fail(400,"Opção de exportação inválida");
+        const personalProfile=q.has("includeProfile")?portableProfile(s):undefined;
+        return json(res,{...s.exportData(),memoryLinks:memoryLinks.exportPortable(),...(personalProfile?{personalProfile}:{})},200,{"content-disposition":"attachment; filename="+(personalProfile?"plan-b-local-privado-com-perfil.json":"plan-b-local-registros.json")});
+      }
+      if(kind==="import"&&method==="POST"){
+        if(parts.length!==2||q.size>1||q.size===1&&q.get("restoreProfile")!=="1")fail(400,"Opção de importação inválida");
+        return json(res,s.importData(await jsonBody(req),memoryLinks.importPortable,q.has("restoreProfile")));
+      }
       if(kind==="files"){
         if(method==="POST"&&!id){const cardId=Number(q.get("card"));s.requireRecord("cards",cardId);const file=await readBody(req,5*1024*1024);if(!file.length)fail(400,"Arquivo vazio");const name=decodeURIComponent(req.headers["x-file-name"]??"arquivo").replace(/[\x00-\x1f\/\\]/g,"_").slice(0,250);const type=safeMime(req.headers["content-type"]??"");const r=s.db.prepare("INSERT INTO files(card_id,name,mime,content,created_at) VALUES(?,?,?,?,?)").run(cardId,name,type,file,now());return json(res,s.files(cardId).find(f=>f.id===Number(r.lastInsertRowid)),201);}
         const f=s.db.prepare("SELECT * FROM files WHERE id=?").get(id);if(!f)fail(404,"Anexo não encontrado");

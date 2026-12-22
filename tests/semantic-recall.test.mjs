@@ -835,3 +835,44 @@ test("Backup portátil da rede: remapeia cartões e arquivos, preserva evidênci
   await req("/api/memory-links/list?page=21",undefined,400);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Perfil portátil: exportação opt-in, restauração explícita, conflito, corrupção e persistência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-profile-portable-")),distDir=join(root,"dist");let run;
+ const profile={format:"plan-b-profile-v1",language:"en-US",style:"detailed",preferences:["Preferência fictícia de teste"]};
+ const other={...profile,language:"pt-BR",preferences:["Perfil existente fictício"]};
+ const calls=[],ollama={chat:async b=>{calls.push(b);return {model:b.model,text:"Resposta fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=data=>startDesktop({distDir,dataDir:join(root,data),port:0,mobilePort:0,ollama});
+  run=await start("source");
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  assert.equal((await req("/api/export?includeProfile=1")).personalProfile,undefined);
+  const saved=await req("/api/personal-profile",{confirmed:true,expectedDigest:null,profile});
+  await req("/api/cards",{type:"nota",title:"Registro fictício",body:"Conteúdo de teste"},201);
+  const ordinary=await req("/api/export");assert.equal(ordinary.personalProfile,undefined);assert.doesNotMatch(JSON.stringify(ordinary),/Preferência fictícia/);
+  const backup=await req("/api/export?includeProfile=1");assert.deepEqual(backup.personalProfile,{version:1,profile,digest:saved.digest});
+  await req("/api/export?includeProfile=0",undefined,400);
+  await req("/api/export?includeProfile=1&includeProfile=1",undefined,400);
+  await run.close();run=await start("destination");
+  const damaged=structuredClone(backup);damaged.personalProfile.profile.preferences[0]="Alteração não confirmada";
+  await req("/api/import?restoreProfile=1",damaged,400);assert.equal((await req("/api/cards")).length,0);assert.equal((await req("/api/personal-profile")).profile,null);
+  await req("/api/import?restoreProfile=0",backup,400);
+  const receipt=await req("/api/import?restoreProfile=1",backup);assert.equal(receipt.personalProfile,"restored");
+  assert.equal((await req("/api/personal-profile")).digest,saved.digest);
+  await run.close();run=await start("destination");
+  assert.deepEqual((await req("/api/personal-profile")).profile,profile);
+  const b={model:"test:local",prompt:"Teste",refs:[],confirmed:true,localOnlyConfirmed:true};
+  await req("/api/local-ai/chat",b);assert.equal(calls.at(-1).profile,undefined);
+  await req("/api/local-ai/chat",{...b,profileDigest:saved.digest});assert.deepEqual(calls.at(-1).profile,profile);
+  await req("/api/import?restoreProfile=1",{...backup,exportadoEm:"another"}).then(r=>assert.equal(r.personalProfile,"unchanged"));
+  await run.close();run=await start("conflict");
+  const existing=await req("/api/personal-profile",{confirmed:true,expectedDigest:null,profile:other});
+  assert.equal((await req("/api/import?restoreProfile=1",backup)).personalProfile,"conflict");
+  assert.deepEqual(await req("/api/personal-profile"),existing);
+  await run.close();run=await start("skip");
+  assert.equal((await req("/api/import",backup)).personalProfile,"skipped");
+  assert.equal((await req("/api/personal-profile")).profile,null);
+  assert.equal((await req("/api/import",ordinary)).personalProfile,undefined);
+  assert.equal((await req("/api/personal-profile")).profile,null);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

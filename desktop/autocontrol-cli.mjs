@@ -45,17 +45,31 @@ try{
      if(answer!=="ATIVAR"){console.log("Cancelado.");continue;}
      await agent.enableControl(true);
     }
+    let target=null;
     while(!stopping&&agent.status().mode==="local-control"){
-     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 0. Desativar controle");
+     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 7. Selecionar janela alvo de teclado | 8. Focar janela alvo | 9. Limpar alvo | 0. Desativar controle");
      const op=(await rl.question("Escolha: ")).trim();let a;
      if(op==="0"){await agent.disableControl();break;}
-     if(op==="1")a={kind:"position"};
+     if(op==="7"){
+      if(await rl.question("Listar janelas e títulos localmente? Digite LISTAR: ")!=="LISTAR")continue;
+      const rows=await agent.inventory("targets",true);
+      console.table(rows.map((r,i)=>({n:i+1,pid:r.pid,name:r.name,title:r.title})));
+      const n=Number((await rl.question("Número da janela (0 cancela): ")).trim()),r=rows[n-1];
+      if(!Number.isInteger(n)||!r){console.log("Alvo não alterado.");continue;}
+      if(await rl.question("Vincular teclado a esta janela? Digite VINCULAR: ")!=="VINCULAR")continue;
+      target={pid:r.pid,handle:r.handle,started:r.started};console.log("Janela alvo selecionada:",r.name,r.title);continue;
+     }
+     if(op==="9"){target=null;console.log("Alvo de teclado removido.");continue;}
+     if(op==="8"){if(!target){console.log("Selecione uma janela primeiro.");continue;}a={kind:"focus",target};}
+     else if(op==="1")a={kind:"position"};
      else if(op==="2"){const xy=(await rl.question("Coordenadas x y: ")).trim().split(/\s+/).map(Number);if(xy.length!==2)throw Error("Informe x y");a={kind:"move",x:xy[0],y:xy[1]};}
      else if(op==="3")a={kind:"click",button:(await rl.question("left/right/double: ")).trim()};
      else if(op==="4")a={kind:"type",text:await rl.question("Texto simples (não digite senhas): ")};
      else if(op==="5")a={kind:"key",keys:(await rl.question("Teclas separadas por + (ex. CTRL+S): ")).toUpperCase().split("+").map(s=>s.trim())};
      else if(op==="6")a={kind:"open",path:clean(await rl.question("Caminho absoluto do executável .exe: "))};
      else{console.log("Inválido.");continue;}
+     if(target&&["type","key"].includes(a.kind))a.target=target;
+     if(target&&["move","click"].includes(a.kind))console.log("Atenção: mouse usa coordenadas globais, não o alvo do teclado.");
      try{if(!["position","open"].includes(a.kind))console.log("Prepare a janela alvo. Segure F12 para cancelar.");const r=await agent.desktopAction(a);if(!stopping)console.log(a.kind==="position"?r:"Windows aceitou o pedido; confira o resultado.");}
      catch(e){if(!stopping)console.error("Ação não concluída. Verifique os parâmetros, janela ativa ou cancelamento.");}
     }

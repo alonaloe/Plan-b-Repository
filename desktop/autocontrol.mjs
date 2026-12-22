@@ -52,6 +52,8 @@ async function scoped(root,raw,expect){
  return {path:actual,stat:s};
 }
 const scripts={
+ targets:"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $r=@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object Id | Select-Object -First 100 | ForEach-Object { try { @{Id=$_.Id;ProcessName=$_.ProcessName;MainWindowTitle=$_.MainWindowTitle;Handle=$_.MainWindowHandle.ToInt64().ToString();Started=$_.StartTime.ToUniversalTime().Ticks.ToString()} } catch {} }); ConvertTo-Json -InputObject $r -Compress -Depth 3",
+
  processes:"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $r=@(Get-Process | Sort-Object Id | Select-Object -First 200 Id,ProcessName,@{Name='HasWindow';Expression={ $_.MainWindowHandle -ne 0 }}); ConvertTo-Json -InputObject $r -Compress -Depth 3",
  windows:"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $r=@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object Id | Select-Object -First 100 Id,ProcessName,MainWindowTitle); ConvertTo-Json -InputObject $r -Compress -Depth 3"
 };
@@ -63,6 +65,7 @@ export async function windowsInventory(kind,signal){
  const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-Command",scripts[kind]],{windowsHide:true,timeout:25000,maxBuffer:256*1024,signal,encoding:"utf8"});
  const raw=JSON.parse(stdout.trim());
  if(!Array.isArray(raw))throw Error("Resposta inesperada do Windows");
+ if(kind==="targets")return raw.slice(0,100).filter(r=>validWindowTarget({pid:r.Id,handle:r.Handle,started:r.Started})&&typeof r.ProcessName==="string").map(r=>({pid:r.Id,name:safeText(r.ProcessName).slice(0,200),title:safeText(r.MainWindowTitle??"").slice(0,300),handle:r.Handle,started:r.Started}));
  return raw.slice(0,kind==="windows"?100:200).filter(r=>Number.isInteger(r.Id)&&r.Id>=0&&typeof r.ProcessName==="string").map(r=>({
   pid:r.Id,name:safeText(r.ProcessName).slice(0,200),...(kind==="windows"?{title:safeText(r.MainWindowTitle??"").slice(0,300)}:{hasWindow:r.HasWindow===true})
  }));
@@ -137,13 +140,13 @@ export function createAutoControl({auditDir}){
    });
   },
   async capture(confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run("screen_capture",signal=>captureScreen(signal));},
-  async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="windows"?"windows":"processes",signal=>windowsInventory(kind,signal));}
+  async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="targets"?"targets":kind==="windows"?"windows":"processes",signal=>windowsInventory(kind,signal));}
  };
 }
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","screen_capture"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","targets","screen_capture"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -175,23 +178,28 @@ export async function autoControlSummary(auditDir){
 }
 
 // Explicitly enabled local console session only; no HTTP route accepts these actions.
+export function validWindowTarget(t){
+ return !!t&&typeof t==="object"&&!Array.isArray(t)&&Object.keys(t).sort().join(",")==="handle,pid,started"&&Number.isSafeInteger(t.pid)&&t.pid>0&&t.pid<=2147483647&&typeof t.handle==="string"&&/^[1-9][0-9]{0,18}$/.test(t.handle)&&BigInt(t.handle)<=9223372036854775807n&&typeof t.started==="string"&&/^[1-9][0-9]{0,18}$/.test(t.started)&&BigInt(t.started)<=3155378975999999999n;
+}
 export function validateDesktopAction(raw){
  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Ação inválida");
  const exact=keys=>Object.keys(raw).every(k=>keys.includes(k));
+ const target=raw.target===undefined?{}:validWindowTarget(raw.target)?{target:{pid:raw.target.pid,handle:raw.target.handle,started:raw.target.started}}:null;
+ if(raw.kind==="focus"&&exact(["kind","target"])&&target?.target)return {kind:"focus",...target};
  const coord=n=>Number.isInteger(n)&&n>=-32768&&n<=32767;
  if(raw.kind==="position"&&exact(["kind"]))return {kind:"position"};
  if(raw.kind==="move"&&exact(["kind","x","y"])&&coord(raw.x)&&coord(raw.y))return {kind:"move",x:raw.x,y:raw.y};
  if(raw.kind==="click"&&exact(["kind","button"])&&["left","right","double"].includes(raw.button))return {kind:"click",button:raw.button};
- if(raw.kind==="type"&&exact(["kind","text"])&&typeof raw.text==="string"&&raw.text.length>0&&raw.text.length<=4000&&!/[\u0000-\u001f\u007f]/.test(raw.text))return {kind:"type",text:raw.text};
- if(raw.kind==="key"&&exact(["kind","keys"])&&Array.isArray(raw.keys)&&raw.keys.length>=1&&raw.keys.length<=4){
+ if(raw.kind==="type"&&exact(["kind","text","target"])&&target&&typeof raw.text==="string"&&raw.text.length>0&&raw.text.length<=4000&&!/[\u0000-\u001f\u007f]/.test(raw.text))return {kind:"type",text:raw.text,...target};
+ if(raw.kind==="key"&&exact(["kind","keys","target"])&&target&&Array.isArray(raw.keys)&&raw.keys.length>=1&&raw.keys.length<=4){
   const map={CTRL:17,ALT:18,SHIFT:16,WIN:91,ENTER:13,TAB:9,ESC:27,SPACE:32,BACKSPACE:8,DELETE:46,UP:38,DOWN:40,LEFT:37,RIGHT:39,HOME:36,END:35,PAGEUP:33,PAGEDOWN:34};
   const keys=raw.keys.map(k=>typeof k==="string"?(Object.hasOwn(map,k)?map[k]:/^[A-Z0-9]$/.test(k)?k.charCodeAt(0):/^F(?:[1-9]|1[0-2])$/.test(k)?111+Number(k.slice(1)):null):null);
-  if(keys.every(k=>Number.isInteger(k))&&new Set(keys).size===keys.length&&!keys.includes(123))return {kind:"key",keys};
+  if(keys.every(k=>Number.isInteger(k))&&new Set(keys).size===keys.length&&!keys.includes(123))return {kind:"key",keys,...target};
  }
  if(raw.kind==="open"&&exact(["kind","path"])&&typeof raw.path==="string"&&/^[a-z]:[\\/]/i.test(raw.path)&&/\.exe$/i.test(raw.path)&&!/[\u0000-\u001f]/.test(raw.path))return {kind:"open",path:raw.path};
  throw Error("Ação ou parâmetros inválidos");
 }
-const desktopScript=String.raw`
+export const desktopScript=String.raw`
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 $a=$env:PLANB_DESKTOP_ACTION | ConvertFrom-Json
@@ -209,6 +217,9 @@ public static class PBInput {
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint n,INPUT[] inputs,int size);
  static INPUT Key(ushort vk,ushort scan,uint flags){return new INPUT{type=1,u=new UNION{key=new KEYBDINPUT{vk=vk,scan=scan,flags=flags}}};}
  static INPUT Mouse(uint flags){return new INPUT{type=0,u=new UNION{mouse=new MOUSEINPUT{flags=flags}}};}
@@ -224,10 +235,31 @@ if($a.kind -eq 'position'){
  @{x=$p.X;y=$p.Y}|ConvertTo-Json -Compress
  exit
 }
+function Check-Target {
+ $target=Get-Process -Id ([int]$a.target.pid) -ErrorAction Stop
+ $h=[IntPtr]::new([long]$a.target.handle)
+ if($target.StartTime.ToUniversalTime().Ticks.ToString() -ne [string]$a.target.started -or $target.MainWindowHandle -ne $h -or -not [PBInput]::IsWindow($h)){throw 'Selected window changed'}
+ [uint32]$owner=0
+ [void][PBInput]::GetWindowThreadProcessId($h,[ref]$owner)
+ if($owner -ne [uint32]$a.target.pid){throw 'Selected window owner changed'}
+ return $h
+}
 # Switch to intended window during countdown; F12 aborts until action starts.
 for($i=0;$i -lt 30;$i++){if(([PBInput]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'};Start-Sleep -Milliseconds 100}
 if(([PBInput]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+if($a.kind -eq 'focus'){
+ $h=Check-Target
+ [void][PBInput]::SetForegroundWindow($h)
+ Start-Sleep -Milliseconds 150
+ if([PBInput]::GetForegroundWindow() -ne $h){throw 'Windows did not foreground the selected window'}
+ @{ok=$true}|ConvertTo-Json -Compress
+ exit
+}
 if([PBInput]::GetForegroundWindow() -eq [IntPtr]::Zero){throw 'No interactive foreground'}
+if($null -ne $a.target){
+ $h=Check-Target
+ if([PBInput]::GetForegroundWindow() -ne $h){throw 'Selected window not foreground; no input sent'}
+}
 switch($a.kind){
  'move' {if(-not [PBInput]::SetCursorPos([int]$a.x,[int]$a.y)){throw 'Mouse move rejected'}}
  'click' {[PBInput]::Click($a.button -eq 'right');if($a.button -eq 'double'){Start-Sleep -Milliseconds 90;[PBInput]::Click($false)}}

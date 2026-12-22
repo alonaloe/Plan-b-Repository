@@ -247,3 +247,6 @@ Leitura paginada na ponte privada autenticada, permissão explícita independent
 
 ### Alpha 80 — Prioridades pessoais do Autopilot
 Sete condições configuráveis e janela de 1–30 dias. Persistência SQLite, digest da configuração, conflitos detectados; consulta Desktop e telefone e relatórios futuros seguem as regras. Ver PILOT-RULES-001.md.
+
+### Alpha 81 — Janela alvo do AutoControl
+Console lista e seleciona janela, tenta colocar em primeiro plano e revalida identidade/foco antes de digitar ou enviar atalho, com contagem F12 e auditoria sanitizada. Ver AUTO-TARGET-001.md.

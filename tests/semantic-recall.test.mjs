@@ -1882,3 +1882,27 @@ test("Autopilot: sete condições, contadores consistentes e expiração de adia
  assert.equal(list().items.length,25);assert.equal(list().nextOffset,25);
  assert.equal(a.alerts({offset:25,showSnoozed:false}).items.length,12);
 });
+
+test("Inclusão em lote de arquivos: escolha concorrente, alteração, atomicidade, retirada sem cópia",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-archive-batch-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",opt="/api/semantic-archive-optin",hist="/api/local-ai/semantic-history";
+  for(let i=0;i<3;i++)await req(ar,{title:"Arquivo "+i,source:"Importação fictícia",text:"Conteúdo "+i},201);
+  const refs=async()=>(await req(opt+"/list",{before:null})).items.map(({id,digest,included})=>({id,digest,included}));
+  const initial=await refs(),commit={refs:initial,include:true,confirmed:true};
+  await req(opt+"/batch",{...commit,confirmed:false},400);await req(opt+"/batch",{...commit,refs:[initial[0],initial[0]]},400);
+  await req(opt+"/batch",{...commit,refs:[initial[0],{...initial[1],digest:"b".repeat(64)}]},409);assert.equal((await req(hist)).length,0);
+  await req(opt+"/configure",{id:initial[1].id,digest:initial[1].digest,include:true,confirmed:true});
+  await req(opt+"/batch",commit,409);assert.equal((await req(hist)).length,1);
+  const batch=await req(opt+"/batch",{...commit,refs:await refs()});assert.deepEqual(batch,{selected:3,changed:2,included:true});
+  assert.equal((await req(hist)).length,3);assert.equal((await req(ar)).length,3);
+  const repeated=await req(opt+"/batch",{...commit,refs:await refs()});assert.equal(repeated.changed,0);
+  const originals=await req(ar),remove=await req(opt+"/batch",{refs:await refs(),include:false,confirmed:true});
+  assert.equal(remove.changed,3);assert.equal((await req(hist)).length,0);assert.deepEqual(await req(ar),originals);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

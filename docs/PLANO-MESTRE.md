@@ -238,3 +238,6 @@ Seleção por arquivo original, digest e autorização revogável, persistente n
 
 ### Alpha 77 — Pendências acionáveis do Autopilot
 Central exibe sete condições atuais, ordenadas e paginadas. Adiamento explícito persistente, expiração e reativação sem alteração dos registros, mudança de revisão invalida o adiamento. Ver PILOT-ALERTS-001.md.
+
+### Alpha 78 — Inclusão e revogação em lote
+Seleção de até 20 arquivos originais por página, confirmação explícita, validação do digest e estado da inclusão em transação única. Nenhuma cópia adicional. Ver ARCHIVE-INDEX-BATCH-001.md.

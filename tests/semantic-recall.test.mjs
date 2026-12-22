@@ -2424,3 +2424,37 @@ test("AutoControl OCR real reconhece PNG rasterizado, sem captura física",async
   assert.equal(response.status,200,await response.clone().text());assert.match((await response.json()).text,/Third page/i);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("AutoControl região: coordenadas responsivas, arraste reverso, limites e área vazia",async()=>{
+ const {imagePoint,regionFromPoints,validRegion}=await import("../src/modules/screen-region.ts");
+ const rect={left:100,top:50,width:400,height:200};
+ assert.deepEqual(imagePoint(300,150,rect,1600,800),{x:800,y:400});
+ assert.deepEqual(imagePoint(-10,999,rect,1600,800),{x:0,y:800});
+ assert.deepEqual(regionFromPoints({x:800,y:400},{x:200,y:100},1600,800),{x:200,y:100,width:600,height:300,sourceWidth:1600,sourceHeight:800});
+ assert.equal(regionFromPoints({x:10,y:10},{x:10,y:50},1600,800),null);
+ assert.equal(regionFromPoints({x:-1,y:0},{x:20,y:20},1600,800),null);
+ assert.equal(validRegion({x:1599,y:799,width:1,height:1,sourceWidth:1600,sourceHeight:800}),true);
+ assert.equal(validRegion({x:1599,y:799,width:2,height:1,sourceWidth:1600,sourceHeight:800}),false);
+ assert.throws(()=>imagePoint(20,20,{...rect,width:0},1600,800),/indisponível/);
+});
+test("AutoControl região OCR: metadados validados, recorte isolado e origem indicada no arquivo",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-screen-region-")),distDir=join(root,"dist");let run;const calls=[];
+ const engine={status:()=>({available:true}),extract:async o=>{calls.push(o);return "Texto do recorte fictício";}};
+ const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+bmr8AAAAASUVORK5CYII=";
+ const image={png,width:1,height:1,screenWidth:1,screenHeight:1,x:0,y:0};
+ const region={x:100,y:200,width:1,height:1,sourceWidth:800,sourceHeight:600};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,documentOcrEngine:engine});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const api="/api/autocontrol/",input={image,region,language:"eng",confirmed:true,localOnlyConfirmed:true};
+  for(const bad of [null,{...region,x:-1},{...region,x:800},{...region,height:2},{...region,sourceWidth:1921},{...region,y:1.5},{...region,extra:true}])await req(api+"screen-ocr",{...input,region:bad},400);
+  assert.equal(calls.length,0);
+  const p=await req(api+"screen-ocr",input);assert.deepEqual(p.region,region);assert.deepEqual(calls[0].bytes,Buffer.from(png,"base64"));
+  assert.equal((await req("/api/conversationArchives")).length,0);
+  await req(api+"screen-ocr-save",{ticket:p.ticket,title:"Recorte",text:"Fato regional revisado",confirmed:true,region:{...region,x:20}},400);
+  const saved=await req(api+"screen-ocr-save",{ticket:p.ticket,title:"Recorte",text:"Fato regional revisado",confirmed:true},201);
+  const record=await req("/api/conversationArchives/"+saved.id);
+  assert.match(record.text,/Imagem de região SHA-256/);assert.match(record.text,/x=100, y=200, 1×1 px, captura 800×600 px/);assert.match(record.text,/origem não verificada/);assert.equal(record.text.includes(png),false);
+  assert.equal((await req("/api/personal-recall",{query:"regional",includeArchives:true})).total,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

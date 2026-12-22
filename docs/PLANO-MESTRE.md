@@ -196,3 +196,6 @@ Explorar até três níveis de vínculos atuais entre consultas, com menor camin
 
 ### Alpha 63 — Contexto integral de caminhos
 Revisar e enviar um caminho de 2–4 consultas ao Núcleo local com referências H1–H4, vínculos explícitos, perfil opcional e revalidação antes/depois da resposta e no salvamento. Ver HISTORY-PATH-CONTEXT-001.md.
+
+### Alpha 64 — Trechos históricos profundos
+Pesquisa por significado em páginas das consultas escolhidas (inclusive além da prévia inicial), revisão até quatro trechos com posições e digest, contexto local e arquivamento por referência. Ver HISTORY-PASSAGE-001.md.

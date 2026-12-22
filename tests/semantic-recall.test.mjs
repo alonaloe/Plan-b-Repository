@@ -1290,3 +1290,58 @@ test("Contexto de caminho integral: quatro consultas, revisão, validação de a
   assert.equal((await req(ar+"/"+archived.id)).text,text);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Trechos históricos profundos: ranking por página, referências exatas, Unicode, consentimento e exclusão concorrente",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-passages-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,mutation,chatMutation,seen=[],embedded=[];
+ const ollama={embed:async(m,inputs)=>{
+  assert.equal(m,"embed:local");assert.ok(inputs.length<=6);embedded.push(...inputs);
+  if(mutation){const f=mutation;mutation=null;await f();}
+  return inputs.map(t=>/fotovoltaico|painel solar/i.test(t)?[1,0]:[0,1]);
+ },chat:async input=>{seen.push(input);if(chatMutation){const f=chatMutation;chatMutation=null;await f();}return {model:input.model,text:"Resposta [H1]",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",chat="/api/local-ai/semantic-continue",save="/api/local-ai/semantic-archive";
+  const raw="a".repeat(8499)+"😀"+" painel solar SEGREDO FICTÍCIO "+"b".repeat(4500);
+  const a=await req(ar,{title:"Projeto A",source:"Núcleo local · busca semântica",text:raw},201);
+  const b=await req(ar,{title:"Projeto B",source:"Núcleo local · busca semântica",text:"Outro assunto"},201);
+  await req(ar,{title:"Não selecionado",source:"Núcleo local · busca semântica",text:"painel solar FORA DO ESCOPO"},201);
+  const p=await req(prefix,{id:a.id}),q=await req(prefix,{id:b.id});
+  assert.doesNotMatch(p.text,/painel solar/);
+  const spec={model:"embed:local",query:"fotovoltaico",historyRefs:[{id:a.id,digest:p.digest},{id:b.id,digest:q.digest}],page:2,confirmed:true,localOnlyConfirmed:true};
+  await req(prefix+"-passages",{...spec,confirmed:false},400);assert.equal(embedded.length,0);
+  const found=await req(prefix+"-passages",spec);
+  assert.equal(found.scanned,12);assert.equal(found.maxPage,3);assert.equal(found.hasMore,true);
+  assert.equal(found.items[0].score,1);assert.match(found.items[0].text,/painel solar/);
+  assert.ok(found.items.some(v=>v.start===8499&&v.text.isWellFormed()));
+  assert.ok(found.items.every(v=>v.id===a.id&&v.text===raw.slice(v.start,v.end)&&v.text.isWellFormed()));
+  assert.doesNotMatch(embedded.join("\n"),/FORA DO ESCOPO|Outro assunto/);
+  const empty=await req(prefix+"-passages",{...spec,page:4});assert.equal(empty.scanned,0);
+  const chosen=found.items[0],ref={id:chosen.id,digest:chosen.digest,index:chosen.index};
+  const body={model:"chat:local",prompt:"O que foi registrado?",historyPassages:[ref],confirmed:true,localOnlyConfirmed:true};
+  await req(chat,{...body,historyPassages:[{...ref,text:"forjado"}]},400);
+  await req(chat,{...body,historyPassages:[{...ref,index:999}]},400);
+  await req(chat,{...body,historyPassages:[ref,ref]},400);
+  await req(chat,{...body,historyRefs:spec.historyRefs},400);
+  assert.equal(seen.length,0);
+  const answer=await req(chat,body);
+  assert.equal(seen[0].archivedContexts[0].text,chosen.text);
+  assert.equal(seen[0].archivedContexts[0].start,chosen.start);
+  assert.equal(answer.histories[0].end,chosen.end);
+  const saved=await req(save,{ticket:answer.archiveTicket,confirmed:true},201);
+  const record=await req(ar+"/"+saved.id);
+  assert.match(record.text,/Trecho histórico: posições UTF-16/);assert.doesNotMatch(record.text,/SEGREDO FICTÍCIO|a{20}/);
+  const pending=await req(chat,body);
+  mutation=()=>req(ar+"/"+b.id,undefined,200,"DELETE");
+  await req(prefix+"-passages",spec,409);
+  chatMutation=()=>req(ar+"/"+a.id,undefined,200,"DELETE");
+  await req(chat,body,409);
+  await req(save,{ticket:pending.archiveTicket,confirmed:true},409);
+  assert.equal((await req(ar+"/"+saved.id)).text,record.text);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

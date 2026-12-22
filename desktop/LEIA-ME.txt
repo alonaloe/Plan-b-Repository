@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 79 (MOBILE-PILOT-001)
+PLAN-B DESKTOP 2.1 — ALPHA 80 (PILOT-RULES-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -240,3 +240,5 @@ Alpha 77: na Central de Comando, abra Pendências do Autopilot e Atualizar pend�
 Alpha 78: em Arquivos importados na memória histórica marque até 20 arquivos por página, escolha incluir ou retirar, confira a quantidade e confirme. Nenhum arquivo é duplicado ou excluído. Se algum mudou, a operação inteira é rejeitada.
 
 Alpha 79: na Ponte celular, ao criar novo código, marque Permitir consultar títulos e prazos das pendências do Autopilot. Pareie o telefone, abra Pendências do Autopilot e clique Atualizar pendências. Somente leitura, sem resultados armazenados no navegador; revogue pelo PC.
+
+Alpha 80: em Pendências do Autopilot, abra Configurar prioridades, carregue e selecione as condições. Defina antecedência entre 1 e 30 dias, salve. Afeta alertas no PC e no telefone e relatórios futuros, não os dados originais.

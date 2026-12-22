@@ -1932,3 +1932,25 @@ test("Ponte móvel: alertas com permissão separada, leitura mínima, paginaçã
   await req(base,"/alerts",{instance:d.instance,offset:0},401,d.token);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Autopilot: regras persistentes, janela configurável, relatórios coerentes e conflito de revisão",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-pilot-rules-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});run=await start();
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const p="/api/autopilot",list=()=>req(p+"/alerts",{offset:0,showSnoozed:false});
+  await req("/api/cards",{title:"Prazo distante",type:"tarefa",spaceId:1,dueAt:new Date(Date.now()+14*86400000).toISOString()},201);
+  await req("/api/transactions",{description:"Pagamento fictício",amountCents:100,status:"pendente",date:"2026-01-01"},201);
+  const initial=await req(p+"/rules");assert.equal(initial.rules.days,7);assert.equal((await list()).total,1);
+  const rules={days:21,enabled:{...initial.rules.enabled,pendingTransactions:false}};
+  await req(p+"/rules",{rules,digest:initial.digest,confirmed:false},400);
+  await req(p+"/rules",{rules:{...rules,days:31},digest:initial.digest,confirmed:true},400);
+  const saved=await req(p+"/rules",{rules,digest:initial.digest,confirmed:true});assert.notEqual(saved.digest,initial.digest);
+  await req(p+"/rules",{rules,digest:initial.digest,confirmed:true},409);
+  assert.equal((await list()).items[0].condition,"dueSoon");
+  const report=await req(p+"/run",{confirmed:true});assert.equal(report.history[0].counts.dueSoon,1);assert.equal(report.history[0].counts.pendingTransactions,0);
+  await run.close();run=await start();assert.deepEqual(await req(p+"/rules"),saved);assert.equal((await list()).total,1);
+  const restored=await req(p+"/rules",{rules:initial.rules,digest:saved.digest,confirmed:true});assert.deepEqual(restored,initial);assert.equal((await list()).items[0].condition,"pendingTransactions");
+  assert.equal((await req(p+"/status")).history[0].counts.dueSoon,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

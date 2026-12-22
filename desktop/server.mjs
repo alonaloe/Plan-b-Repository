@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.79";
+const VERSION = "2.1-desktop-alpha.80";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -913,10 +913,12 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="autopilot"){
         if(parts.length!==3||q.size)fail(404,"Rota inválida");
         if(parts[2]==="status"&&method==="GET")return json(res,autopilot.status());
+        if(parts[2]==="rules"&&method==="GET")return json(res,autopilot.getRules());
         if(method!=="POST")fail(405,"Método não permitido");
         const b=await jsonBody(req);
         if(parts[2]==="configure")return json(res,autopilot.configure(b));
         if(parts[2]==="alerts")return json(res,autopilot.alerts(b));
+        if(parts[2]==="rules")return json(res,autopilot.configureRules(b));
         if(parts[2]==="review")return json(res,autopilot.review(b));
         if(parts[2]==="run"&&plain(b)&&b.confirmed===true&&Object.keys(b).length===1)return json(res,autopilot.run());
         fail(400,"Operação Autopilot inválida");

@@ -205,3 +205,6 @@ Reutilização opt-in dos vetores locais entre consultas e reinícios, chaves po
 
 ### Alpha 66 — Preparação incremental do índice histórico
 Preparação sem pergunta das consultas escolhidas, lotes de até duas páginas (72 janelas), reaproveitamento persistente e próximo lote explícito, com cancelamento e validação atômica. Ver HISTORY-INDEX-001.md.
+
+### Alpha 67 — Fila persistente de indexação histórica
+Até 32 páginas de 1–3 consultas escolhidas; cursor, revisão e identidade do modelo persistentes, execução manual por lotes, pausa/retomada e descarte na Central. Ver HISTORY-INDEX-QUEUE-001.md.

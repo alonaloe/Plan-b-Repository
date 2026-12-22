@@ -1419,3 +1419,53 @@ test("Preparação incremental do índice histórico sem pergunta: lotes, retoma
   mutate=()=>req(ar+"/"+a.id,undefined,200,"DELETE");await req(index,body,409);assert.equal((await req(cache)).count,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Fila de indexação na Central: cursor durável, resumo privado, exclusão e falhas sem avançar",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-queue-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],digest="a".repeat(64),failBatch=false,mutate,hold,entered;
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs,signal,identity)=>{
+  if(identity&&identity!==digest)throw Object.assign(Error("Modelo alterado"),{status:409});calls.push(...inputs);
+  if(mutate){const f=mutate;mutate=null;await f();}
+  if(hold){entered();await hold;hold=null;}
+  if(failBatch)throw Object.assign(Error("Falha simulada"),{status:503});
+  return inputs.map(()=>[1,0]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/history-index-queue",cache="/api/semantic-cache";
+  const a=await req(ar,{title:"Título PRIVADO",source:"Núcleo local · busca semântica",text:("SEGREDO FICTÍCIO "+"x".repeat(482)).repeat(32)},201);
+  const p=await req("/api/local-ai/semantic-history",{id:a.id});
+  const body={model:"embed:local",historyRefs:[{id:a.id,digest:p.digest}],confirmed:true,localOnlyConfirmed:true,page:1,pageCount:8};
+  await req(prefix+"/create",{...body,confirmed:false},400);
+  await req(prefix+"/create",{...body,pageCount:33},400);
+  let q=(await req(prefix+"/create",body,201)).queue;assert.equal(q.total,3);assert.equal(q.pending,3);assert.equal(calls.length,0);
+  const central=async()=>(await req("/api/desktop-work")).historyIndex;
+  assert.deepEqual(await central(),q);assert.doesNotMatch(JSON.stringify(q),/SEGREDO|PRIVADO|digest|refs|identity/);
+  await req(prefix+"/create",body,409);
+  const step=(x,status=200)=>req(prefix+"/step",{id:x.id,revision:x.revision,confirmed:true,localOnlyConfirmed:true},status);
+  failBatch=true;await step(q,503);assert.deepEqual(await central(),q);assert.equal((await req(cache)).count,0);
+  failBatch=false;const stale=q; q=(await step(q)).queue;assert.equal(q.done,2);assert.equal(q.pending,1);assert.equal(q.computed,24);
+  await step(stale,409);
+  await run.close();run=await start();assert.deepEqual(await central(),q);assert.equal((await req(cache)).count,24);
+  digest="b".repeat(64);await step(q,409);assert.deepEqual(await central(),q);digest="a".repeat(64);
+  // Abort a live request before its final commit; retain the durable cursor and completed cache.
+  let release;hold=new Promise(r=>{release=r;});const started=new Promise(r=>{entered=r;});const c=new AbortController();
+  const pending=fetch(run.url+prefix+"/step",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true}),signal:c.signal}).catch(()=>null);
+  await started;assert.equal((await req("/api/desktop-work")).historyIndexActive,true);
+  await req(prefix+"/clear",{id:q.id,revision:q.revision,confirmed:true},409);
+  c.abort();await pending;await new Promise(r=>setTimeout(r,30));release();
+  for(let i=0;i<50&&(await req("/api/desktop-work")).localAiBusy;i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(await central(),q);assert.equal((await req(cache)).count,24);
+  q=(await step(q)).queue;assert.equal(q.pending,0);assert.equal(q.done,3);assert.equal(q.computed,32);
+  await step(q,409);await req(prefix+"/clear",{id:q.id,revision:q.revision,confirmed:true});assert.equal(await central(),null);assert.equal((await req(cache)).count,32);
+  let next=(await req(prefix+"/create",body,201)).queue;
+  mutate=()=>req(ar+"/"+a.id,undefined,200,"DELETE");
+  // Cached pages can resolve without embedding; clear them before inducing source removal.
+  await req(cache,{confirmed:true});await step(next,409);assert.deepEqual(await central(),next);assert.equal((await req(cache)).count,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

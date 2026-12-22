@@ -1,7 +1,7 @@
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.66";
+const VERSION = "2.1-desktop-alpha.67";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -454,6 +454,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const hubQueue=createHubTriageQueue(s,captureHub);
   let hubStepRunning=false;
   const semanticCache=createSemanticCache(s.db);
+  const historyIndexQueue=createHistoryIndexQueue(s);
+  let historyIndexActive=false;
   const semanticEvidence=createSemanticEvidence(s);
   const semanticArchive=createSemanticArchive(s,semanticEvidence,{resolvePath:memoryLinks.resolveHistoryPath});
   const timer=setInterval(()=>{try{health.sample();}catch{}semanticArchive.prune();autopilot.tick();voice.tick();},10000);timer.unref();
@@ -573,7 +575,36 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="desktop-work"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");
         const a=autopilot.status();
-        return json(res,{queue:hubQueue.summary(),triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+        return json(res,{queue:hubQueue.summary(),historyIndex:historyIndexQueue.summary(),historyIndexActive,triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+      }
+      if(kind==="history-index-queue"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de fila inválida");
+        const b=await jsonBody(req);
+        if(parts[2]==="status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,{queue:historyIndexQueue.summary()});}
+        if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+        if(parts[2]==="clear")return json(res,{queue:historyIndexQueue.clear(b)});
+        if(!["create","step"].includes(parts[2]))fail(404,"Operação inválida");
+        if(typeof ollama.embeddingIdentity!=="function"||typeof ollama.embed!=="function")fail(503,"Modelo de embeddings local indisponível");
+        if(parts[2]==="create"&&(!plain(b)||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)))fail(400,"Confirme o modelo local");
+        const job=parts[2]==="step"?historyIndexQueue.prepare(b):null;
+        aiRunning=true;historyIndexActive=true;const controller=new AbortController();
+        const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+        try{
+          if(!job){
+            const identity=await ollama.embeddingIdentity(b.model,controller.signal);
+            if(controller.signal.aborted||res.destroyed)return;
+            return json(res,{queue:historyIndexQueue.create(b,identity)},201);
+          }
+          const identity=async(m,signal)=>{
+            const value=await ollama.embeddingIdentity(m,signal);
+            if(value!==job.queue.identity)fail(409,"Modelo alterado; descarte a fila e prepare outra");
+            return value;
+          };
+          await identity(job.queue.model,controller.signal);
+          const result=await searchHistoryPassages(s,job.request,(m,i,signal,id)=>ollama.embed(m,i,signal,id),controller.signal,{cache:semanticCache,identity},true);
+          if(controller.signal.aborted||res.destroyed)return;
+          return json(res,{queue:historyIndexQueue.finish(job.queue,result)});
+        }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);historyIndexActive=false;aiRunning=false;}
       }
       if(kind==="capture-hub"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação do hub inválida");

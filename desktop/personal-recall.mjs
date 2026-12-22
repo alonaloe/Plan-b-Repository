@@ -298,18 +298,36 @@ export function listArchiveOptIns(store,b){
  const items=rows.slice(0,20).map(({id})=>{const r=store.get("conversationArchives",id);return {id,title:r.title,source:r.source,digest:archiveDigest(r),length:r.text.length,included:isHistoricalArchive(store,r)};});
  return {items,nextBefore:rows.length>20?items.at(-1).id:null};
 }
+function checkOptIn(store,b){
+ const r=store.get("conversationArchives",b.id);
+ if(!r||typeof r.text!=="string"||archiveDigest(r)!==b.digest)fail(409,"Arquivo alterado ou excluído; consulte novamente");
+ if(isHistoricalArchiveSource(r.source))fail(400,"Esta origem já integra o histórico");
+ return r;
+}
+function applyOptIn(store,r,digest,include){
+ if(include)store.db.prepare("INSERT INTO semantic_archive_optin(record_id,digest) VALUES(?,?) ON CONFLICT(record_id) DO UPDATE SET digest=excluded.digest").run(r.id,digest);
+ else{
+  store.db.prepare("DELETE FROM semantic_cache WHERE record_id=? AND key IN (SELECT key FROM semantic_history_index)").run(r.id);
+  store.db.prepare("DELETE FROM semantic_archive_optin WHERE record_id=?").run(r.id);
+ }
+ return {id:r.id,included:include};
+}
+const validOptInRef=b=>b&&typeof b==="object"&&!Array.isArray(b)&&Number.isSafeInteger(b.id)&&b.id>0&&typeof b.digest==="string"&&/^[a-f0-9]{64}$/.test(b.digest);
 export function configureArchiveOptIn(store,b){
- if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,id,include"||b.confirmed!==true||!Number.isSafeInteger(b.id)||b.id<1||typeof b.include!=="boolean"||typeof b.digest!=="string"||!/^[a-f0-9]{64}$/.test(b.digest))fail(400,"Confirme o arquivo e a escolha");
+ if(!validOptInRef(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,id,include"||b.confirmed!==true||typeof b.include!=="boolean")fail(400,"Confirme o arquivo e a escolha");
+ return store.transaction(()=>applyOptIn(store,checkOptIn(store,b),b.digest,b.include));
+}
+export function configureArchiveOptInBatch(store,b){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="confirmed,include,refs"||b.confirmed!==true||typeof b.include!=="boolean"||!Array.isArray(b.refs)||b.refs.length<1||b.refs.length>20||b.refs.some(r=>!validOptInRef(r)||Object.keys(r).sort().join(",")!=="digest,id,included"||typeof r.included!=="boolean")||new Set(b.refs.map(r=>r.id)).size!==b.refs.length)fail(400,"Confirme de um a vinte arquivos distintos");
  return store.transaction(()=>{
-  const r=store.get("conversationArchives",b.id);
-  if(!r||typeof r.text!=="string"||archiveDigest(r)!==b.digest)fail(409,"Arquivo alterado ou excluído; consulte novamente");
-  if(isHistoricalArchiveSource(r.source))fail(400,"Esta origem já integra o histórico");
-  if(b.include)store.db.prepare("INSERT INTO semantic_archive_optin(record_id,digest) VALUES(?,?) ON CONFLICT(record_id) DO UPDATE SET digest=excluded.digest").run(r.id,b.digest);
-  else{
-   store.db.prepare("DELETE FROM semantic_cache WHERE record_id=? AND key IN (SELECT key FROM semantic_history_index)").run(r.id);
-   store.db.prepare("DELETE FROM semantic_archive_optin WHERE record_id=?").run(r.id);
-  }
-  return {id:r.id,included:b.include};
+  const rows=b.refs.map(ref=>{
+   const r=checkOptIn(store,ref);
+   if(isHistoricalArchive(store,r)!==ref.included)fail(409,"Escolha de inclusão alterada; recarregue a página");
+   return {r,ref};
+  });
+  const changed=rows.filter(({ref})=>ref.included!==b.include);
+  for(const {r,ref} of changed)applyOptIn(store,r,ref.digest,b.include);
+  return {selected:rows.length,changed:changed.length,included:b.include};
  });
 }
 export function semanticHistoryList(store){

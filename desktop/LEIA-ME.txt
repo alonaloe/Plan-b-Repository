@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 77 (PILOT-ALERTS-001)
+PLAN-B DESKTOP 2.1 — ALPHA 78 (ARCHIVE-INDEX-BATCH-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -236,3 +236,5 @@ Alpha 75: no Hub, abra Incorporar capturas à memória em lote. Marque até 20 t
 Alpha 76: na Central, abra Arquivos importados na memória histórica. Carregue a lista, abra o original se quiser revisar e confirme Incluir no índice histórico. Não há segunda cópia. A escolha persiste no SQLite, não é autorização de execução automática. Para retirar, pause a indexação e confirme; remove os vetores históricos e preserva o arquivo e o cache de pesquisa geral. Modificação/exclusão do arquivo revoga a escolha. Backups SQLite preservam a escolha; exportações JSON portáteis não transferem consentimento.
 
 Alpha 77: na Central de Comando, abra Pendências do Autopilot e Atualizar pendências. Veja os registros que exigem atenção, adie por 1 hora, 1 dia ou 7 dias, e reative quando quiser. Adiamentos persistem no SQLite, mas alterações do registro ou expiração exigem nova revisão. Não altera obrigações, pagamentos ou outros registros.
+
+Alpha 78: em Arquivos importados na memória histórica marque até 20 arquivos por página, escolha incluir ou retirar, confira a quantidade e confirme. Nenhum arquivo é duplicado ou excluído. Se algum mudou, a operação inteira é rejeitada.

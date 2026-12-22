@@ -140,6 +140,7 @@ type ImportArchive={id:number;title:string;source:string;digest:string;length:nu
 type ImportArchivePage={items:ImportArchive[];nextBefore:number|null};
 function ArchiveOptIn({blocked}:{blocked:boolean}){
  const [page,setPage]=useState<ImportArchivePage|null>(null),[cursors,setCursors]=useState<(number|null)[]>([null]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [selected,setSelected]=useState<number[]>([]);
  const op=useRef<AbortController|null>(null);
  useEffect(()=>()=>op.current?.abort(),[]);
  async function run(fn:(signal:AbortSignal)=>Promise<void>){
@@ -149,12 +150,17 @@ function ArchiveOptIn({blocked}:{blocked:boolean}){
  }
  async function list(stack:(number|null)[],signal:AbortSignal){
   const r=await localRequest<ImportArchivePage>("/api/semantic-archive-optin/list",signal,{before:stack.at(-1)??null});
-  if(!signal.aborted){setPage(r);setCursors(stack);}
+  if(!signal.aborted){setPage(r);setCursors(stack);setSelected([]);}
  }
  function load(stack:(number|null)[]){void run(signal=>list(stack,signal));}
  function change(item:ImportArchive){
   if(!window.confirm(item.included?"Retirar este arquivo da indexação histórica? Os vetores históricos serão eliminados, mas o arquivo original e os dados de pesquisa geral permanecem.":"Incluir este arquivo na indexação histórica local, sem duplicar o texto? O conteúdo poderá ser processado pelo modelo local quando a indexação for autorizada na Central."))return;
   void run(async signal=>{await localRequest("/api/semantic-archive-optin/configure",signal,{id:item.id,digest:item.digest,include:!item.included,confirmed:true});if(!signal.aborted){setNotice(item.included?"Arquivo retirado do índice histórico.":"Arquivo incluído. Autorize a indexação na Central.");await list(cursors,signal);}});
+ }
+ function batch(include:boolean){
+  const refs=(page?.items??[]).filter(r=>selected.includes(r.id)).map(({id,digest,included})=>({id,digest,included}));
+  if(!refs.length||!window.confirm((include?"Incluir":"Retirar")+" "+refs.length+" arquivo(s) do índice histórico local? Os originais serão preservados."))return;
+  void run(async signal=>{const r=await localRequest<{selected:number;changed:number}>("/api/semantic-archive-optin/batch",signal,{refs,include,confirmed:true});if(!signal.aborted){setNotice(r.changed+" de "+r.selected+" escolhas atualizadas.");await list(cursors,signal);}});
  }
  return <details className="panel" style={{padding:8}}>
   <summary>Arquivos importados na memória histórica</summary>
@@ -162,7 +168,8 @@ function ArchiveOptIn({blocked}:{blocked:boolean}){
   <button className="btn" disabled={blocked||busy} onClick={()=>load([null])}>Carregar arquivos importados</button>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {page&&<><p className="small">Página {cursors.length} · {page.items.length} arquivos</p>
-   {page.items.map(r=><article className="panel" style={{padding:8}} key={r.id}><strong>{r.title}</strong><p className="small muted">{r.source} · {r.length} caracteres · {r.included?"Incluído":"Não incluído"}</p><RecallSource archiveId={r.id} cardId={null} spaceId={null}/><button className="btn" disabled={blocked||busy} onClick={()=>change(r)}>{r.included?"Retirar do índice histórico":"Incluir no índice histórico"}</button></article>)}
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={blocked||busy||!page.items.length} onClick={()=>setSelected(selected.length===page.items.length?[]:page.items.map(r=>r.id))}>{selected.length===page.items.length?"Limpar seleção":"Selecionar página"}</button><button className="btn" disabled={blocked||busy||!selected.length} onClick={()=>batch(true)}>Incluir selecionados ({selected.length})</button><button className="btn" disabled={blocked||busy||!selected.length} onClick={()=>batch(false)}>Retirar selecionados</button></div>
+   {page.items.map(r=><article className="panel" style={{padding:8}} key={r.id}><label><input type="checkbox" checked={selected.includes(r.id)} disabled={blocked||busy} onChange={e=>setSelected(old=>e.target.checked?[...old,r.id]:old.filter(id=>id!==r.id))}/> <strong>{r.title}</strong></label><p className="small muted">{r.source} · {r.length} caracteres · {r.included?"Incluído":"Não incluído"}</p><RecallSource archiveId={r.id} cardId={null} spaceId={null}/><button className="btn" disabled={blocked||busy} onClick={()=>change(r)}>{r.included?"Retirar do índice histórico":"Incluir no índice histórico"}</button></article>)}
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={blocked||busy||cursors.length===1} onClick={()=>load(cursors.slice(0,-1))}>Anterior</button><button className="btn" disabled={blocked||busy||page.nextBefore===null} onClick={()=>load([...cursors,page.nextBefore])}>Próxima</button></div></>}
  </details>;
 }

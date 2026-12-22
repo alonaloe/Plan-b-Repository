@@ -2207,8 +2207,28 @@ test("Ponte móvel recebe documentos com vínculo e instância, sem fornecer dad
   await req(base,"/document",{...body,document:{...document,confirmed:false}},400,d.token);
   assert.deepEqual(await req(base,"/document",body,200,d.token),{instance:d.instance,saved:true});
   assert.deepEqual(await req(base,"/document",body,200,d.token),{instance:d.instance,saved:true});
+  const {randomUUID}=await import("node:crypto"),requestId=randomUUID();
+  await req(base,"/document",{...body,requestId:"invalid"},400,d.token);
+  assert.deepEqual(await req(base,"/document",{...body,requestId},200,d.token),{instance:d.instance,saved:true,requestId});
+
   const list=await pc("/api/quick-capture",undefined,200,"GET");assert.equal(list.length,1);assert.equal(list[0].attachments.length,1);assert.match(list[0].card.body,/Texto de estudos/);
   await req(base,"/api/files/"+list[0].attachments[0].id,undefined,404,d.token,"GET");
   await pc(bridge+"/revoke",{confirmed:true,id:d.deviceId});await req(base,"/document",body,401,d.token);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Fila de documentos: mantém pendência sem recibo exato, bloqueia outra instalação e vínculo alterado",async()=>{
+ const {deliverDocuments}=await import("../public/mobile/document-queue.js");
+ const {randomUUID}=await import("node:crypto");
+ const id=randomUUID(),other=randomUUID(),document={name:"nota.txt",base64:"dGVzdGU=",category:"Outro",note:"",confirmed:true};
+ const rows=[{id,target:"pc-a",document},{id:other,target:"pc-b",document}],session={instance:"pc-a",token:"ficticio"},removed=[],requests=[];
+ const send=async(b,k)=>{requests.push({b,k});return {saved:true,instance:b.instance,requestId:b.requestId};};
+ const remove=async id=>removed.push(id);
+ await assert.rejects(()=>deliverDocuments({rows,session,remove,send:async()=>({saved:true,instance:"pc-a",requestId:other})}),/Confirmação inválida/);
+ assert.deepEqual(removed,[]);
+ await assert.rejects(()=>deliverDocuments({rows,session,remove,send:async()=>{throw Error("sem rede");}}),/sem rede/);assert.deepEqual(removed,[]);
+ let current=true;await assert.rejects(()=>deliverDocuments({rows,session,remove,send:async b=>{current=false;return send(b,session.token);},isCurrent:()=>current}),/Confirmação inválida/);assert.deepEqual(removed,[]);
+ current=true;requests.length=0;
+ assert.deepEqual(await deliverDocuments({rows,session,send,remove}),{sent:1,blocked:1});assert.deepEqual(removed,[id]);assert.equal(requests.length,1);
+ assert.equal(requests[0].b.requestId,id);assert.equal(requests[0].b.instance,"pc-a");
 });

@@ -35,3 +35,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 91: Hub recebe documentos originais com descrição e trecho de texto UTF-8; permanecem PDF/OCR, envio direto pelo celular, análise de segurança de anexos e importação automática de fontes externas.
 
 - Alpha 92: envio de documentos pelo telefone pareado quando o PC está acessível; fila offline persistente de documentos, teste físico e integração direta com fontes externas pendentes.
+
+- Alpha 93: fila offline de documentos independente com recibo confirmado, capacidade e vínculo; falta teste físico IndexedDB/PWA, envio programado e extração PDF/OCR.

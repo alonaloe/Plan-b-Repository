@@ -211,3 +211,6 @@ Até 32 páginas de 1–3 consultas escolhidas; cursor, revisão e identidade do
 
 ### Alpha 68 — Indexação em segundo plano
 A fila selecionada e autorizada roda no servidor local sem depender da tela, com pressão de recursos, prioridade de voz, pausa e falha que desabilita novos lotes. Após reinício, cursor preservado e nova autorização exigida. Ver HISTORY-INDEX-BACKGROUND-001.md.
+
+### Alpha 69 — Pesquisa global no índice histórico
+Ranking dos trechos registrados para o modelo local, entre diferentes arquivos e páginas, com seleção de até quatro trechos verificáveis para nova consulta. Repreparar páginas antigas registra vetores válidos sem recalculá-los. Ver HISTORY-INDEX-GLOBAL-001.md.

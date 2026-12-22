@@ -1514,3 +1514,52 @@ test("Indexação em segundo plano: pressão, pausa, reinício com consentimento
   const done=await wait(s=>!s.enabled&&s.queue.pending===0);assert.equal(done.queue.done,3);assert.equal(done.queue.computed,32);assert.equal(calls,32);assert.equal((await req(cache)).count,32);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Índice histórico global: ranking entre arquivos, migração, persistência e exclusão concorrente",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-global-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],digest="a".repeat(64),mutate,seen=[];
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs,signal,identity)=>{
+  assert.equal(model,"embed:local");assert.equal(identity,digest);calls.push(...inputs);
+  if(mutate){const fn=mutate;mutate=null;await fn();}
+  return inputs.map(t=>/solar|energia/.test(t)?[1,0]:[0,1]);
+ },chat:async input=>{seen.push(input);return {model:input.model,text:"Resposta fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",global=prefix+"-global",index=prefix+"-index",cache="/api/semantic-cache";
+  const query={model:"embed:local",query:"energia",confirmed:true,localOnlyConfirmed:true};
+  const sources=[];
+  for(const [i,raw] of ["fictício sem relação","solar A","solar B","solar C", "x".repeat(7000)+" solar D","solar não indexado"].entries()){
+   const a=await req(ar,{title:"Arquivo "+i,source:"Núcleo local · busca semântica",text:raw},201),p=await req(prefix,{id:a.id});
+   sources.push({id:a.id,digest:p.digest,raw});
+  }
+  await req(global,{...query,confirmed:false},400);await req(global,{...query,page:1},400);
+  assert.deepEqual(await req(global,query),{indexed:0,scanned:0,sourceCount:0,skipped:0,items:[]});assert.deepEqual(calls,[]);
+  const prepare=(s,page=1)=>req(index,{model:query.model,historyRefs:[{id:s.id,digest:s.digest}],confirmed:true,localOnlyConfirmed:true,page,pageCount:1});
+  for(const s of sources.slice(0,4))await prepare(s);
+  await prepare(sources[4],2);
+  await run.close();
+  const {DatabaseSync}=await import("node:sqlite"),db=new DatabaseSync(join(dataDir,"plan-b.sqlite"));
+  db.exec("DELETE FROM semantic_history_index");db.close();run=await start();calls=[];
+  assert.equal((await req(global,query)).indexed,0);
+  for(const s of sources.slice(0,4)){const p=await prepare(s);assert.equal(p.computed,0);assert.equal(p.reused,1);}
+  const legacy=await prepare(sources[4],2);assert.equal(legacy.computed,0);assert.ok(legacy.reused>0);assert.deepEqual(calls,[]);
+  await run.close();run=await start();
+  const result=await req(global,query);assert.deepEqual(calls,["energia"]);assert.equal(result.sourceCount,5);assert.equal(result.skipped,0);assert.equal(result.indexed,result.scanned);
+  assert.ok(result.items.length<=12);assert.equal(result.items[0].score,1);
+  assert.ok(result.items.every(p=>p.text===sources.find(s=>s.id===p.id).raw.slice(p.start,p.end)));
+  assert.ok(!result.items.some(p=>p.id===sources[5].id));
+  const matches=result.items.filter(p=>p.score===1),distinct=[...new Map(matches.map(p=>[p.id,p])).values()];assert.equal(distinct.length,4);
+  const refs=distinct.map(({id,digest,index})=>({id,digest,index}));
+  await req("/api/local-ai/semantic-continue",{model:"chat:local",prompt:"Resumo",historyPassages:refs,confirmed:true,localOnlyConfirmed:true});
+  assert.equal(seen[0].archivedContexts.length,4);
+  digest="b".repeat(64);calls=[];assert.equal((await req(global,query)).indexed,0);assert.deepEqual(calls,[]);digest="a".repeat(64);
+  mutate=()=>req(ar+"/"+sources[1].id,undefined,200,"DELETE");await req(global,query,409);
+  const after=await req(global,query);assert.equal(after.sourceCount,4);assert.ok(!after.items.some(p=>p.id===sources[1].id));
+  await req(cache,{confirmed:true});assert.equal((await req(global,query)).indexed,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

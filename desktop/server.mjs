@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.88";
+const VERSION = "2.1-desktop-alpha.89";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -1023,6 +1023,15 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Operação de validação inválida");
         if(method==="GET")return json(res,acceptanceStatus());
         return json(res,acceptanceUpdate(await jsonBody(req)));
+      }
+      if(kind==="autopilot-recurring"){
+        if(parts.length!==3||q.size)fail(404,"Rota inválida");
+        const action=parts[2];if(action==="list"&&method==="GET")return json(res,autopilot.recurrenceList());
+        if(method!=="POST")fail(405,"Operação inválida");const b=await jsonBody(req);
+        if(action==="create")return json(res,autopilot.recurrenceCreate(b),201);
+        if(action==="change")return json(res,autopilot.recurrenceChange(b));
+        if(action==="run"&&plain(b)&&Object.keys(b).join(",")==="confirmed")return json(res,autopilot.recurrenceRun(b));
+        fail(400,"Operação inválida");
       }
       if(kind==="autopilot"){
         if(parts.length!==3||q.size)fail(404,"Rota inválida");

@@ -271,3 +271,6 @@ Arquivo ICS, subconjunto UTC/dia inteiro, prévia sem gravação, UID deduplicad
 
 ### Alpha 88 — Proteção opcional do proprietário no Desktop
 Senha com hash scrypt e salt, sessão efêmera, API bloqueada sem sessão e portão de interface, bloqueio/reinício, desativação mediante senha. Desligada por padrão. Não é login web nem criptografia. Ver OWNER-ACCESS-001.md.
+
+### Alpha 89 — Autopilot e obrigações recorrentes
+Rotinas locais confirmadas, 1/7/14/30 dias, geração atômica de tarefas, retomada limitada após desligamento, pausa e remoção que preservam histórico. Alertas de dia inteiro. Ver PILOT-RECURRING-001.md.

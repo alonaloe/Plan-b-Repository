@@ -1,4 +1,4 @@
-import {createPdfTextEngine,createDocumentOcrEngine,OCR_LANGUAGES} from "./document-text.mjs";
+import {createPdfTextEngine,createDocumentOcrEngine,OCR_LANGUAGES,documentEnginePaths} from "./document-text.mjs";
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.96";
+const VERSION = "2.1-desktop-alpha.97";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -506,7 +506,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,pdfTextEngine=createPdfTextEngine(),documentOcrEngine=createDocumentOcrEngine()}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;

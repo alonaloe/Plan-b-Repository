@@ -43,3 +43,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 95: leitura de PDF com texto extraível por páginas, motor Poppler opcional, preservar originais. Falta empacotar/configurar motor Windows, OCR de páginas escaneadas e teste no PC real.
 
 - Alpha 96: OCR local de imagens e uma página PDF por vez, motores externos opcionais, revisão e arquivo; pendem instalação Windows, idiomas reais, OCR em lote e testes no PC.
+
+- Alpha 97: preparação das pastas e descoberta automática de motores de documentos, sem download ou comprovação da autenticidade do binário. Pendente teste físico com motores Windows instalados e idiomas.

@@ -2344,3 +2344,18 @@ test("OCR real: rasterização local de página PDF e Tesseract inglês",async t
  const blank=await engine.extract({bytes:samplePdfForOcr(),mime:"application/pdf",page:2,language:"eng"});
  assert.equal(blank,"");
 });
+
+test("Preparação local de motores: pastas compartilhadas, descoberta e precedência explícita",async()=>{
+ const {documentEnginePaths,prepareDocumentFolders,documentEngineSetup}=await import("../desktop/document-text.mjs");
+ const root=await mkdtemp(join(tmpdir(),"pb-engines-"));
+ try{
+  const before=documentEnginePaths(root,{env:{},platform:"win32"});assert.equal(before.pdfText,null);assert.equal(before.ocr,null);
+  const paths=prepareDocumentFolders(root);
+  const {stat,chmod}=await import("node:fs/promises");assert.ok((await stat(paths.poppler)).isDirectory());assert.ok((await stat(paths.ocrFolder)).isDirectory());
+  for(const f of Object.values(paths.candidates)){await writeFile(f,"fixture not an executable");await chmod(f,0o755);}
+  const selected=documentEnginePaths(root,{env:{},platform:"win32"});assert.equal(selected.pdfText,paths.candidates.pdfText);assert.equal(selected.pdfRender,paths.candidates.pdfRender);assert.equal(selected.ocr,paths.candidates.ocr);
+  const explicit=documentEnginePaths(root,{env:{PLAN_B_PDFTOTEXT:"invalid-relative"},platform:"win32"});assert.equal(explicit.pdfText,"invalid-relative");
+  // Readiness is a filesystem check, not execution or proof of trust.
+  const report=documentEngineSetup(root);assert.equal(typeof report.pdf.available,"boolean");assert.equal(typeof report.ocr.pdfAvailable,"boolean");
+ }finally{await rm(root,{recursive:true,force:true});}
+});

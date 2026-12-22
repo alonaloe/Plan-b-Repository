@@ -1,12 +1,12 @@
 // Local PDF text extraction, with explicit trusted engine configuration. No shell/network.
 import {spawn} from "node:child_process";
-import {accessSync,constants,statSync} from "node:fs";
-import {isAbsolute,basename} from "node:path";
+import {accessSync,constants,statSync,mkdirSync} from "node:fs";
+import {isAbsolute,basename,join,resolve,dirname} from "node:path";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 export function createPdfTextEngine({executable=process.env.PLAN_B_PDFTOTEXT||(process.platform==="linux"?"/usr/bin/pdftotext":null)}={}){
  function status(){
   let available=false;
-  if(typeof executable==="string"&&isAbsolute(executable)&&/^pdftotext(?:\.exe)?$/i.test(basename(executable))){
+  if(typeof executable==="string"&&isAbsolute(executable)&&!executable.startsWith("\\")&&!executable.startsWith("//")&&/^pdftotext(?:\.exe)?$/i.test(basename(executable))){
    try{available=statSync(executable).isFile();accessSync(executable,constants.X_OK);}catch{available=false;}
   }
   return {available,engine:"Poppler pdftotext",configured:!!executable,maxPages:50};
@@ -39,7 +39,7 @@ export function createPdfTextEngine({executable=process.env.PLAN_B_PDFTOTEXT||(p
 }
 
 function trustedExecutable(file,name){
- if(typeof file!=="string"||!isAbsolute(file)||![name,name+".exe"].includes(basename(file).toLowerCase()))return false;
+ if(typeof file!=="string"||!isAbsolute(file)||file.startsWith("\\")||file.startsWith("//")||![name,name+".exe"].includes(basename(file).toLowerCase()))return false;
  try{accessSync(file,constants.X_OK);return statSync(file).isFile();}catch{return false;}
 }
 function localProcess(executable,args,bytes,{limit,timeout,signal,label}){
@@ -75,6 +75,26 @@ function dimensions(bytes){
  }
  fail(422,"Dimensões da imagem não reconhecidas");
 }
+// User-controlled portable folders are shared by Launcher, supervisor and server.
+export function documentEnginePaths(dataDir,{env=process.env,platform=process.platform}={}){
+ const root=resolve(dataDir,"Documentos"),poppler=join(root,"Poppler","bin"),ocr=join(root,"Tesseract");
+ const candidates={pdfText:join(poppler,"pdftotext.exe"),pdfRender:join(poppler,"pdftoppm.exe"),ocr:join(ocr,"tesseract.exe")};
+ function pick(override,local,name,system){
+  if(override)return override; // Invalid explicit configuration remains visible as unavailable.
+  if(trustedExecutable(local,name))return local;
+  if(platform==="win32"&&name==="tesseract"&&env.ProgramFiles){const standard=join(env.ProgramFiles,"Tesseract-OCR","tesseract.exe");if(trustedExecutable(standard,name))return standard;}
+  return platform==="linux"?system:null;
+ }
+ return {root,poppler,ocrFolder:ocr,candidates,
+  pdfText:pick(env.PLAN_B_PDFTOTEXT,candidates.pdfText,"pdftotext","/usr/bin/pdftotext"),
+  pdfRender:pick(env.PLAN_B_PDFTOPPM,candidates.pdfRender,"pdftoppm","/usr/bin/pdftoppm"),
+  ocr:pick(env.PLAN_B_TESSERACT,candidates.ocr,"tesseract","/usr/bin/tesseract")};
+}
+export function prepareDocumentFolders(dataDir){const paths=documentEnginePaths(dataDir);mkdirSync(paths.poppler,{recursive:true});mkdirSync(paths.ocrFolder,{recursive:true});return paths;}
+export function documentEngineSetup(dataDir){
+ const paths=documentEnginePaths(dataDir);
+ return {paths,pdf:createPdfTextEngine({executable:paths.pdfText}).status(),ocr:createDocumentOcrEngine({tesseract:paths.ocr,renderer:paths.pdfRender}).status()};
+}
 export const OCR_LANGUAGES=["eng","por","por+eng"];
 export function createDocumentOcrEngine({tesseract=process.env.PLAN_B_TESSERACT||(process.platform==="linux"?"/usr/bin/tesseract":null),renderer=process.env.PLAN_B_PDFTOPPM||(process.platform==="linux"?"/usr/bin/pdftoppm":null)}={}){
  function status(){return {available:trustedExecutable(tesseract,"tesseract"),pdfAvailable:trustedExecutable(tesseract,"tesseract")&&trustedExecutable(renderer,"pdftoppm"),languages:OCR_LANGUAGES};}
@@ -89,7 +109,9 @@ export function createDocumentOcrEngine({tesseract=process.env.PLAN_B_TESSERACT|
    if(png.length<24||!png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))fail(422,"Página não foi renderizada");
   }else if(!["image/png","image/jpeg"].includes(mime)||page!==null)fail(400,"Selecione imagem original ou página PDF");
   const [width,height]=dimensions(png);if(!width||!height||width*height>40_000_000)fail(413,"Imagem inválida ou excede 40 megapixels");
-  const raw=await localProcess(tesseract,["stdin","stdout","-l",language,"--psm","3"],png,{limit:128*1024,timeout:45000,signal,label:"OCR"});
+  const data=join(dirname(tesseract),"tessdata");let portableData=false;
+  if(!process.env.TESSDATA_PREFIX)try{portableData=statSync(data).isDirectory();}catch{}
+  const raw=await localProcess(tesseract,["stdin","stdout","-l",language,"--psm","3",...(portableData?["--tessdata-dir",data]:[])],png,{limit:128*1024,timeout:45000,signal,label:"OCR"});
   return raw.toString("utf8").replace(/\u0000/g,"").trim();
  }
  return {status,extract};

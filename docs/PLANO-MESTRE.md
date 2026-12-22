@@ -295,3 +295,6 @@ Extração de texto por páginas, motor Poppler instalado, prévia e incorporaç
 
 ### Alpha 96 — OCR local
 Reconhecimento de texto em imagens e páginas PDF por Tesseract e Poppler, motores opcionais instalados; revisão explícita e incorporação à memória com origem por página. Ver DOCUMENT-OCR-001.md.
+
+### Alpha 97 — Preparação dos motores locais
+Launcher opção 14 cria pastas dos motores sob Dados, mostra disponibilidade e compartilha descoberta entre servidor normal e supervisionado, sem alterar variáveis. Ver DOCUMENT-ENGINE-SETUP-001.md.

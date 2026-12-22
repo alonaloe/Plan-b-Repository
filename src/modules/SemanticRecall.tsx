@@ -7,7 +7,9 @@ import {ProfileConsent} from "./PersonalProfile";
 type Depth="preview"|"deep"|"continuous";
 type Result={evidenceTicket:string|null;sourcePages:number;sourcePageEnd:number;passagePages:number;passagePageEnd:number;sourceCount:number;passagePage:number;maxPassagePage:number;remaining:number;reused:number;computed:number;total:number;scanned:number;passages:number;partial:number;page:number;depth:Depth;truncated:boolean;items:(RecallItem&{score:number;passageStart:number;passageEnd:number;sourceLength:number})[]};
 type HistoryPreview={id:number;title:string;digest:string;text:string;truncated:boolean};
-type RelatedHistory={page:number;total:number;scanned:number;hasMore:boolean;items:{id:number;title:string;digest:string;score:number;relatedTo:number}[]};
+type RelatedItem={id:number;title:string;digest:string;score:number;relatedTo:number;linkTicket:string|null;existingLinkId:number|null};
+type SavedHistoryLinks={items:{linkId:number;relatedTo:number;id:number;title:string;digest:string}[];unavailable:number;truncated:boolean};
+type RelatedHistory={page:number;total:number;scanned:number;hasMore:boolean;items:RelatedItem[]};
 type Answer={histories?:{id:number;reference:string;title:string;truncated:boolean}[];profileApplied?:boolean;history?:{id:number;title:string;truncated:boolean};archiveTicket:string|null;model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
 const depthKey="plan-b:semantic-depth";
 function preferredDepth():Depth{try{const d=localStorage.getItem(depthKey);return d==="deep"||d==="continuous"?d:"preview";}catch{return "preview";}}
@@ -19,7 +21,8 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  useEffect(()=>setArchived(null),[answer]);
  const [historyList,setHistoryList]=useState<{id:number;title:string;createdAt:string}[]|null>(null),[historyPreviews,setHistoryPreviews]=useState<HistoryPreview[]>([]),[resumePrompt,setResumePrompt]=useState(""),[resumeModel,setResumeModel]=useState(""),[resumeConfirm,setResumeConfirm]=useState(false),[resumeAnswer,setResumeAnswer]=useState<Answer|null>(null),[resumeSaved,setResumeSaved]=useState<{id:number;duplicate:boolean}|null>(null);
  const [related,setRelated]=useState<RelatedHistory|null>(null),[relatedPage,setRelatedPage]=useState(1),[relatedConsent,setRelatedConsent]=useState(false);
- useEffect(()=>{setRelated(null);setRelatedPage(1);setRelatedConsent(false);},[historyPreviews,model]);
+ const [historyLinks,setHistoryLinks]=useState<SavedHistoryLinks|null>(null),[linkReview,setLinkReview]=useState<{item:RelatedItem;preview:HistoryPreview}|null>(null),[linkMessage,setLinkMessage]=useState("");
+ useEffect(()=>{setRelated(null);setRelatedPage(1);setRelatedConsent(false);setHistoryLinks(null);setLinkReview(null);setLinkMessage("");},[historyPreviews,model]);
  const [cache,setCache]=useState(false),[cacheStatus,setCacheStatus]=useState<{count:number;bytes:number}|null>(null);
  const [depth,setDepth]=useState<Depth>(preferredDepth),[page,setPage]=useState(1),[passagePage,setPassagePage]=useState(1),[sourcePages,setSourcePages]=useState(1),[passagePages,setPassagePages]=useState(1);
  const scopeKey=JSON.stringify({...filters,query:""});
@@ -63,13 +66,37 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  }
  async function findRelated(){
   if(guard.current||!historyPreviews.length||!model||!relatedConsent)return;
-  guard.current=true;setBusy(true);setError("");setRelated(null);setRelatedConsent(false);
+  guard.current=true;setBusy(true);setError("");setRelated(null);setRelatedConsent(false);setLinkReview(null);setLinkMessage("");
   const c=new AbortController();controller.current=c;
   try{
    const r=await fetch("/api/local-ai/semantic-history-related",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model,historyRefs:historyPreviews.map(p=>({id:p.id,digest:p.digest})),page:relatedPage,confirmed:true,localOnlyConfirmed:true})});
    const data=await r.json();if(!r.ok)throw Error(data.error||"Pesquisa relacionada indisponível");if(!c.signal.aborted)setRelated(data);
   }catch(e){setError(c.signal.aborted?"Pesquisa cancelada.":e instanceof Error?e.message:"Pesquisa relacionada indisponível");}
   finally{controller.current=null;guard.current=false;setBusy(false);}
+ }
+ async function loadHistoryLinks(){
+  if(guard.current||!historyPreviews.length)return;
+  guard.current=true;setBusy(true);setError("");setHistoryLinks(null);
+  try{setHistoryLinks(await api.post<SavedHistoryLinks>("/api/local-ai/semantic-history-links",{historyRefs:historyPreviews.map(p=>({id:p.id,digest:p.digest}))}));}
+  catch(e){setError(e instanceof Error?e.message:"Vínculos indisponíveis");}finally{guard.current=false;setBusy(false);}
+ }
+ async function reviewLink(item:RelatedItem){
+  if(guard.current||!item.linkTicket||!historyPreviews.some(p=>p.id===item.relatedTo))return;
+  guard.current=true;setBusy(true);setError("");setLinkReview(null);setLinkMessage("");
+  try{
+   const preview=await api.post<HistoryPreview>("/api/local-ai/semantic-history",{id:item.id});
+   if(preview.digest!==item.digest)throw Error("Consulta alterada; compare novamente.");
+   setLinkReview({item,preview});
+  }catch(e){setError(e instanceof Error?e.message:"Revisão indisponível");}finally{guard.current=false;setBusy(false);}
+ }
+ async function saveHistoryLink(){
+  if(guard.current||!linkReview?.item.linkTicket||!window.confirm("Salvar a relação entre as duas consultas na rede de memória local? Não altera os arquivos originais."))return;
+  guard.current=true;setBusy(true);setError("");
+  try{
+   const r=await api.post<{id:number;duplicate:boolean}>("/api/local-ai/semantic-history-link",{ticket:linkReview.item.linkTicket,confirmed:true});
+   setRelated(v=>v?{...v,items:v.items.map(h=>h.id===linkReview.item.id?{...h,existingLinkId:r.id}:h)}:null);
+   setLinkMessage(r.duplicate?"Vínculo já existente.":"Vínculo salvo na rede de memória.");setLinkReview(null);setHistoryLinks(null);
+  }catch(e){setError(e instanceof Error?e.message:"Vínculo não salvo");}finally{guard.current=false;setBusy(false);}
  }
  async function continueHistory(){
   if(guard.current||!historyPreviews.length||!resumeModel||!resumePrompt.trim()||!resumeConfirm)return;
@@ -127,10 +154,14 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
      <section className="panel" style={{padding:8,display:"grid",gap:6}}>
       <strong>Descobrir consultas relacionadas</strong>
       <p className="small muted">Usa o modelo de embeddings selecionado acima para comparar amostras das consultas escolhidas e até 30 outros arquivos do Núcleo por página, sem perfil, sem nuvem e sem salvar vetores. Resultados são sugestões, não confirmação de relação.</p>
-      <label>Página <input className="input" type="number" min={1} max={1000} value={relatedPage} disabled={busy} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=1000){setRelatedPage(n);setRelated(null);setRelatedConsent(false);}}}/></label>
+      <label>Página <input className="input" type="number" min={1} max={1000} value={relatedPage} disabled={busy} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=1000){setRelatedPage(n);setRelated(null);setRelatedConsent(false);setLinkReview(null);}}}/></label>
       <label><input type="checkbox" checked={relatedConsent} disabled={busy||!model} onChange={e=>setRelatedConsent(e.target.checked)}/> Autorizo comparar amostras dos arquivos desta página no Ollama local.</label>
       <button className="btn" disabled={busy||!model||!relatedConsent} onClick={()=>void findRelated()}>Buscar consultas relacionadas</button>
-      {related&&<><p className="small muted">{related.scanned} de {related.total} outros arquivos comparados nesta página.{related.hasMore?" Há outras páginas.":""} Similaridade de -1 a 1.</p>{related.items.length===0?<p>Sem outros arquivos nesta página.</p>:related.items.map(h=><article key={h.id} className="panel" style={{padding:8}}><strong>{h.title}</strong><p className="small muted">Similaridade {h.score.toFixed(3)} · aproximação a H{historyPreviews.findIndex(p=>p.id===h.relatedTo)+1}</p><button className="btn" disabled={busy||historyPreviews.length>=3} onClick={()=>void historyAction(h.id,h.digest)}>Revisar e adicionar</button></article>)}</>}
+      {related&&<><p className="small muted">{related.scanned} de {related.total} outros arquivos comparados nesta página.{related.hasMore?" Há outras páginas.":""} Similaridade de -1 a 1.</p>{related.items.length===0?<p>Sem outros arquivos nesta página.</p>:related.items.map(h=><article key={h.id} className="panel" style={{padding:8}}><strong>{h.title}</strong><p className="small muted">Similaridade {h.score.toFixed(3)} · aproximação a H{historyPreviews.findIndex(p=>p.id===h.relatedTo)+1}</p><button className="btn" disabled={busy||historyPreviews.length>=3} onClick={()=>void historyAction(h.id,h.digest)}>Revisar e adicionar</button>{h.existingLinkId?<p className="small muted">Vínculo existente #{h.existingLinkId}</p>:<button className="btn" disabled={busy||!h.linkTicket} onClick={()=>void reviewLink(h)}>Revisar vínculo permanente</button>}</article>)}</>}
+      {linkReview&&<article className="panel" style={{padding:8,display:"grid",gap:6}}><strong>Revisar relação com H{historyPreviews.findIndex(p=>p.id===linkReview.item.relatedTo)+1}: {linkReview.preview.title}</strong><div style={{maxHeight:240,overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{linkReview.preview.text}</div>{linkReview.preview.truncated&&<p className="small muted">Prévia parcial.</p>}<p className="small muted">Similaridade não é comprovação de fatos. A relação ficará na rede de memória e nos backups.</p><button className="btn btn-accent" disabled={busy} onClick={()=>void saveHistoryLink()}>Confirmar vínculo permanente</button><button className="btn" disabled={busy} onClick={()=>setLinkReview(null)}>Cancelar revisão</button></article>}
+      {linkMessage&&<p role="status">{linkMessage}</p>}
+      <button className="btn" disabled={busy} onClick={()=>void loadHistoryLinks()}>Ver vínculos já salvos (offline)</button>
+      {historyLinks&&<><p className="small muted">{historyLinks.items.length} vínculos atuais · {historyLinks.unavailable} indisponíveis.{historyLinks.truncated?" Lista limitada a 30.":""}</p>{historyLinks.items.map(h=><article className="panel" style={{padding:8}} key={h.linkId}><strong>{h.title}</strong><p className="small muted">Vínculo #{h.linkId} com H{historyPreviews.findIndex(p=>p.id===h.relatedTo)+1}</p><button className="btn" disabled={busy||historyPreviews.length>=3||historyPreviews.some(p=>p.id===h.id)} onClick={()=>void historyAction(h.id,h.digest)}>Revisar e adicionar</button></article>)}</>}
      </section>
      <label>Modelo conversacional local <select className="input" value={resumeModel} disabled={busy} onChange={e=>{setResumeModel(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}><option value="">Escolha um modelo</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
      <textarea className="input" rows={3} maxLength={6000} value={resumePrompt} disabled={busy} placeholder="Continue sua conversa com uma nova pergunta" onChange={e=>{setResumePrompt(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}/>

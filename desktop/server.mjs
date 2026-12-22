@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.60";
+const VERSION = "2.1-desktop-alpha.61";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -784,8 +784,14 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           try{
             const result=await discoverSemanticHistories(s,b,(m,i,signal)=>ollama.embed(m,i,signal),controller.signal);
             if(controller.signal.aborted||res.destroyed)return;
-            return json(res,result);
+            return json(res,memoryLinks.historyPreview(b,result));
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
+        if(parts[2]==="semantic-history-link"&&method==="POST"){
+          const r=memoryLinks.acceptHistory(await jsonBody(req));return json(res,r,r.duplicate?200:201);
+        }
+        if(parts[2]==="semantic-history-links"&&method==="POST"){
+          return json(res,memoryLinks.historyLinks(await jsonBody(req)));
         }
         if(parts[2]==="semantic-continue"&&method==="POST"){
           const b=await jsonBody(req);

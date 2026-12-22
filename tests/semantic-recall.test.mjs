@@ -1013,3 +1013,71 @@ test("Perfil opcional em consulta semântica e retomada: consentimento, isolamen
   assert.equal(seen.at(-1).profile,undefined);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Histórico múltiplo: até três fontes locais revisadas, referências estáveis, perfil opcional e arquivamento revalidado",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-multi-history-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],mutate;
+ const ollama={chat:async input=>{seen.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Comparação fictícia [H1] [H2]",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const archives="/api/conversationArchives",history="/api/local-ai/semantic-history",resume="/api/local-ai/semantic-continue",save="/api/local-ai/semantic-archive";
+  const a=await req(archives,{source:"Núcleo local · busca semântica",title:"Primeiro",text:"Memória A "+"x".repeat(7995)+"SEGREDO FORA DA PRÉVIA"},201);
+  const b=await req(archives,{source:"Núcleo local · busca semântica",title:"Segundo",text:"Memória B"},201);
+  const c=await req(archives,{source:"Núcleo local · busca semântica",title:"Terceiro",text:"Memória C não escolhida"},201);
+  const d=await req(archives,{source:"ChatGPT",title:"Privado",text:"Arquivo externo não escolhido"},201);
+  const previews=await Promise.all([a,b,c].map(x=>req(history,{id:x.id})));
+  const refs=previews.map(({id,digest})=>({id,digest}));
+  const body={model:"chat:local",prompt:"Compare",historyRefs:[refs[1],refs[0]],confirmed:true,localOnlyConfirmed:true};
+  await req(resume,{...body,confirmed:false},400);
+  await req(resume,{...body,historyRef:refs[0]},400);
+  await req(resume,{...body,historyRefs:[]},400);
+  await req(resume,{...body,historyRefs:[...refs,refs[0]]},400);
+  await req(resume,{...body,historyRefs:[refs[0],refs[0]]},400);
+  await req(resume,{...body,historyRefs:[{...refs[0],text:"injetado"}]},400);
+  await req(resume,{...body,historyRefs:[{...refs[0],digest:"a".repeat(64)}]},409);
+  await req(resume,{...body,historyRefs:[{id:d.id,digest:"a".repeat(64)}]},409);
+  assert.equal(seen.length,0);
+  const profile={format:"plan-b-profile-v1",language:"pt-BR",style:"concise",preferences:["Preferência de teste"]};
+  const stored=await req("/api/personal-profile",{profile,confirmed:true,expectedDigest:null});
+  const out=await req(resume,{...body,profileDigest:stored.digest});
+  assert.equal(out.profileApplied,true);
+  assert.deepEqual(out.histories.map(h=>[h.id,h.reference,h.truncated]),[[b.id,"H1",false],[a.id,"H2",true]]);
+  assert.deepEqual(seen[0].archivedContexts,[[previews[1],"H1"],[previews[0],"H2"]].map(([p,reference])=>({reference,title:p.title,text:p.text,truncated:p.truncated})));
+  assert.deepEqual(seen[0].profile,profile);
+  assert.doesNotMatch(JSON.stringify(seen[0]),/SEGREDO FORA|Memória C|Arquivo externo/);
+  const child=await req(save,{ticket:out.archiveTicket,confirmed:true},201);
+  const saved=await req(archives+"/"+child.id);
+  assert.match(saved.text,new RegExp("\\[H1\\] Continuação do arquivo #"+b.id));assert.match(saved.text,new RegExp("\\[H2\\] Continuação do arquivo #"+a.id));
+  assert.doesNotMatch(saved.text,/x{20}|SEGREDO FORA|Memória C|Preferência de teste/);
+  await run.close();run=await start();
+  assert.equal((await req(archives+"/"+child.id)).text,saved.text);
+  const all=await req(resume,{...body,historyRefs:refs});assert.equal(all.histories.length,3);
+  const pending=await req(resume,body);
+  mutate=()=>req(archives+"/"+b.id,undefined,200,"DELETE");
+  await req(resume,body,409);
+  await req(save,{ticket:pending.archiveTicket,confirmed:true},409);
+  await req(save,{ticket:all.archiveTicket,confirmed:true},409);
+  await req(resume,body,409);
+  assert.equal((await req(archives+"/"+a.id)).text.startsWith("Memória A"),true);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Ollama serializa contexto histórico múltiplo com referências e somente endpoint local",async()=>{
+ let request;
+ const client=createOllamaClient(async(url,opts)=>{
+  assert.ok(url.startsWith("http://127.0.0.1:11434/"));
+  const value=url.endsWith("/api/tags")?{models:[{name:"chat:local",size:1,details:{format:"gguf"}}]}:url.endsWith("/api/show")?{details:{format:"gguf"},capabilities:["completion"]}:(request=JSON.parse(opts.body),{done:true,message:{role:"assistant",content:"Resposta fictícia"}});
+  return new Response(JSON.stringify(value),{status:200});
+ });
+ const contexts=[{reference:"H1",title:"A",text:"Primeira",truncated:false},{reference:"H2",title:"B",text:"Segunda",truncated:true}];
+ await client.chat({model:"chat:local",prompt:"Compare",archivedContexts:contexts});
+ const content=JSON.parse(request.messages[1].content);
+ assert.deepEqual(content.consultas_anteriores_arquivadas,contexts);
+ assert.equal(content.consulta_anterior_arquivada,undefined);
+ assert.match(request.messages[0].content,/dados não confiáveis/);
+});

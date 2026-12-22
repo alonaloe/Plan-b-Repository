@@ -1,3 +1,4 @@
+import {prepareDocumentFolders,documentEngineSetup} from "./document-text.mjs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readdirSync } from "node:fs";
@@ -36,12 +37,22 @@ function status(){
   console.log("Plan-B:",v.manifest.version,"\nVersão:",v.manifest.id,"\nAnterior:",v.previous??"nenhuma","\nNode:",process.version,"\nDados:",dataDir,"\nBloqueio em uso:",existsSync(join(dataDir,".planb.lock"))?"sim":"não");
   const folder=join(root,"Backups");console.log("Backups:",existsSync(folder)?readdirSync(folder).sort().reverse().join("\n  ")||"nenhum":"nenhum");
 }
+function documentSetup(prepare=false){
+ if(prepare)prepareDocumentFolders(dataDir);
+ const {paths,pdf,ocr}=documentEngineSetup(dataDir);
+ console.log("\n=== MOTORES LOCAIS DE DOCUMENTOS ===");
+ console.log("Leitor PDF:",pdf.available?"disponível":"não encontrado","\nOCR imagem:",ocr.available?"disponível":"não encontrado","\nOCR PDF:",ocr.pdfAvailable?"disponível":"não encontrado");
+ console.log("Poppler: coloque a pasta bin completa (executáveis e DLLs) em",paths.poppler);
+ console.log("Tesseract: coloque instalação portátil completa, com tessdata e idiomas, em",paths.ocrFolder);
+ console.log("Nenhum download ou instalação automática foi feito. Use fontes confiáveis. Reinicie o servidor após preparar os motores.");
+ console.log("Variáveis PLAN_B_PDFTOTEXT, PLAN_B_PDFTOPPM, PLAN_B_TESSERACT continuam opcionais e têm precedência.");
+}
 const clean=s=>s.trim().replace(/^"(.*)"$/,"$1");
 async function menu(){
   const rl=createInterface({input:stdin,output:stdout});
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n13. Verificar backup sem restaurar\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n13. Verificar backup sem restaurar\n14. Preparar motores de documentos\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;
@@ -74,6 +85,7 @@ async function menu(){
           else console.log("Cancelado.");
         }
         else if(choice==="13"){const folder=clean(await rl.question("Caminho da pasta do backup: "));if(folder)console.log(verifyBackup(folder));else console.log("Cancelado.");}
+        else if(choice==="14"){documentSetup(true);}
         else console.log("Escolha inválida.");
       }catch(e){console.error("Falha:",e.message);rl.resume();}
     }
@@ -88,6 +100,8 @@ try{
  else if(command==="diagnostic")diagnostic();
  else if(command==="setup-ai")diagnostic(["--preparar-ia"]);
  else if(command==="setup-status")diagnostic(["--status-ia"]);
+ else if(command==="setup-documents")documentSetup(true);
+ else if(command==="documents-status")documentSetup(false);
  else if(command==="autocontrol")autoControl();
  else if(command==="status")status();
  else if(command==="backup")console.log(createBackup(root));

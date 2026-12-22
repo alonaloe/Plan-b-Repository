@@ -283,3 +283,6 @@ Recebe um arquivo PDF, PNG, JPEG, TXT ou MD por captura local, conserva os bytes
 
 ### Alpha 92 — Documentos do telefone para o Hub
 Dispositivo pareado envia PDF, PNG, JPEG, TXT ou MD ao PC acessível, com confirmação por instância e recibo mínimo. Sem consulta a anexos, fila offline de documentos ainda pendente. Ver MOBILE-DOCUMENT-001.md.
+
+### Alpha 93 — Fila offline de documentos no telefone
+Após pareamento, guardar documento no aparelho mesmo com PC indisponível, enviar manualmente quando conectado. Fila IndexedDB independente, limitada, vinculada à instância; recibo exato antes de remover. Ver MOBILE-DOCUMENT-QUEUE-001.md.

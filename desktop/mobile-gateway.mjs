@@ -10,7 +10,7 @@ const token=()=>randomBytes(32).toString("base64url");
 const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const equalHash=(a,b)=>same(hash(a),b);
 const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",webmanifest:"application/manifest+json",png:"image/png"};
-const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
+const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/queue.js":["mobile/queue.js","js"],"/document-queue.js":["mobile/document-queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
 export function validateMobileOrigin(raw){
  if(raw==="")return null;
  if(typeof raw!=="string"||raw.length>250)fail(400,"Informe a URL HTTPS privada do Tailscale");
@@ -80,11 +80,11 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
     const b=await body(req,["/check","/archive-search","/archive-read","/alerts"].includes(u.pathname)?2048:u.pathname==="/archive-chat"?2*1024*1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?65536:8*1024*1024);
     if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
     if(u.pathname==="/document"){
-     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="document,instance"||b.instance!==store.meta("instance"))fail(400,"Computador ou pedido inválido");
+     if(!b||typeof b!=="object"||Array.isArray(b)||!["document,instance","document,instance,requestId"].includes(Object.keys(b).sort().join(","))||b.instance!==store.meta("instance")||Object.hasOwn(b,"requestId")&&(typeof b.requestId!=="string"||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(b.requestId)))fail(400,"Computador ou pedido inválido");
      saveDocumentCapture(store,b.document);
      device.lastSeen=new Date(clock()).toISOString();device.lastContact=device.lastSeen;
      // Uniform minimal receipt: do not disclose existing card ids, notes or duplicate status.
-     return json(res,{instance:store.meta("instance"),saved:true});
+     return json(res,{instance:store.meta("instance"),saved:true,...(b.requestId?{requestId:b.requestId}:{})});
     }
     if(u.pathname==="/check"){
      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");

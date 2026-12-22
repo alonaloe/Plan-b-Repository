@@ -1,8 +1,9 @@
+import {openDocumentQueue,listDocuments,enqueueDocument,removeDocument,deliverDocuments} from "./document-queue.js";
 import {readHistory,setHistoryEnabled,saveTurn,clearAllHistories,clearHistory,historyContext,turnText,setHistorySync,pendingHistory,syncHistory,removeConfirmed,textDigest,decodeArchivedTurn,restoreArchivedTurn} from "./history.js";
 import {localVoices,createLocalSpeech} from "./speech.js";
 import {openQueue,queueList,enqueue,updateQueue,deliverPending,retryDelay,verifyConnection} from "./queue.js";
 const $=id=>document.getElementById(id),max=5*1024*1024,types=["audio/webm","audio/ogg","audio/mp4","audio/wav"];
-let documentBusy=false;
+let documentBusy=false,documentDb=null,documentRows=[],documentRefresh=0,documentInstance=null;
 let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false,chatting=false,chatAbort=null,lastAnswer=null,memoryBusy=false,memoryQuery="",memoryArchiveSearch=false,memoryItems=[],selectedMemory=new Set(),voiceBusy=false,voiceAbort=null;
 try{session=JSON.parse(localStorage.getItem("pb-mobile-session")||"null");if(!session?.token||!session?.instance)session=null;}catch{session=null;}
 let archiveItems=[],archiveDetail=null;
@@ -129,26 +130,51 @@ async function render(){if(!db)return;const rows=await queueList(db);message("pe
 function cancelRetry(){clearTimeout(retryTimer);retryTimer=null;}
 function scheduleRetry(delay){cancelRetry();if(session&&!document.hidden)retryTimer=setTimeout(()=>void sync(),delay);}
 function documentUI(){
- const locked=documentBusy||!session||connection!=="connected";
- $("sendDocument").disabled=locked||!$("documentFile").files?.length;
+ const locked=documentBusy||!session||!documentDb;
+ if(documentInstance!==session?.instance){documentInstance=session?.instance;if(documentDb)void refreshDocuments();}
+ $("saveDocument").disabled=locked||!$("documentFile").files?.length;
+ $("sendDocument").disabled=locked||connection!=="connected"||!documentRows.some(r=>r.target===session?.instance);
  $("documentFile").disabled=documentBusy;$("documentNote").disabled=documentBusy;
+ $("documentCount").textContent=documentRows.length+" documento(s) pendente(s) no telefone";
+ for(const b of $("documentRows").querySelectorAll("button"))b.disabled=documentBusy;
+}
+async function refreshDocuments(){
+ if(!documentDb)return;
+ const generation=++documentRefresh;
+ try{const rows=await listDocuments(documentDb);if(generation!==documentRefresh)return;documentRows=rows;
+  $("documentRows").replaceChildren(...rows.map(row=>{
+   const li=document.createElement("li"),label=document.createElement("span"),button=document.createElement("button");
+   label.textContent=row.document.name+" · "+(row.target===session?.instance?"PC vinculado":"Outra instalação ou sem vínculo");button.textContent="Remover pendência";button.disabled=documentBusy;
+   button.addEventListener("click",async()=>{if(documentBusy||!confirm("Remover a cópia pendente deste documento do telefone? Mantenha o original."))return;documentBusy=true;documentUI();try{await removeDocument(documentDb,row.id);await refreshDocuments();}catch(e){message("documentStatus",e.message);}finally{documentBusy=false;documentUI();}});
+   li.append(label,button);return li;
+  }));documentUI();
+ }catch(e){message("documentStatus",e.message||"Fila indisponível");}
 }
 $("documentFile").addEventListener("change",()=>{message("documentStatus","");documentUI();});
-$("sendDocument").addEventListener("click",async()=>{
- if(documentBusy||!session||connection!=="connected")return;
- const file=$("documentFile").files?.[0];if(!file||file.size<1||file.size>5*1024*1024){message("documentStatus","Arquivo inválido ou superior a 5 MiB.");return;}
- if(!confirm("Enviar este documento original e a descrição somente ao computador vinculado?"))return;
- const current=session;documentBusy=true;documentUI();message("documentStatus","Enviando ao PC…");
+$("saveDocument").addEventListener("click",async()=>{
+ if(documentBusy||!session||!documentDb)return;
+ const file=$("documentFile").files?.[0];if(!file||file.size<1||file.size>5*1024*1024||!/\.(pdf|png|jpe?g|txt|md)$/i.test(file.name)||file.name.length>200){message("documentStatus","Escolha PDF, PNG, JPEG, TXT ou MD de até 5 MiB.");return;}
+ if(!confirm("Guardar o documento neste telefone para envio ao computador vinculado?"))return;
+ const current=session;documentBusy=true;documentUI();
  try{
   const document={name:file.name,category:$("category").value,note:$("documentNote").value,base64:await base64(file),confirmed:true};
   if(session!==current)throw Error("Vínculo mudou; selecione o computador novamente.");
-  const r=await post("/document",{instance:current.instance,document},current.token);
-  if(session!==current||r?.instance!==current.instance||r.saved!==true)throw Error("Confirmação do PC inválida. Mantenha o original.");
-  $("documentFile").value="";$("documentNote").value="";message("documentStatus","Documento confirmado no PC. Consulte o Hub no Desktop.");
+  await enqueueDocument(documentDb,{id:crypto.randomUUID(),createdAt:new Date().toISOString(),target:current.instance,document});
+  $("documentFile").value="";$("documentNote").value="";message("documentStatus","Guardado na fila do telefone. Envie quando o PC estiver conectado.");await refreshDocuments();
+ }catch(e){message("documentStatus",e.message||"Não foi possível guardar o arquivo.");}
+ finally{documentBusy=false;documentUI();}
+});
+$("sendDocument").addEventListener("click",async()=>{
+ if(documentBusy||!session||!documentDb||connection!=="connected")return;
+ if(!confirm("Enviar documentos pendentes somente ao computador vinculado?"))return;
+ const current=session;documentBusy=true;documentUI();message("documentStatus","Enviando ao PC…");
+ try{
+  const rows=await listDocuments(documentDb),result=await deliverDocuments({rows,session:current,send:(data,key)=>post("/document",data,key),remove:id=>removeDocument(documentDb,id),isCurrent:()=>session===current});
+  message("documentStatus",result.sent+" confirmado(s) no PC. "+(result.blocked?"Há pendências de outra instalação; não foram enviadas.":""));
  }catch(e){
   if(e.status===401&&session===current){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}
-  message("documentStatus",(e.message||"Envio não confirmado")+". Mantenha o original e tente novamente.");
- }finally{documentBusy=false;state();}
+  message("documentStatus",(e.message||"Envio não confirmado")+". As pendências sem recibo continuam no telefone.");
+ }finally{await refreshDocuments();documentBusy=false;state();}
 });
 async function sync(){if(!db||!session||syncing||pairing||chatting||memoryBusy||voiceBusy)return;cancelRetry();syncing=true;state();const current=session;
  try{await verifyConnection(current,(p,k)=>post("/check",p,k));connection="connected";state();const r=await deliverPending({rows:await queueList(db),session:current,send:(p,k)=>post("/capture",p,k),update:r=>updateQueue(db,r)});
@@ -291,5 +317,6 @@ $("export").addEventListener("click",async()=>{if(!db)return;try{const rows=(awa
 $("persist").addEventListener("click",async()=>{try{if(!navigator.storage?.persist)throw Error("Navegador não oferece esta opção");const ok=await navigator.storage.persist();message("storageStatus",ok?"Armazenamento persistente autorizado pelo navegador. Preserve backups das pendências.":"O navegador não garantiu persistência; exporte pendências importantes.");}catch(e){message("storageStatus",e.message);}});
 window.addEventListener("online",()=>void sync());document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelRetry();else void sync();});window.addEventListener("pagehide",()=>{if(recorder&&recorder.state!=="inactive")recorder.stop();stream?.getTracks().forEach(t=>t.stop());});
 refreshHistory();
+try{documentDb=await openDocumentQueue();await refreshDocuments();}catch(e){message("documentStatus","Fila de documentos indisponível. Mantenha o arquivo original.");}
 try{db=await openQueue();await render();void sync();}catch(e){message("captureStatus","Armazenamento indisponível. Ative os dados do navegador. "+e.message);}state();
 if("serviceWorker" in navigator){try{await navigator.serviceWorker.register("/sw.js");await navigator.serviceWorker.ready;message("storageStatus","Interface offline preparada. Os dados locais podem ser removidos pelo navegador ou sistema; exporte pendências importantes.");}catch{message("storageStatus","Interface offline ainda não disponível; mantenha esta aba aberta.");}}

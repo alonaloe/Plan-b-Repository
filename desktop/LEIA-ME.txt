@@ -276,3 +276,5 @@ Alpha 95: extração local de texto de PDF no Hub por intervalos de até 50 pág
 Alpha 96: OCR local de PNG/JPEG e uma página PDF por vez. Configure PLAN_B_TESSERACT e, para PDF, PLAN_B_PDFTOPPM (caminhos absolutos dos motores instalados); escolha idioma instalado. Revise a transcrição antes de guardar como memória.
 
 Alpha 97: Launcher opção 14 — Preparar motores de documentos. Cria Dados/Documentos/Poppler/bin e Dados/Documentos/Tesseract; coloque motores completos confiáveis com DLLs/dados de idioma. Descoberta automática de executáveis nestas pastas e Tesseract padrão instalado. Não baixa binários. Reinicie.
+
+Alpha 98: arquivos provenientes de PDF/OCR guardam vínculo verificado ao original. Abra o arquivo na memória para baixar o documento e identificar página; se o original foi removido, o texto permanece. Vínculos locais no SQLite, não transportados pelo JSON portátil.

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.97";
+const VERSION = "2.1-desktop-alpha.98";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -320,6 +320,7 @@ function createStore(dataDir) {
     if(kind==="spaces"){if(list("spaces").length<=1)fail(400,"Mantenha pelo menos um mapa");for(const r of list("cards").filter(r=>r.spaceId===id))remove("cards",r.id);}
     if(kind==="cards"){for(const place of list("geoPlaces").filter(p=>p.cardId===id))save("geoPlaces",place.id,{cardId:null});for(const r of list("links").filter(r=>r.fromId===id||r.toId===id))remove("links",r.id);db.prepare("DELETE FROM files WHERE card_id=?").run(id);for(const r of list("calls").filter(r=>r.cardId===id))save("calls",r.id,{cardId:null});}
     if(kind==="panels")for(const r of list("rows").filter(r=>r.panelId===id))remove("rows",r.id);
+    if(kind==="conversationArchives")db.prepare("DELETE FROM meta WHERE key=?").run("document-origin:"+id);
     db.prepare("DELETE FROM records WHERE kind=? AND id=?").run(kind,id);
   }
   function transaction(fn){db.exec("BEGIN IMMEDIATE");try{const result=fn();db.exec("COMMIT");return result;}catch(e){db.exec("ROLLBACK");throw e;}}
@@ -518,6 +519,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   let aiRunning=false,backupWorker=null;
   const documentVisionTickets=new Map();
   const documentPdfTickets=new Map();
+  // Provenance is written only by a confirmed PDF/OCR import, never inferred from text.
+  function recordDocumentOrigin(archiveId,{cardId,fileId,hash,page,method,source}){
+    const archive=s.get("conversationArchives",archiveId);
+    if(!archive||archive.source!==source)return;
+    s.setMeta("document-origin:"+archiveId,{cardId,fileId,hash,page,method,archiveDigest:archive.digest});
+  }
+  function documentOrigin(archive){
+    const t=s.meta("document-origin:"+archive.id);if(!plain(t)||t.archiveDigest!==archive.digest||createHash("sha256").update(archive.text).digest("hex")!==t.archiveDigest)return null;
+    const card=s.get("cards",t.cardId),file=s.db.prepare("SELECT id,name,mime,content FROM files WHERE id=? AND card_id=?").get(t.fileId,t.cardId);
+    const base={method:t.method,page:t.page};
+    if(!card||!file||card.data?.captureDocument?.fileDigest!==t.hash||file.content.length>5*1024*1024||createHash("sha256").update(file.content).digest("hex")!==t.hash)return {...base,state:"missing"};
+    return {...base,state:"available",cardId:card.id,spaceId:card.spaceId,fileId:file.id,name:file.name,mime:file.mime};
+  }
+
   const documentOcrTickets=new Map();
   function pruneOcrTickets(){const now=Date.now();for(const [id,t] of documentOcrTickets)if(t.until<=now)documentOcrTickets.delete(id);while(documentOcrTickets.size>=16)documentOcrTickets.delete(documentOcrTickets.keys().next().value);}
 
@@ -1077,7 +1092,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           const t=documentOcrTickets.get(b.ticket);if(!t||t.until<=Date.now())fail(409,"Prévia vencida");
           const input=source(t.cardId,t.fileId,t.page);if(input.hash!==t.hash)fail(409,"Original mudou");
           const label=t.page===null?"Imagem":"Página "+t.page;
-          const r=s.transaction(()=>s.importConversation({title:(input.card.title+" · OCR "+label).slice(0,200),source:"OCR local · revisão do proprietário",text:"Original SHA-256: "+t.hash+"\n"+label+" · OCR Tesseract ("+t.language+", texto revisado, não verificado):\n"+b.text.trim()}));
+          const r=s.transaction(()=>{const source="OCR local · revisão do proprietário";const result=s.importConversation({title:(input.card.title+" · OCR "+label).slice(0,200),source,text:"Original SHA-256: "+t.hash+"\n"+label+" · OCR Tesseract ("+t.language+", texto revisado, não verificado):\n"+b.text.trim()});recordDocumentOrigin(result.id,{cardId:t.cardId,fileId:t.fileId,hash:t.hash,page:t.page,method:"ocr",source});return result;});
           documentOcrTickets.delete(b.ticket);return json(res,r,r.duplicate?200:201);
         }
         fail(404,"Operação OCR inválida");
@@ -1110,7 +1125,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           if(pages.length!==b.selected.length)fail(400,"Escolha somente páginas com texto da prévia");
           const result=s.transaction(()=>{let imported=0,duplicates=0;
             for(const p of pages){
-              const r=s.importConversation({title:(input.file.name+" · página "+p.page).slice(0,200),source:"PDF local · texto extraído",text:"PDF SHA-256: "+t.hash+"\nPágina "+p.page+" (extração local, confira o original):\n"+p.text});
+              const source="PDF local · texto extraído";const r=s.importConversation({title:(input.file.name+" · página "+p.page).slice(0,200),source,text:"PDF SHA-256: "+t.hash+"\nPágina "+p.page+" (extração local, confira o original):\n"+p.text});
+              recordDocumentOrigin(r.id,{cardId:t.cardId,fileId:t.fileId,hash:t.hash,page:p.page,method:"pdf-text",source});
               if(r.duplicate)duplicates++;else imported++;
             }return {imported,duplicates};
           });documentPdfTickets.delete(b.ticket);return json(res,result,201);
@@ -1489,7 +1505,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
 
         if(parts.length===2&&method==="GET")return json(res,s.searchConversations(q.get("q")));
         if(parts.length===2&&method==="POST"){const b=await jsonBody(req);const r=s.transaction(()=>s.importConversation(b));return json(res,r,r.duplicate?200:201);}
-        if(parts.length===3&&Number.isSafeInteger(id)&&id>0&&method==="GET"){const r=s.requireRecord(kind,id);return json(res,{id:r.id,title:r.title,source:r.source,text:r.text,createdAt:r.createdAt});}
+        if(parts.length===3&&Number.isSafeInteger(id)&&id>0&&method==="GET"){const r=s.requireRecord(kind,id);const provenance=documentOrigin(r);return json(res,{id:r.id,title:r.title,source:r.source,text:r.text,createdAt:r.createdAt,...(provenance?{documentOrigin:provenance}:{})});}
         if(parts.length===3&&Number.isSafeInteger(id)&&id>0&&method==="DELETE"){s.transaction(()=>s.remove(kind,id));return json(res,{ok:true});}
         fail(404,"Operação de arquivo de conversas não disponível");
       }

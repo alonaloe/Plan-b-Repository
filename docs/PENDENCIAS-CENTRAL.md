@@ -45,3 +45,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 96: OCR local de imagens e uma página PDF por vez, motores externos opcionais, revisão e arquivo; pendem instalação Windows, idiomas reais, OCR em lote e testes no PC.
 
 - Alpha 97: preparação das pastas e descoberta automática de motores de documentos, sem download ou comprovação da autenticidade do binário. Pendente teste físico com motores Windows instalados e idiomas.
+
+- Alpha 98: localização do original de arquivos PDF/OCR confirmados; vínculos de proveniência no backup SQLite, pendente exportação portátil completa, OCR em lote, homologação física.

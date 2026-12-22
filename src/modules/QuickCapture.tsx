@@ -121,11 +121,13 @@ function HubRelatedMemory({item,parentBusy}:{item:HubItem;parentBusy:boolean}){
    {page*60<result.total&&<button className="btn" disabled={busy||parentBusy} onClick={()=>{setPage(n=>n+1);setResult(null);setConsent(false);}}>Preparar próxima página</button>}</>}
  </div></details>;
 }
+type MemoryBatchPreview={items:{id:number;digest:string;title:string;bytes:number;existingId:number|null}[];bytes:number;existing:number;newCount:number;reviewDigest:string};
 function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onReviewed:()=>void;focusQueue:boolean}){
  const {go}=useApp();
  const [filter,setFilter]=useState<HubState|"todos">("pendente"),[query,setQuery]=useState(""),[applied,setApplied]=useState(""),[page,setPage]=useState(1),[reload,setReload]=useState(0),[result,setResult]=useState<HubResult|null>(null),[selected,setSelected]=useState<HubItem|null>(null),[state,setState]=useState<HubState>("pendente"),[topic,setTopic]=useState(""),[note,setNote]=useState(""),[space,setSpace]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [models,setModels]=useState<{name:string}[]>([]),[aiModel,setAiModel]=useState(""),[consent,setConsent]=useState(false),[analysis,setAnalysis]=useState<HubAnalysis|null>(null);
  const [batchIds,setBatchIds]=useState<number[]>([]),[batchConsent,setBatchConsent]=useState(false),[queue,setQueue]=useState<SavedTriageQueue|null>(null),[queueLoaded,setQueueLoaded]=useState(false),[batchRunning,setBatchRunning]=useState(false);
+ const [memoryIds,setMemoryIds]=useState<number[]>([]),[memoryPreview,setMemoryPreview]=useState<MemoryBatchPreview|null>(null);
  const queueDetails=useRef<HTMLDetailsElement|null>(null),focused=useRef(false);
  useEffect(()=>{if(!focusQueue){focused.current=false;return;}if(result&&queueDetails.current&&!focused.current){focused.current=true;queueDetails.current.open=true;queueDetails.current.scrollIntoView({behavior:"smooth",block:"start"});}},[focusQueue,result]);
  const lock=useRef(false),analysisController=useRef<AbortController|null>(null),reviewRef=useRef<HTMLElement|null>(null),mounted=useRef(true);
@@ -137,7 +139,7 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   catch(e){if(mounted.current){setQueueLoaded(false);setError(e instanceof Error?e.message:"Fila salva indisponível");}}
  }
 
- useEffect(()=>{let current=true;analysisController.current?.abort();analysisController.current=null;setSelected(null);setAnalysis(null);setConsent(false);setBatchIds([]);setBatchConsent(false);setBatchRunning(false);setResult(null);setError("");setBusy(true);
+ useEffect(()=>{let current=true;analysisController.current?.abort();analysisController.current=null;setSelected(null);setAnalysis(null);setConsent(false);setMemoryIds([]);setMemoryPreview(null);setBatchIds([]);setBatchConsent(false);setBatchRunning(false);setResult(null);setError("");setBusy(true);
   void api.post<HubResult>("/api/capture-hub/list",{state:filter,query:applied,page}).then(r=>{if(current)setResult(r);}).catch(e=>{if(current)setError(e instanceof Error?e.message:"Hub indisponível");}).finally(()=>{if(current)setBusy(false);});
   return()=>{current=false;};
  },[filter,applied,page,reload,refreshKey]);
@@ -212,6 +214,24 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   if(excerpt.length>room)excerpt=excerpt.slice(0,room-1).replace(/[\uD800-\uDBFF]$/,"")+"…";
   setNote(prefix+excerpt);
  }
+ async function memoryBatch(action:"preview"|"commit"){
+  if(busy||lock.current||!result||!memoryIds.length)return;
+  if(action==="commit"&&!memoryPreview)return;
+  if(action==="commit"&&!window.confirm("Incorporar as capturas selecionadas como cópias históricas locais? A exclusão dos cartões não exclui essas cópias. Nenhum texto será enviado à nuvem."))return;
+  lock.current=true;setBusy(true);setError("");setNotice("");
+  try{
+   if(action==="preview"){
+    setMemoryPreview(null);
+    const refs=result.items.filter(i=>memoryIds.includes(i.id)).map(({id,digest})=>({id,digest}));
+    setMemoryPreview(await api.post<MemoryBatchPreview>("/api/capture-hub/memory-batch-preview",{refs}));
+   }else if(memoryPreview){
+    const refs=memoryPreview.items.map(({id,digest})=>({id,digest}));
+    const r=await api.post<{created:number;reused:number}>("/api/capture-hub/memory-batch",{refs,reviewDigest:memoryPreview.reviewDigest,confirmed:true});
+    setNotice(r.created+" cópias incorporadas · "+r.reused+" já existentes. Autorize a indexação na Central.");setMemoryPreview(null);setMemoryIds([]);
+   }
+  }catch(e){setMemoryPreview(null);setError(e instanceof Error?e.message:"Lote de memória indisponível");}
+  finally{lock.current=false;setBusy(false);}
+ }
  async function archiveMemory(){
   if(!selected||busy||lock.current||!selected.text.trim())return;
   if(!window.confirm("Incorporar uma cópia do texto desta captura à memória histórica local? A cópia inclui título, origem e identificador histórico. Ela continuará existindo mesmo se o cartão original for excluído; poderá ser removida separadamente em Arquivos de conversas. Nenhum áudio ou dado será enviado à nuvem."))return;
@@ -241,6 +261,15 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Processando…</p>}{busy&&analysisController.current&&<button className="btn" onClick={()=>analysisController.current?.abort()}>Cancelar análise</button>}
   {result&&<><p className="small muted">{result.total} registros · página {page} de {Math.max(1,Math.ceil(result.total/20))}</p>
    {!result.items.length&&<p>Nenhuma captura neste filtro.</p>}
+   <details className="panel" style={{padding:10}}><summary>Incorporar capturas à memória em lote · {memoryIds.length} selecionada(s)</summary>
+    <div style={{display:"grid",gap:8,marginTop:8}}>
+     <p className="small muted">Selecione até 20 textos desta página (máximo 2 MiB). Revisão prévia mostra cópias novas e existentes. Nenhum cartão é alterado; cópias históricas permanecem após a exclusão do original.</p>
+     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={busy} onClick={()=>{setMemoryIds(result.items.filter(i=>i.text.trim()).map(i=>i.id));setMemoryPreview(null);}}>Marcar textos da página</button><button className="btn" disabled={busy} onClick={()=>{setMemoryIds([]);setMemoryPreview(null);}}>Limpar seleção</button></div>
+     {result.items.map(i=><label key={i.id} className="small"><input type="checkbox" disabled={busy||!i.text.trim()} checked={memoryIds.includes(i.id)} onChange={e=>{setMemoryIds(v=>e.target.checked?[...v,i.id]:v.filter(id=>id!==i.id));setMemoryPreview(null);}}/> {i.title} {i.text.trim()?"":" · sem texto"}</label>)}
+     <button className="btn" disabled={busy||!memoryIds.length} onClick={()=>void memoryBatch("preview")}>Revisar lote</button>
+     {memoryPreview&&<><p role="status" className="small">{memoryPreview.newCount} novas cópias · {memoryPreview.existing} existentes · {(memoryPreview.bytes/1024).toFixed(1)} KiB</p>{memoryPreview.items.map(i=><p key={i.id} className="small">{i.title} · {i.existingId===null?"Nova cópia":"Já existe arquivo #"+i.existingId}</p>)}<button className="btn btn-accent" disabled={busy} onClick={()=>void memoryBatch("commit")}>Confirmar incorporação do lote</button></>}
+    </div>
+   </details>
    <details ref={queueDetails} className="panel" style={{padding:10}}><summary>Fila de triagem salva · {queue?queue.items.filter(i=>i.status==="pending").length+" pendentes":batchIds.length+" selecionada(s)"}</summary>
     <div style={{display:"grid",gap:8,marginTop:8}}>
      <p className="small muted">A fila é salva no SQLite deste computador. Analisa um registro por vez; cada conclusão fica disponível após reiniciar. Nenhuma avaliação do cartão é aplicada automaticamente.</p>

@@ -1779,3 +1779,33 @@ test("Hub incorporado à memória histórica: cópia explícita, origem, dedupli
   await req(ar+"/"+saved.id,undefined,200,"DELETE");assert.equal((await req("/api/semantic-cache")).count,0);assert.equal((await req(prefix)).length,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Incorporação em lote do Hub: prévia sem escrita, atomicidade, deduplicação e revisão concorrente",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-batch-history-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const {randomUUID}=await import("node:crypto"),hub="/api/capture-hub",history="/api/local-ai/semantic-history";
+  const add=async text=>(await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text},201)).card;
+  const a=await add("Primeira ideia fictícia"),b=await add("Segunda ideia fictícia"),c=await add("Terceira ideia fictícia");
+  const refs=async()=>(await req(hub+"/list",{state:"todos"})).items.filter(i=>[a.id,b.id,c.id].includes(i.id)).map(({id,digest})=>({id,digest}));
+  const r=await refs(),preview=hub+"/memory-batch-preview",commit=hub+"/memory-batch";
+  await req(preview,{refs:[]},400);await req(preview,{refs:[r[0],r[0]]},400);
+  const p=await req(preview,{refs:r});assert.equal(p.newCount,3);assert.equal(p.existing,0);assert.equal(p.items[0].text,undefined);assert.equal((await req(history)).length,0);
+  await req(commit,{refs:r,reviewDigest:p.reviewDigest,confirmed:false},400);
+  await req(hub+"/memory-archive",{...r[0],confirmed:true},201);
+  await req(commit,{refs:r,reviewDigest:p.reviewDigest,confirmed:true},409);assert.equal((await req(history)).length,1);
+  const p2=await req(preview,{refs:r});assert.equal(p2.existing,1);assert.equal(p2.newCount,2);
+  const changed=r[1];await req(hub+"/review",{...changed,state:"guardar",topic:"Estudo",note:"Revisado",spaceId:null,confirmed:true});
+  await req(commit,{refs:r,reviewDigest:p2.reviewDigest,confirmed:true},409);assert.equal((await req(history)).length,1);
+  const fresh=await refs(),p3=await req(preview,{refs:fresh});
+  const saved=await req(commit,{refs:fresh,reviewDigest:p3.reviewDigest,confirmed:true},201);
+  assert.equal(saved.created,2);assert.equal(saved.reused,1);assert.equal((await req(history)).length,3);assert.deepEqual(await refs(),fresh);
+  const p4=await req(preview,{refs:fresh});assert.equal(p4.newCount,0);assert.equal(p4.existing,3);
+  const repeated=await req(commit,{refs:fresh,reviewDigest:p4.reviewDigest,confirmed:true});assert.equal(repeated.created,0);assert.equal(repeated.reused,3);assert.equal((await req(history)).length,3);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -1,5 +1,5 @@
 # Central de Comando — fila de pendências cumulativas
-Revisão Alpha 53, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
+Revisão Alpha 54, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
 
 | ID | Alpha de origem | Prioridade | Estado | Próximo passo / critério de saída |
 |---|---|---|---|---|
@@ -14,7 +14,7 @@ Revisão Alpha 53, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não repr
 | CC-09 | 14–15,22 | P1 | parcial | Autopilot contínuo com fila durável, regras, notificações, revisão e parada; diferenciar servidor encerrado/PC suspenso, não prometer execução nessas condições. |
 | CC-10 | 16–30,50–51 | P0 | validação física pendente | Alpha 50 centraliza a fila de voz; testar microfone, Whisper, TTS, fila e chat real no telefone; acesso privado HTTPS/Tailscale configurado pelo proprietário, pareamento, revogação e recuperação. |
 | CC-11 | 23–30 | P1 | parcial | Sincronização autenticada bidirecional de dados, conflitos, tombstones, ids estáveis, recuperação de ponte e retomada após falhas. |
-| CC-12 | 31–35,53 | P1 | parcial | Alpha 53 salva relações confirmadas do Hub na rede existente; exportação dos vínculos e perfil no backup JSON, vínculos semânticos no celular, sugestões relacionais e perfil integrado de forma explícita aos fluxos escolhidos. |
+| CC-12 | 31–35,53–54 | P1 | parcial | Alpha 53 salva relações confirmadas do Hub na rede existente; Alpha 54 exporta/restaura vínculos de cartões e arquivos intactos (voz exige backup físico), capacidade de 2.000; perfil no backup JSON ainda pendente, vínculos semânticos no celular, sugestões relacionais e perfil integrado de forma explícita aos fluxos escolhidos. |
 | CC-13 | 36–43,52 | P1 | parcial | Busca semântica com ranking global e índice incremental; retomada de consulta individual Alpha 43; Alpha 52 conecta a pesquisa semântica ao Hub; próxima etapa histórico multietapa e seleção de múltiplas consultas, perfil contextual e critérios de recuperação. |
 | CC-14 | SEC-001 | P0 | pendente | Login, isolamento de usuário, controle de operações, proteção de credenciais e dados, revogação, testes de autorização antes de publicar dados reais/acesso remoto. |
 | CC-15 | MEM-001/002 | P1 | parcial | Importação privado-local de exportações maiores, PDF/MD/TXT, anexos e origens, prévia de deduplicação; sem acesso automático a conversas privadas de outras contas. |

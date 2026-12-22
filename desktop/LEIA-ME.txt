@@ -188,3 +188,5 @@ Alpha 51: em Captura rápida > Transcrição local, salve a revisão e escolha E
 Alpha 52: no Hub, abra uma captura e escolha Relacionar com minha memória (IA local). Selecione um modelo de embeddings do Ollama, confirme o escopo e consulte páginas de até 60 fontes. Arquivos de conversas são opcionais. Similaridade não equivale a verificação; nenhum vínculo é criado automaticamente.
 
 Alpha 53: nos resultados de Relacionar com minha memória, confirme Salvar conexão na memória. A conexão aparece na rede de memória já existente, sem alterar a origem. Relações podem ser removidas sem apagar os registros.
+
+Alpha 54: a rede aceita até 2.000 vínculos; o backup JSON inclui os vínculos, restaurando os de cartões e conversas intactos. Confira o recibo em Vínculos da memória; para áudio e transferência completa, use backup físico. Mantenha o backup privado.

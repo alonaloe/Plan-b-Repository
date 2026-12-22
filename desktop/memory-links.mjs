@@ -6,6 +6,7 @@ const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const stop=new Set("sobre entre para quando porque como esta este isso essa esse aqui agora ainda depois antes muito mais menos minha meu meus minhas suas seus neste nesta nosso nossa nossos nossas tenho tendo fazer feito lugar alguma algum outra outro outras outros todos todas pode posso precisa preciso quero queria resposta anterior arquivo conversa pergunta usuario assistente transcricao automatica revisada texto nao verificada".split(" "));
 const tokens=v=>new Set(String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().match(/\p{L}{4,}/gu)?.filter(t=>!stop.has(t))??[]);
 const key=r=>r.archiveId!=null?"a:"+r.archiveId:"c:"+r.cardId+(r.fileId!=null?":v:"+r.fileId:"");
+const linkLimit=2000,pageSize=100;
 const validKey=k=>typeof k==="string"&&/^(?:a:[1-9]\d{0,15}|c:[1-9]\d{0,15}(?::v:[1-9]\d{0,15})?)$/.test(k);
 function source(store,k){
  if(!validKey(k))return null;
@@ -30,6 +31,7 @@ export function createMemoryLinks(store){
  db.exec("CREATE TABLE IF NOT EXISTS memory_links (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL, b TEXT NOT NULL, digest_a TEXT NOT NULL, digest_b TEXT NOT NULL, terms TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(a,b))");
  // Additive migration preserves Alpha 32 rows. No mutation of original records.
  if(!db.prepare("PRAGMA table_info(memory_links)").all().some(c=>c.name==="semantic"))db.exec("ALTER TABLE memory_links ADD COLUMN semantic TEXT");
+ db.exec("CREATE INDEX IF NOT EXISTS memory_links_b ON memory_links(b)");
  const tickets=new Map(),hubTickets=new Map(),ttl=10*60*1000;
  const prune=()=>{for(const map of [tickets,hubTickets])for(const [id,t] of map)if(t.expires<=Date.now())map.delete(id);};
  const read=(a,b)=>db.prepare("SELECT id FROM memory_links WHERE a=? AND b=?").get(a,b);
@@ -80,7 +82,7 @@ export function createMemoryLinks(store){
  function acceptedPair(p){
    const prior=read(p.a.key,p.b.key);
    if(prior)return {id:prior.id,duplicate:true};
-   if(db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n>=200)fail(409,"Limite de vínculos atingido");
+   if(db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n>=linkLimit)fail(409,"Limite de vínculos atingido");
    const row=db.prepare("INSERT INTO memory_links(a,b,digest_a,digest_b,terms,created_at,semantic) VALUES(?,?,?,?,?,?,?)").run(p.a.key,p.b.key,p.a.digest,p.b.digest,JSON.stringify(p.terms),new Date().toISOString(),p.semantic?JSON.stringify(p.semantic):null);
    return {id:Number(row.lastInsertRowid),duplicate:false};
  }
@@ -126,9 +128,11 @@ export function createMemoryLinks(store){
    return acceptedPair(t.p);
   });
  }
- function list(){
-  const rows=db.prepare("SELECT * FROM memory_links ORDER BY id DESC LIMIT 200").all();
-  return {total:db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n,items:rows.map(r=>{
+ function list(page=1){
+  if(!Number.isSafeInteger(page)||page<1||page>Math.ceil(linkLimit/pageSize))fail(400,"Página de vínculos inválida");
+  const total=db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n;
+  const rows=db.prepare("SELECT * FROM memory_links ORDER BY id DESC LIMIT ? OFFSET ?").all(pageSize,(page-1)*pageSize);
+  return {total,page,pageSize,capacity:linkLimit,lastImport:store.meta?.("memoryLinksLastImport")??null,items:rows.map(r=>{
    const a=source(store,r.a),b=source(store,r.b);
    const status=!a||!b?"missing":a.digest!==r.digest_a||b.digest!==r.digest_b?"changed":"current";
    return {id:r.id,a,b,status,terms:status==="current"?JSON.parse(r.terms):[],semantic:status==="current"&&r.semantic?JSON.parse(r.semantic):null,createdAt:r.created_at};
@@ -142,15 +146,15 @@ export function createMemoryLinks(store){
   if(!root)fail(409,"Fonte indisponível");
   const permitted=k=>body.includeArchives||!k.startsWith("a:");
   if(!permitted(root.key))fail(400,"Inclua arquivos para explorar esta fonte");
-  const rows=db.prepare("SELECT * FROM memory_links ORDER BY id DESC LIMIT 200").all().filter(r=>permitted(r.a)&&permitted(r.b));
+  const adjacent=db.prepare("SELECT * FROM memory_links WHERE a=? OR b=? ORDER BY id DESC");
   const nodes=new Map([[root.key,{...root,depth:0}]]),queue=[root.key],edges=new Map(),unavailable=new Set();let truncated=false;
   const cache=new Map([[root.key,root]]);
   const get=k=>{if(!cache.has(k))cache.set(k,source(store,k));return cache.get(k);};
   for(let pos=0;pos<queue.length;pos++){
    const k=queue[pos],depth=nodes.get(k).depth;
    if(depth>=body.depth)continue;
-   for(const r of rows){
-    if(r.a!==k&&r.b!==k)continue;
+   for(const r of adjacent.all(k,k)){
+    if(!permitted(r.a)||!permitted(r.b))continue;
     const a=get(r.a),b=get(r.b);
     if(!a||!b||a.digest!==r.digest_a||b.digest!==r.digest_b){unavailable.add(r.id);continue;}
     if(!edges.has(r.id)&&edges.size>=50){truncated=true;continue;}
@@ -166,10 +170,40 @@ export function createMemoryLinks(store){
   }
   return {root:root.key,nodes:[...nodes.values()],edges:[...edges.values()],unavailable:unavailable.size,truncated};
  }
+ // Portable JSON uses old record keys; never resolve them against unrelated destination IDs.
+ function exportPortable(){
+  return {version:1,items:db.prepare("SELECT a,b,digest_a,digest_b,terms,created_at,semantic FROM memory_links ORDER BY id").all().map(r=>({a:r.a,b:r.b,digestA:r.digest_a,digestB:r.digest_b,terms:JSON.parse(r.terms),createdAt:r.created_at,semantic:r.semantic?JSON.parse(r.semantic):null}))};
+ }
+ function importPortable(data,maps){
+  const result={imported:0,duplicates:0,skippedVoice:0,skippedMissing:0,skippedChanged:0};
+  if(data===undefined)return result;
+  if(!data||Object.keys(data).sort().join(",")!=="items,version"||data.version!==1||!Array.isArray(data.items)||data.items.length>linkLimit)fail(400,"Backup de vínculos inválido");
+  const digest=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+  const str=(v,max)=>typeof v==="string"&&v.length<=max;
+  const validSemantic=v=>v===null||v&&typeof v==="object"&&!Array.isArray(v)&&["model,quoteA,quoteB,reason","method,model,quoteA,quoteB,reason,score"].includes(Object.keys(v).sort().join(","))&&str(v.model,128)&&str(v.reason,500)&&str(v.quoteA,180)&&str(v.quoteB,180)&&(v.method===undefined||v.method==="embedding"&&Number.isFinite(v.score)&&v.score>=-1&&v.score<=1);
+  const remap=k=>{const [type,n]=k.split(":");const id=maps[type==="a"?"conversationArchives":"cards"].get(Number(n));return id?type+":"+id:null;};
+  const seen=new Set();
+  for(const r of data.items){
+   if(!r||Object.keys(r).sort().join(",")!=="a,b,createdAt,digestA,digestB,semantic,terms"||!validKey(r.a)||!validKey(r.b)||r.a>=r.b||!digest(r.digestA)||!digest(r.digestB)||!Array.isArray(r.terms)||r.terms.length>12||r.terms.some(t=>!str(t,8000))||!validSemantic(r.semantic)||!str(r.createdAt,40)||!Number.isFinite(Date.parse(r.createdAt)))fail(400,"Registro de vínculo inválido no backup");
+   const oldPair=r.a+"|"+r.b;if(seen.has(oldPair))fail(400,"Vínculo repetido no backup");seen.add(oldPair);
+   if(r.a.includes(":v:")||r.b.includes(":v:")){result.skippedVoice++;continue;}
+   let a=remap(r.a),b=remap(r.b),da=r.digestA,dbb=r.digestB,semantic=r.semantic;
+   if(!a||!b||a===b){result.skippedMissing++;continue;}
+   if(a>b){[a,b]=[b,a];[da,dbb]=[dbb,da];if(semantic)semantic={...semantic,quoteA:semantic.quoteB,quoteB:semantic.quoteA};}
+   const sa=source(store,a),sb=source(store,b);
+   if(!sa||!sb){result.skippedMissing++;continue;}
+   if(sa.digest!==da||sb.digest!==dbb){result.skippedChanged++;continue;}
+   if(read(a,b)){result.duplicates++;continue;}
+   if(db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n>=linkLimit)fail(409,"Capacidade de vínculos excedida; importação não realizada");
+   db.prepare("INSERT INTO memory_links(a,b,digest_a,digest_b,terms,created_at,semantic) VALUES(?,?,?,?,?,?,?)").run(a,b,da,dbb,JSON.stringify(r.terms),r.createdAt,semantic?JSON.stringify(semantic):null);
+   result.imported++;
+  }
+  return result;
+ }
  function remove(b){
   if(!b||b.confirmed!==true||!Number.isSafeInteger(b.id)||b.id<1)fail(400,"Confirme a remoção do vínculo");
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,list,remove,neighborhood};
+ return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,list,remove,neighborhood,exportPortable,importPortable};
 }

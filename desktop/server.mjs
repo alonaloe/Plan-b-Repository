@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.53";
+const VERSION = "2.1-desktop-alpha.54";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -359,12 +359,12 @@ function createStore(dataDir) {
     for(const kind of Object.keys(schema))b[exportNames[kind]??kind]=list(kind).map(row=>{if(kind!=="messages"||!plain(row.meta))return row;const {undoToken,undoDone,...meta}=row.meta;return {...row,meta};});
     return b;
   }
-  function importData(b){
+  function importData(b,restoreLinks){
     if(!plain(b)||b.formato!=="plan-b-backup-v2")fail(400,"Backup Plan-B 2 inválido");
     const fingerprint=createHash("sha256").update(JSON.stringify(b)).digest("hex");
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
     return transaction(()=>{
-      const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map(),financeAccounts:new Map()};
+      const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map(),financeAccounts:new Map(),conversationArchives:new Map()};
       for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords","financeAccounts","rateObservations","financeMovements"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
         for(const row of kind==="vehicleRecords"?[...records].sort((a,b)=>Number(b?.kind==="veiculo")-Number(a?.kind==="veiculo")):records){
@@ -376,10 +376,11 @@ function createStore(dataDir) {
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
         }
       }
-      const archives=b.conversationArchives??[];if(!Array.isArray(archives)||archives.length>10000)fail(400,"Arquivo de conversas inválido");for(const archive of archives)importConversation(archive);
+      const archives=b.conversationArchives??[];if(!Array.isArray(archives)||archives.length>10000)fail(400,"Arquivo de conversas inválido");for(const archive of archives){const r=importConversation(archive);if(Number.isSafeInteger(archive.id)&&archive.id>0)maps.conversationArchives.set(archive.id,r.id);}
+      const importedLinks=restoreLinks(b.memoryLinks,maps);if(b.memoryLinks!==undefined)setMeta("memoryLinksLastImport",importedLinks);
       if(Array.isArray(b.settings)){const allowed=Object.fromEntries(b.settings.filter(x=>x&&Object.hasOwn(defaults,x.key)).map(x=>[x.key,x.value]));setMeta("settings",{...settings(),...allowed});}
       setMeta("import:"+fingerprint,true);
-      return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0};
+      return {spaces:maps.spaces.size,cards:maps.cards.size,attachmentsSkipped:Array.isArray(b.attachments)?b.attachments.length:0,...(b.memoryLinks!==undefined?{memoryLinks:importedLinks}:{})};
     });
   }
   return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData,createNucleoRecord,undoNucleoRecord,importConversation,searchConversations,contextSearch,resolveContext};
@@ -480,8 +481,9 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         fail(405,"Operação de perfil inválida");
       }
       if(kind==="memory-links"){
-        if(parts.length!==3||q.size)fail(404,"Operação inválida");
-        if(parts[2]==="list"&&method==="GET")return json(res,memoryLinks.list());
+        if(parts.length!==3)fail(404,"Operação inválida");
+        if(parts[2]==="list"&&method==="GET"){if(q.size>1||q.size===1&&!q.has("page"))fail(400,"Filtro inválido");return json(res,memoryLinks.list(q.has("page")?Number(q.get("page")):1));}
+        if(q.size)fail(404,"Operação inválida");
         if(method!=="POST")fail(405,"Método inválido");
         const b=await jsonBody(req);
         if(parts[2]==="preview")return json(res,memoryLinks.preview(b));
@@ -839,8 +841,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="overview"&&method==="GET")return json(res,s.overview());
       if(kind==="settings"){if(method==="GET")return json(res,s.settings());if(method==="PATCH"){const b=await jsonBody(req);s.setMeta("settings",{...s.settings(),...Object.fromEntries(Object.keys(defaults).filter(k=>Object.hasOwn(b,k)).map(k=>[k,b[k]]))});return json(res,s.settings());}}
       if(kind==="usage")return json(res,method==="GET"?[]:{ok:true});
-      if(kind==="export"&&method==="GET")return json(res,s.exportData(),200,{"content-disposition":"attachment; filename=plan-b-local-registros.json"});
-      if(kind==="import"&&method==="POST")return json(res,s.importData(await jsonBody(req)));
+      if(kind==="export"&&method==="GET")return json(res,{...s.exportData(),memoryLinks:memoryLinks.exportPortable()},200,{"content-disposition":"attachment; filename=plan-b-local-registros.json"});
+      if(kind==="import"&&method==="POST")return json(res,s.importData(await jsonBody(req),memoryLinks.importPortable));
       if(kind==="files"){
         if(method==="POST"&&!id){const cardId=Number(q.get("card"));s.requireRecord("cards",cardId);const file=await readBody(req,5*1024*1024);if(!file.length)fail(400,"Arquivo vazio");const name=decodeURIComponent(req.headers["x-file-name"]??"arquivo").replace(/[\x00-\x1f\/\\]/g,"_").slice(0,250);const type=safeMime(req.headers["content-type"]??"");const r=s.db.prepare("INSERT INTO files(card_id,name,mime,content,created_at) VALUES(?,?,?,?,?)").run(cardId,name,type,file,now());return json(res,s.files(cardId).find(f=>f.id===Number(r.lastInsertRowid)),201);}
         const f=s.db.prepare("SELECT * FROM files WHERE id=?").get(id);if(!f)fail(404,"Anexo não encontrado");

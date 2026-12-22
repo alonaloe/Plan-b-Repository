@@ -41,3 +41,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 94: descrição/transcrição sugerida de PNG/JPEG por modelo visual Ollama local, revisão e gravação explícitas; faltam OCR determinístico, PDF e teste com modelo visual físico instalado.
 
 - Alpha 95: leitura de PDF com texto extraível por páginas, motor Poppler opcional, preservar originais. Falta empacotar/configurar motor Windows, OCR de páginas escaneadas e teste no PC real.
+
+- Alpha 96: OCR local de imagens e uma página PDF por vez, motores externos opcionais, revisão e arquivo; pendem instalação Windows, idiomas reais, OCR em lote e testes no PC.

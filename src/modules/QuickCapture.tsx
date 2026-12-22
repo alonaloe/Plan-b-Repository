@@ -321,6 +321,34 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   </>}
  </section>;
 }
+function DocumentOcr({cardId,fileId,pdf,onSaved}:{cardId:number;fileId:number;pdf:boolean;onSaved:()=>void}){
+ const [page,setPage]=useState(1),[language,setLanguage]=useState("eng"),[ticket,setTicket]=useState(""),[text,setText]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null);useEffect(()=>()=>op.current?.abort(),[]);
+ function reset(){setTicket("");setText("");}
+ async function run(action:"status"|"preview"|"save"){
+  if(op.current)return;
+  if(action==="preview"&&!window.confirm("Executar OCR local deste arquivo, sem enviar à nuvem?"))return;
+  if(action==="save"&&(!ticket||!text.trim()||!window.confirm("Guardar texto OCR revisado como arquivo pesquisável?")))return;
+  const c=new AbortController();op.current=c;setBusy(true);setNotice("");
+  try{
+   if(action==="status"){const r=await api.get<{available:boolean;pdfAvailable:boolean}>("/api/document-ocr/status");if(!c.signal.aborted)setNotice((pdf?r.pdfAvailable:r.available)?"Motor disponível; confirme também o idioma instalado.":"Configure PLAN_B_TESSERACT"+(pdf?" e PLAN_B_PDFTOPPM":"")+" com caminhos absolutos e reinicie.");return;}
+   if(action==="preview")reset();
+   const r=await fetch("/api/document-ocr/"+action,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify(action==="preview"?{cardId,fileId,page:pdf?page:null,language,confirmed:true}:{ticket,text,confirmed:true})});const data=await r.json();
+   if(!r.ok)throw Error(data.error||"OCR indisponível");if(c.signal.aborted)return;
+   if(action==="preview"){setTicket(data.ticket);setText(data.text);setNotice(data.text?"Confira a transcrição contra o original.":"Nenhum texto reconhecido; corrija a captura ou digite a transcrição.");}
+   else{reset();setNotice(data.duplicate?"Texto já estava na memória.":"Texto OCR incorporado à memória; inclua arquivos na pesquisa.");onSaved();}
+  }catch(e){if(!c.signal.aborted)setNotice(e instanceof Error?e.message:"OCR indisponível");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ return <div style={{display:"grid",gap:8,marginTop:8}}>
+  <button className="btn" disabled={busy} onClick={()=>void run("status")}>Verificar OCR local</button>
+  {pdf&&<label>Página para OCR<input className="input" type="number" min={1} max={100000} value={page} disabled={busy} onChange={e=>{setPage(Number(e.target.value));reset();}}/></label>}
+  <label>Idioma instalado<select className="input" value={language} disabled={busy} onChange={e=>{setLanguage(e.target.value);reset();}}><option value="eng">Inglês</option><option value="por">Português</option><option value="por+eng">Português e inglês</option></select></label>
+  <button className="btn" disabled={busy||pdf&&(!Number.isInteger(page)||page<1||page>100000)} onClick={()=>void run("preview")}>Reconhecer texto por OCR</button>
+  {ticket&&<><textarea className="input" aria-label="Texto OCR revisado" rows={8} value={text} disabled={busy} onChange={e=>setText(e.target.value)}/><button className="btn btn-accent" disabled={busy||!text.trim()} onClick={()=>void run("save")}>Guardar transcrição revisada</button></>}
+  {notice&&<p role="status" className="small">{notice}</p>}
+ </div>;
+}
 type PdfPreview={ticket:string;pages:{page:number;text:string}[];first:number;last:number;requestedLast:number;empty:number};
 function DocumentPdf({cardId,fileId,onSaved}:{cardId:number;fileId:number;onSaved:()=>void}){
  const [first,setFirst]=useState(1),[last,setLast]=useState(50),[preview,setPreview]=useState<PdfPreview|null>(null),[selected,setSelected]=useState<number[]>([]),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[engine,setEngine]=useState<boolean|null>(null);
@@ -447,6 +475,6 @@ export default function QuickCapture(){
  <VoicePanel onSentToHub={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}} focusVoice={nav.voice===true} audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
  <MobileBridge onImport={()=>{void refresh();bump();setHubRefresh(n=>n+1);}}/>
  <section className="panel" style={panel}><h2>Últimas capturas ({history.length})</h2>{!history.length&&<p className="small muted">Nenhuma captura registrada.</p>}
- {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a>{["image/png","image/jpeg"].includes(a.mime)&&card.data?.captureDocument&&<DocumentVision cardId={card.id} fileId={a.id} onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>}{a.mime==="application/pdf"&&card.data?.captureDocument&&<DocumentPdf cardId={card.id} fileId={a.id} onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>}</div>)}<CaptureOrganizer card={card} files={attachments.filter(a=>types.includes(a.mime))} onCreated={()=>bump()}/></article>)}</section>
+ {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a>{["image/png","image/jpeg"].includes(a.mime)&&card.data?.captureDocument&&<DocumentVision cardId={card.id} fileId={a.id} onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>}{a.mime==="application/pdf"&&card.data?.captureDocument&&<DocumentPdf cardId={card.id} fileId={a.id} onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>}{["application/pdf","image/png","image/jpeg"].includes(a.mime)&&card.data?.captureDocument&&<DocumentOcr cardId={card.id} fileId={a.id} pdf={a.mime==="application/pdf"} onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>}</div>)}<CaptureOrganizer card={card} files={attachments.filter(a=>types.includes(a.mime))} onCreated={()=>bump()}/></article>)}</section>
  </div>;
 }

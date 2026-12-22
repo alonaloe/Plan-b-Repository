@@ -272,3 +272,5 @@ Alpha 93: Ponte celular — Guardar documentos pendentes na fila IndexedDB separ
 Alpha 94: Hub — análise visual de imagens PNG/JPEG recebidas, modelo Ollama local com capacidade vision, descrição/transcrição sugerida. Revise e confirme para incorporar à memória. Não é OCR garantido e não interpreta PDF.
 
 Alpha 95: extração local de texto de PDF no Hub por intervalos de até 50 páginas; revisão e arquivo pesquisável por página. Requer Poppler pdftotext instalado no PC; configure PLAN_B_PDFTOTEXT para o caminho absoluto do executável e reinicie. PDF escaneado requer OCR posterior.
+
+Alpha 96: OCR local de PNG/JPEG e uma página PDF por vez. Configure PLAN_B_TESSERACT e, para PDF, PLAN_B_PDFTOPPM (caminhos absolutos dos motores instalados); escolha idioma instalado. Revise a transcrição antes de guardar como memória.

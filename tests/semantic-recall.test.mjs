@@ -1954,3 +1954,22 @@ test("Autopilot: regras persistentes, janela configurável, relatórios coerente
   assert.equal((await req(p+"/status")).history[0].counts.dueSoon,1);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("AutoControl: seleção de janela com identidade completa e ações estritamente validadas",async()=>{
+ const {validWindowTarget,validateDesktopAction,desktopScript}=await import("../desktop/autocontrol.mjs");
+ const t={pid:123,handle:"456789",started:"638000000000000000"};
+ assert.equal(validWindowTarget(t),true);assert.equal(validWindowTarget({...t,handle:"0"}),false);assert.equal(validWindowTarget({...t,handle:"1;exit"}),false);assert.equal(validWindowTarget({...t,started:"9999999999999999999"}),false);assert.equal(validWindowTarget({...t,extra:true}),false);
+ assert.deepEqual(validateDesktopAction({kind:"focus",target:t}),{kind:"focus",target:t});
+ assert.deepEqual(validateDesktopAction({kind:"key",keys:["CTRL","S"],target:t}),{kind:"key",keys:[17,83],target:t});
+ assert.deepEqual(validateDesktopAction({kind:"type",text:"Teste",target:t}),{kind:"type",text:"Teste",target:t});
+ assert.throws(()=>validateDesktopAction({kind:"focus"}));assert.throws(()=>validateDesktopAction({kind:"type",text:"Teste",target:{...t,pid:0}}));assert.throws(()=>validateDesktopAction({kind:"click",button:"left",target:t}));
+ assert.deepEqual(validateDesktopAction({kind:"key",keys:["CTRL","S"]}),{kind:"key",keys:[17,83]});
+ if(process.platform==="win32"){
+  // Parse the actual PowerShell source and compile its P/Invoke wrapper;
+  // do not send input or change windows in a CI runner.
+  const {execFileSync}=await import("node:child_process");
+  const ps=join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe");
+  const script="$ErrorActionPreference='Stop'; $s=$env:PB_TEST_SCRIPT; $tokens=$null; $errors=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($s,[ref]$tokens,[ref]$errors); if($errors.Count -gt 0){throw ($errors|Out-String)}; $m=[regex]::Match($s,\"(?s)Add-Type -TypeDefinition @'\\r?\\n(.*?)\\r?\\n'@\"); if(-not $m.Success){throw 'C# missing'}; Add-Type -TypeDefinition $m.Groups[1].Value; if(-not [PBInput]){throw 'Type missing'}";
+  execFileSync(ps,["-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(script,"utf16le").toString("base64")],{env:{...process.env,PB_TEST_SCRIPT:desktopScript},timeout:30000,stdio:"pipe"});
+ }
+});

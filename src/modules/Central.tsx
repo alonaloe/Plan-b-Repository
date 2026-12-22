@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, Clock, Map as MapIcon, Sparkles, Wallet, Briefcase
 import { api, type Card, type Overview } from "../api";
 import { useApp } from "../store";
 import {isDesktop} from "../net";
-import CentralWork from "./CentralWork";
+import CentralWork, {CentralBackups} from "./CentralWork";
 import { CARD_TYPES, ErrorNote, Skeleton, fmtMoney, relDue, useData, useToast } from "../ui";
 
 function greeting(h: number) {
@@ -52,7 +52,7 @@ export default function Central() {
         </form>
       </section>
 
-      {isDesktop&&<CentralWork/>}
+      {isDesktop&&<><CentralWork/><CentralBackups/></>}
       {error && <ErrorNote error={error} onRetry={reload} />}
       {loading && !data ? <Skeleton rows={5} /> : data && (
         <>

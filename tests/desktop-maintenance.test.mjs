@@ -8,7 +8,7 @@ import {createBackup,restoreBackup,makeManifest,verifyPackage,activeVersion,inst
 const prepare=(root,label)=>{
  mkdirSync(join(root,"dist"),{recursive:true});mkdirSync(join(root,"desktop"),{recursive:true});
  writeFileSync(join(root,"dist","index.html"),"<html><head></head><body>"+label+"</body></html>");
- for(const f of ["server.mjs","lock.mjs","diagnostic.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
+ for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
  return makeManifest(root);
 };
 test("backup SQLite verificável inclui anexos, bloqueia servidor ativo e restaura com cópia de segurança",async()=>{

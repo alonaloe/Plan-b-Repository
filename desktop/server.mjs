@@ -1,3 +1,5 @@
+import {Worker} from "node:worker_threads";
+import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistory} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
@@ -19,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.56";
+const VERSION = "2.1-desktop-alpha.57";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -419,7 +421,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const auditDir=join(resolve(dataDir),"AutoControl");
   const autoControl=createAutoControl({auditDir});
   let origin;
-  let aiRunning=false;
+  let aiRunning=false,backupWorker=null;
   // Explicit, per-process consent. Never infer connectivity from local server health.
   let networkMode="offline";
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
@@ -545,6 +547,26 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="personal-recall"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Somente pesquisa de memória local");
         return json(res,searchPersonalMemory(s,await jsonBody(req)));
+      }
+      if(kind==="backup-catalog"){
+        if(q.size||parts.length>3)fail(404,"Rota de backup inválida");
+        if(method==="GET"&&parts.length===2){try{return json(res,listBackupCatalog(dataDir));}catch{fail(409,"Catálogo de backups indisponível");}}
+        if(method!=="POST"||parts[2]!=="verify")fail(405,"Operação de backup inválida");
+        const b=await jsonBody(req);
+        if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,id"||b.confirmed!==true||typeof b.id!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}$/.test(b.id))fail(400,"Selecione e confirme um backup do catálogo");
+        if(backupWorker)fail(409,"Verificação de backup em andamento");
+        const catalog=listBackupCatalog(dataDir);
+        if(!catalog.items.some(i=>i.id===b.id&&i.status==="unverified"))fail(404,"Backup indisponível no catálogo");
+        const worker=new Worker(new URL("./maintenance.mjs",import.meta.url),{workerData:{task:"planb-backup-verify",dataDir:resolve(dataDir),id:b.id,instance:s.meta("instance")},execArgv:[]});
+        backupWorker=worker;
+        const cancel=()=>{if(!res.writableEnded)void worker.terminate();};res.once("close",cancel);
+        try{
+          const result=await new Promise((resolve,reject)=>{worker.once("message",resolve);worker.once("error",reject);worker.once("exit",()=>reject(Error("Verificação interrompida")));});
+          if(res.destroyed)return;
+          if(!result.ok)fail(409,"Backup inválido, alterado ou indisponível");
+          return json(res,result.result);
+        }catch(e){if(res.destroyed)return;if(e.status)throw e;fail(409,"Verificação interrompida ou indisponível");}
+        finally{res.off("close",cancel);await worker.terminate();if(backupWorker===worker)backupWorker=null;}
       }
       if(kind==="desktop-work"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");
@@ -900,7 +922,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(timer);google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(timer);if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

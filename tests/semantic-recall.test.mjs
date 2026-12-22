@@ -930,3 +930,37 @@ test("Backup físico verificável: restaura áudio, revisão, perfil, arquivo e 
   assert.equal(verifyBackup(snap.folder).inventory.records,report.inventory.records);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Central de backups: catálogo local, verificação em worker, privacidade e rejeição de corrupção",async()=>{
+ const {createBackup}=await import("../desktop/maintenance.mjs");
+ const {readFile,cp}=await import("node:fs/promises");
+ const {basename}=await import("node:path");
+ const root=await mkdtemp(join(tmpdir(),"pb-backup-central-")),distDir=join(root,"dist"),dataDir=join(root,"Dados");let run;
+ const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});
+ const req=async(path,b,status=200,origin)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:origin??run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await start();
+  assert.deepEqual(await req("/api/backup-catalog"),{available:true,total:0,items:[]});
+  const c=await req("/api/cards",{type:"nota",title:"Privado fictício",body:"Não expor conteúdo"},201);
+  await req("/api/backup-catalog/verify",{id:"../Dados",confirmed:true},400);
+  await run.close();run=null;
+  const backup=createBackup(root),id=basename(backup.folder),dbFile=join(backup.folder,"plan-b.sqlite"),before=await readFile(dbFile);
+  const otherRoot=join(root,"other");run=await startDesktop({distDir,dataDir:join(otherRoot,"Dados"),port:0,mobilePort:0});await run.close();run=null;
+  const other=createBackup(otherRoot),otherId=basename(other.folder);await cp(other.folder,join(root,"Backups",otherId),{recursive:true});
+  await mkdir(join(root,"Backups","não catalogar"));
+  run=await start();
+  const catalog=await req("/api/backup-catalog");assert.equal(catalog.total,2);assert.ok(catalog.items.every(i=>i.status==="unverified"));assert.doesNotMatch(JSON.stringify(catalog),/Privado fictício|Não expor conteúdo|instance|sha256/);
+  await req("/api/backup-catalog/verify",{id,confirmed:false},400);
+  await req("/api/backup-catalog/verify",{id,confirmed:true},403,"https://external.invalid");
+  const result=await req("/api/backup-catalog/verify",{id,confirmed:true});assert.equal(result.valid,true);assert.equal(result.sameInstance,true);assert.equal(result.inventory.records,backup.records);assert.doesNotMatch(JSON.stringify(result),/Privado fictício|Não expor conteúdo|instance|sha256/);
+  const foreign=await req("/api/backup-catalog/verify",{id:otherId,confirmed:true});assert.equal(foreign.sameInstance,false);
+  assert.deepEqual(await readFile(dbFile),before);assert.equal((await req("/api/cards/"+c.id)).body,"Não expor conteúdo");
+  await writeFile(dbFile,"corrompido");await req("/api/backup-catalog/verify",{id,confirmed:true},409);
+  assert.equal((await req("/api/cards/"+c.id)).body,"Não expor conteúdo");
+  await req("/api/backup-catalog?path=Dados",undefined,404);
+  await req("/api/backup-catalog/restore",{id,confirmed:true},405);
+  await run.close();run=null;
+  run=await startDesktop({distDir,dataDir:join(root,"custom"),port:0,mobilePort:0});
+  assert.deepEqual(await req("/api/backup-catalog"),{available:false,total:0,items:[]});
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

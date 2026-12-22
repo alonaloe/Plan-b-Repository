@@ -181,3 +181,6 @@ Catálogo de snapshots da própria instalação, verificação em worker e resum
 
 ### Alpha 58 — Personalização da pesquisa e retomada
 Perfil local opcional em consultas sobre fontes e retomadas de arquivo. Consentimento separado por consulta, revisão de digest antes e depois da inferência, sem incorporação do perfil aos embeddings. Ver SEMANTIC-PROFILE-001.md.
+
+### Alpha 59 — Memória contextual múltipla
+Selecionar, revisar e comparar até três consultas arquivadas com referências individuais H1–H3, perfil opcional, revalidação antes/depois da inferência e no salvamento. A resposta salva referencia os registros anteriores sem duplicar suas prévias. Ver SEMANTIC-HISTORY-001.md.

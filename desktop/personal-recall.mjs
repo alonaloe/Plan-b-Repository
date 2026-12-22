@@ -271,18 +271,29 @@ export function resolveSemanticHistory(store,ref){
  return preview;
 }
 
+// Each selected archive is independently reviewed and revalidated. No implicit traversal.
+export function resolveSemanticHistories(store,refs){
+ if(!Array.isArray(refs)||refs.length<1||refs.length>3)fail(400,"Selecione de uma a três consultas arquivadas");
+ const seen=new Set();
+ return refs.map(ref=>{
+  const preview=resolveSemanticHistory(store,ref);
+  if(seen.has(preview.id))fail(400,"Consulta arquivada duplicada");
+  seen.add(preview.id);return preview;
+ });
+}
+
 // Only completed server-generated answers may be archived; unsaved answers stay in bounded volatile memory.
 export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=600000,maxTickets=16}={}){
  const pending=new Map();
  const prune=()=>{for(const [id,r] of pending)if(r.expires<=clock())pending.delete(id);};
  return {
   prune,
-  issue({ticket,selected=[],prompt,answer,historyRef}){
+  issue({ticket,selected=[],prompt,answer,historyRef,historyRefs}){
    prune();
    if(typeof answer.text!=="string"||Buffer.byteLength(answer.text,"utf8")>128*1024)return null;
    while(pending.size>=maxTickets)pending.delete(pending.keys().next().value);
    const id=randomUUID();
-   pending.set(id,{ticket,selected:[...selected],historyRef:historyRef?{...historyRef}:null,prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
+   pending.set(id,{ticket,selected:[...selected],labeled:!!historyRefs,historyRefs:historyRefs?historyRefs.map(ref=>({...ref})):historyRef?[{...historyRef}]:null,prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
    return id;
   },
   save(body){
@@ -290,12 +301,12 @@ export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=60000
    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["ticket","confirmed"].includes(k))||body.confirmed!==true||typeof body.ticket!=="string")fail(400,"Confirme o arquivamento da resposta e dos trechos");
    const r=pending.get(body.ticket);if(!r)fail(409,"Resposta expirada ou já arquivada; consulte o histórico ou refaça a pergunta");
    const result=store.transaction(()=>{
-    const refs=r.historyRef?[]:evidence.resolve(r.ticket,r.selected);
-    const previous=r.historyRef?resolveSemanticHistory(store,r.historyRef):null;
+    const refs=r.historyRefs?[]:evidence.resolve(r.ticket,r.selected);
+    const previous=r.historyRefs?resolveSemanticHistories(store,r.historyRefs):[];
     const text=["Registro histórico de uma consulta à IA local; não constitui confirmação de fatos. Os trechos são cópias da fonte no momento do arquivamento.",
       "Modelo: "+r.model+(r.truncated?" (resposta truncada)":""),
       "Você:\n"+r.prompt,"Núcleo:\n"+r.text,
-      ...(previous?["Continuação do arquivo #"+previous.id+" · "+previous.title+" (histórico não verificado"+(previous.truncated?", prévia parcial":"")+")","Digest da consulta anterior: "+previous.digest]:[]),
+      ...previous.flatMap((v,i)=>[(r.labeled?"[H"+(i+1)+"] ":"")+"Continuação do arquivo #"+v.id+" · "+v.title+" (histórico não verificado"+(v.truncated?", prévia parcial":"")+")","Digest da consulta anterior: "+v.digest]),
       ...(refs.length?["Fontes selecionadas (contexto, não validação das conclusões):"]:[]),
       ...refs.map(v=>"["+v.id+"] "+v.title+"\n"+v.source+"\n"+v.excerpt)].join("\n\n");
     const title="Núcleo local — "+Array.from(r.prompt.trim().replace(/\s+/g," ")).slice(0,85).join("");

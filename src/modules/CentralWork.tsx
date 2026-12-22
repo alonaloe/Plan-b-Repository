@@ -77,6 +77,7 @@ export default function CentralWork(){
    {!status&&!error&&<p className="muted" role="status">Consultando o servidor local…</p>}
    {status&&<>
     <div style={{display:"flex",gap:10,flexWrap:"wrap"}}><span className="chip">{status.historyIndexActive?"Indexação em processamento":running||status.triageActive?"Triagem em processamento":status.localAiBusy?"IA local ocupada":"IA local livre"}</span><span className="chip">{status.voiceActive?"Voz em transcrição":"Voz sem transcrição ativa"}</span><button className="chip" disabled={running||indexRunning||voiceBusy} onClick={()=>go({module:"autopilot"})}>{status.autopilot.enabled?"Autopilot ativo":"Autopilot desativado"}{status.autopilot.deferred?" · adiado":""} <ArrowUpRight size={12}/></button></div>
+    <AutopilotAlerts/>
     <div style={{display:"grid",gap:6}}>
      <strong>Transcrição de áudio local</strong>
      <p className="small muted">{status.voice.ready?"Arquivos do motor encontrados":"Motor local não instalado"} · {status.voice.paused?"Novos trabalhos pausados":"Fila habilitada"} · {status.voice.automatic?"Novos áudios automáticos":"Inclusão manual"}</p>
@@ -98,6 +99,41 @@ export default function CentralWork(){
    <p className="small muted">A triagem é manual; sair desta tela durante a triagem solicita sua interrupção. A indexação autorizada em segundo plano continua enquanto o servidor estiver aberto.</p>
   </div>
  </section>;
+}
+
+type AlertItem={key:string;digest:string;kind:string;id:number;condition:string;title:string;when:string|null;snoozedUntil:string|null};
+type AlertPage={total:number;snoozed:number;items:AlertItem[];nextOffset:number|null};
+const alertLabels:Record<string,string>={overdue:"Obrigação atrasada",dueSoon:"Obrigação próxima",pendingTransactions:"Movimento pendente",unpaidWork:"Trabalho a receber",vehiclesExpired:"Prazo de veículo vencido",vehiclesDueSoon:"Prazo de veículo próximo",expiredRates:"Taxa desatualizada"};
+function AutopilotAlerts(){
+ const [page,setPage]=useState<AlertPage|null>(null),[offset,setOffset]=useState(0),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null);
+ useEffect(()=>()=>op.current?.abort(),[]);
+ async function load(signal:AbortSignal,o:number,visible:boolean){
+  const r=await localRequest<AlertPage>("/api/autopilot/alerts",signal,{offset:o,showSnoozed:visible});
+  if(!signal.aborted){setPage(r);setOffset(o);setShow(visible);}
+ }
+ async function run(fn:(signal:AbortSignal)=>Promise<void>){
+  if(op.current)return;const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{await fn(c.signal);}catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Alertas indisponíveis");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ function change(a:AlertItem,minutes:number){
+  if(!window.confirm(minutes?"Adiar apenas este alerta? O registro original não será alterado.":"Reativar este alerta?"))return;
+  void run(async signal=>{await localRequest("/api/autopilot/review",signal,{key:a.key,digest:a.digest,minutes,confirmed:true});if(!signal.aborted){setNotice(minutes?"Alerta adiado.":"Alerta reativado.");await load(signal,0,show);}});
+ }
+ return <details className="panel" style={{padding:8}}>
+  <summary>Pendências do Autopilot</summary>
+  <p className="small muted">Consulta atual dos dados locais, mesmo com o monitoramento desligado. Adiar um alerta não paga, conclui nem modifica o registro; mudanças no registro reativam sua revisão.</p>
+  <button className="btn" disabled={busy} onClick={()=>void run(signal=>load(signal,0,show))}>Atualizar pendências</button>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {page&&<><p className="small" role="status">{page.total-page.snoozed} ativos · {page.snoozed} adiados</p>
+   <label><input type="checkbox" checked={show} disabled={busy} onChange={e=>{const visible=e.target.checked;void run(signal=>load(signal,0,visible));}}/> Mostrar adiados</label>
+   {page.items.length===0&&<p className="small muted">Nenhum alerta nesta página.</p>}
+   {page.items.map(a=><article className="panel" key={a.key} style={{padding:8}}><strong>{a.title}</strong><p className="small muted">{alertLabels[a.condition]||a.condition} · registro #{a.id}{a.when?" · "+a.when:""}</p>
+    {a.snoozedUntil?<><p className="small">Adiado até {new Date(a.snoozedUntil).toLocaleString("pt-BR")}</p><button className="btn" disabled={busy} onClick={()=>change(a,0)}>Reativar</button></>:<div style={{display:"flex",gap:5,flexWrap:"wrap"}}>{[[60,"1 hora"],[1440,"1 dia"],[10080,"7 dias"]].map(([minutes,label])=><button className="btn" key={minutes} disabled={busy} onClick={()=>change(a,Number(minutes))}>Adiar {label}</button>)}</div>}
+   </article>)}
+   <div style={{display:"flex",gap:8}}><button className="btn" disabled={busy||offset===0} onClick={()=>void run(signal=>load(signal,Math.max(0,offset-25),show))}>Anterior</button><button className="btn" disabled={busy||page.nextOffset===null} onClick={()=>void run(signal=>load(signal,page.nextOffset??0,show))}>Próxima</button></div></>}
+ </details>;
 }
 
 type ImportArchive={id:number;title:string;source:string;digest:string;length:number;included:boolean};

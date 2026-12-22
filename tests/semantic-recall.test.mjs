@@ -1838,3 +1838,47 @@ test("Arquivos importados: inclusão explícita persistente sem cópia, origem, 
   await req(opt+"/configure",body);await req(ar+"/"+item.id,undefined,200,"DELETE");assert.equal((await req(prefix)).length,0);assert.equal((await req(opt+"/list",{before:null})).items.some(i=>i.id===item.id),false);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Autopilot: alertas locais, adiamento persistente, edição e resolução reativam ou removem",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-autopilot-alert-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const p="/api/autopilot",list=(showSnoozed=false,offset=0)=>req(p+"/alerts",{offset,showSnoozed});
+  const card=await req("/api/cards",{type:"tarefa",title:"Obrigação fictícia",spaceId:1,dueAt:new Date(Date.now()-60000).toISOString()},201);
+  const tx=await req("/api/transactions",{description:"Pagamento fictício",amountCents:100,status:"pendente",date:"2026-01-01"},201);
+  const first=await list();assert.equal(first.total,2);assert.equal(first.items[0].id,card.id);assert.equal(first.items[0].condition,"overdue");
+  const {key,digest}=first.items[0],review={key,digest,minutes:60,confirmed:true};
+  await req(p+"/review",{...review,confirmed:false},400);await req(p+"/review",{...review,digest:"a".repeat(64)},409);
+  await req(p+"/review",review);assert.equal((await list()).items.length,1);assert.equal((await list(true)).snoozed,1);
+  assert.equal((await req("/api/cards/"+card.id)).status,"aberta");
+  await run.close();run=await start();assert.equal((await list(true)).snoozed,1);
+  await req(p+"/review",{...review,minutes:0});assert.equal((await list()).items.length,2);
+  await req(p+"/review",review);
+  await req("/api/cards/"+card.id,{title:"Título alterado"},200,"PATCH");
+  assert.equal((await list()).items.length,2);await req(p+"/review",review,409);
+  await req("/api/cards/"+card.id,{status:"feita"},200,"PATCH");assert.equal((await list()).total,1);
+  await req("/api/transactions/"+tx.id,{status:"pago"},200,"PATCH");assert.equal((await list()).total,0);
+  await req(p+"/alerts",{offset:-1,showSnoozed:false},400);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Autopilot: sete condições, contadores consistentes e expiração de adiamentos",async()=>{
+ const {createAutopilot,summarize}=await import("../desktop/autopilot.mjs");
+ let at=new Date(2026,5,10,12).getTime();
+ const record={cards:[{id:1,type:"tarefa",status:"aberta",dueAt:new Date(at-1000).toISOString()},{id:2,type:"evento",status:"aberta",dueAt:new Date(at+1000).toISOString()}],transactions:[{id:3,status:"pendente"}],work:[{id:4,paid:false}],vehicleRecords:[{id:5,status:"ativo",dueDate:"2026-06-09"},{id:6,status:"pendente",dueDate:"2026-06-11"}],rateObservations:[{id:7,validUntil:"2026-06-09"}]};
+ const mem=new Map(),store={list:k=>record[k],meta:k=>mem.get(k),setMeta:(k,v)=>mem.set(k,v)};
+ const a=createAutopilot({store,clock:()=>at});
+ const list=()=>a.alerts({offset:0,showSnoozed:false});
+ assert.equal(list().total,7);assert.equal(Object.values(summarize(store.list,at)).reduce((a,b)=>a+b,0),7);
+ const item=list().items[0];a.review({key:item.key,digest:item.digest,minutes:60,confirmed:true});assert.equal(list().items.length,6);
+ at+=3600001;assert.equal(list().snoozed,0);assert.equal(list().items.length,7);
+ for(let i=10;i<40;i++)record.transactions.push({id:i,status:"pendente"});
+ assert.equal(list().items.length,25);assert.equal(list().nextOffset,25);
+ assert.equal(a.alerts({offset:25,showSnoozed:false}).items.length,12);
+});

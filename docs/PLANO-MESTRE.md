@@ -235,3 +235,6 @@ Seleção independente de triagem, prévia sem escrita, confirmação vinculada 
 
 ### Alpha 76 — Arquivos importados no índice histórico sem duplicação
 Seleção por arquivo original, digest e autorização revogável, persistente no SQLite; pesquisa histórica e indexação contínua reconhecem o arquivo incluído, com sua origem. Revogação limpa somente vetores históricos, não o original. Ver ARCHIVE-INDEX-OPTIN-001.md.
+
+### Alpha 77 — Pendências acionáveis do Autopilot
+Central exibe sete condições atuais, ordenadas e paginadas. Adiamento explícito persistente, expiração e reativação sem alteração dos registros, mudança de revisão invalida o adiamento. Ver PILOT-ALERTS-001.md.

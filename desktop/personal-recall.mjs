@@ -109,7 +109,7 @@ export function resolvePersonalContext(store,filters,refs,date=new Date()){
 
 
 // Opt-in derived cache, stored alongside local memory. Never stores queries or plain text.
-const cacheLimit=4096;
+const cacheDefault=4096,cacheChoices=[4096,8192,16384,32768],cacheCapacityKey="semanticCacheCapacityV1";
 const hash=v=>createHash("sha256").update(v).digest("hex");
 export function createSemanticCache(db){
  db.exec(`CREATE TABLE IF NOT EXISTS semantic_cache (
@@ -130,7 +130,9 @@ export function createSemanticCache(db){
  const get=db.prepare("SELECT vector FROM semantic_cache WHERE key=?");
  const put=db.prepare("INSERT INTO semantic_cache(key,record_id,file_id,vector,touched) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET vector=excluded.vector,touched=excluded.touched");
  const putHistory=db.prepare("INSERT INTO semantic_history_index(key,model,identity,digest,window_index) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET model=excluded.model,identity=excluded.identity,digest=excluded.digest,window_index=excluded.window_index");
- const listHistory=db.prepare("SELECT i.key,c.record_id AS id,i.digest,i.window_index AS idx FROM semantic_history_index i JOIN semantic_cache c ON c.key=i.key WHERE i.model=? AND i.identity=? AND c.file_id IS NULL ORDER BY c.record_id,i.window_index,i.key LIMIT 4096");
+ const listHistory=db.prepare("SELECT i.key,c.record_id AS id,i.digest,i.window_index AS idx FROM semantic_history_index i JOIN semantic_cache c ON c.key=i.key WHERE i.model=? AND i.identity=? AND c.file_id IS NULL ORDER BY c.record_id,i.window_index,i.key LIMIT ?");
+ const readCapacity=db.prepare("SELECT value FROM meta WHERE key=?"),saveCapacity=db.prepare("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+ const capacity=()=>{const value=Number(readCapacity.get(cacheCapacityKey)?.value);return cacheChoices.includes(value)?value:cacheDefault;};
  const stat=()=>db.prepare("SELECT count(*) AS count,coalesce(sum(length(vector)),0) AS bytes FROM semantic_cache").get();
  return {
   read(key,dimensions){const blob=get.get(key)?.vector;if(!blob)return null;
@@ -139,10 +141,23 @@ export function createSemanticCache(db){
    const b=Buffer.from(blob),v=Array.from({length:dimensions},(_,i)=>b.readFloatLE(i*4));
    if(v.some(x=>!Number.isFinite(x)))return null;
    const magnitude=Math.hypot(...v);return magnitude>1e-12&&Number.isFinite(magnitude)?v.map(x=>x/magnitude):null;},
-  historyRows(model,identity){return listHistory.all(model,identity);},
+  historyRows(model,identity){return listHistory.all(model,identity,capacity());},
+  capacity,
+  capacityStatus(){const n=capacity();return {...stat(),capacity:n,choices:[...cacheChoices],maxVectorBytes:n*4096*4};},
+  configureCapacity(expected,next){
+   if(!cacheChoices.includes(expected)||!cacheChoices.includes(next))fail(400,"Escolha uma capacidade válida");
+   db.exec("BEGIN IMMEDIATE");
+   try{
+    if(capacity()!==expected)fail(409,"Capacidade alterada; consulte novamente");
+    if(stat().count>next)fail(409,"Capacidade inferior à ocupação atual; nenhum vetor foi removido");
+    saveCapacity.run(cacheCapacityKey,String(next));db.exec("COMMIT");
+   }catch(e){db.exec("ROLLBACK");throw e;}
+   return this.capacityStatus();
+  },
   write(entries,{noEvict=false}={}){
    db.exec("BEGIN IMMEDIATE");
    try{
+    const cacheLimit=capacity();
     if(noEvict&&stat().count+new Set(entries.filter(e=>!get.get(e.key)).map(e=>e.key)).size>cacheLimit)fail(409,"Cache sem espaço para indexação contínua");
     for(const {key,recordId,fileId,vector,history} of entries){
     const b=Buffer.alloc(vector.length*4);vector.forEach((x,i)=>b.writeFloatLE(x,i*4));put.run(key,recordId,fileId,b,Date.now());
@@ -455,7 +470,7 @@ function historyCoveragePage(store,model,identity,before,cache){
   }
   items.push({id,title:record.title,digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,batchMissing,batchReusable,truncated:Math.ceil(count/historyPageSize)>1000});
  }
- return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cacheLimit,cacheCount:cache.status().count};
+ return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cache.capacity(),cacheCount:cache.status().count};
 }
 
 export async function historyIndexCoverage(store,b,signal,cacheOptions){
@@ -485,23 +500,23 @@ export async function discoverHistoryIndexBatch(store,b,signal,cacheOptions){
  if(await cacheOptions.identity(b.model,signal)!==identity)fail(409,"Modelo alterado durante a descoberta; consulte novamente");
  if(signal?.aborted)throw signal.reason;
  if(found)resolveSemanticHistory(store,{id:found.id,digest:found.digest});
- const cacheCount=cacheOptions.cache.status().count;
- return {scanned,pages,totalSources:coverage.totalSources,candidate:found,nextBefore:found?null:coverage.nextBefore,capacity:cacheLimit,cacheCount,
-  mayEvict:!!found&&found.batchMissing>Math.max(0,cacheLimit-cacheCount)};
+ const cacheCount=cacheOptions.cache.status().count,limit=cacheOptions.cache.capacity();
+ return {scanned,pages,totalSources:coverage.totalSources,candidate:found,nextBefore:found?null:coverage.nextBefore,capacity:limit,cacheCount,
+  mayEvict:!!found&&found.batchMissing>Math.max(0,limit-cacheCount)};
 }
 
 // Durable cursor for owner-selected historical indexing. No text, query, or vector in queue metadata.
 export function createHistoryIndexQueue(store){
  const key="historyIndexQueueV1",read=()=>store.meta(key)??null,write=q=>store.setMeta(key,q);
  const exact=(b,keys)=>b&&typeof b==="object"&&!Array.isArray(b)&&Object.keys(b).sort().join(",")===keys;
- const summary=()=>{const q=read();return q?{id:q.id,revision:q.revision,model:q.model,createdAt:q.createdAt,sourceCount:q.refs.length,startPage:q.startPage,endPage:q.endPage,nextPage:q.nextPage,total:q.endPage-q.startPage+1,done:q.nextPage-q.startPage,pending:q.endPage-q.nextPage+1,computed:q.computed,reused:q.reused}:null;};
- function create(b,identity){
+ const summary=()=>{const q=read();return q?{id:q.id,revision:q.revision,model:q.model,createdAt:q.createdAt,sourceCount:q.refs.length,origin:q.origin==="continuous"?"continuous":"manual",startPage:q.startPage,endPage:q.endPage,nextPage:q.nextPage,total:q.endPage-q.startPage+1,done:q.nextPage-q.startPage,pending:q.endPage-q.nextPage+1,computed:q.computed,reused:q.reused}:null;};
+ function create(b,identity,origin="manual"){
   if(!exact(b,"confirmed,historyRefs,localOnlyConfirmed,model,page,pageCount")||b.confirmed!==true||b.localOnlyConfirmed!==true||!Number.isSafeInteger(b.page)||b.page<1||b.page>1000||!Number.isSafeInteger(b.pageCount)||b.pageCount<1||b.pageCount>32||typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(400,"Confirme a fila local de até 32 páginas");
   if(read())fail(409,"Já existe fila salva; descarte-a explicitamente antes de criar outra");
   const previews=resolveSemanticHistories(store,b.historyRefs);
   const maxPage=Math.min(1000,Math.max(...previews.map(p=>Math.ceil(historyCount(store.get("conversationArchives",p.id).text.length)/historyPageSize))));
   if(b.page>maxPage)fail(400,"Página inicial além das fontes selecionadas");
-  write({id:randomUUID(),revision:0,model:b.model,identity,createdAt:new Date().toISOString(),refs:previews.map(({id,digest})=>({id,digest})),startPage:b.page,endPage:Math.min(maxPage,b.page+b.pageCount-1),nextPage:b.page,computed:0,reused:0});
+  write({id:randomUUID(),revision:0,model:b.model,identity,origin,createdAt:new Date().toISOString(),refs:previews.map(({id,digest})=>({id,digest})),startPage:b.page,endPage:Math.min(maxPage,b.page+b.pageCount-1),nextPage:b.page,computed:0,reused:0});
   return summary();
  }
  function requireQueue(b){
@@ -523,7 +538,13 @@ export function createHistoryIndexQueue(store){
   if(!exact(b,"confirmed,id,revision")||b.confirmed!==true)fail(400,"Confirme o descarte da fila");
   requireQueue(b);write(null);return null;
  }
- return {summary,create,prepare,finish,clear};
+ function resumeContinuous(model,identity){
+  const q=read();if(!q)return null;
+  if(q.origin!=="continuous"||q.model!==model||q.identity!==identity||q.nextPage>q.endPage)fail(409,"A fila salva não pertence a este modelo contínuo; revise-a manualmente");
+  resolveSemanticHistories(store,q.refs);
+  return summary();
+ }
+ return {summary,create,prepare,finish,clear,resumeContinuous};
 }
 
 // Compare bounded archive samples locally; no writes, no automatic selection, no profile.

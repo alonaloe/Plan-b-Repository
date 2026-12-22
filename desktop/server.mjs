@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.72";
+const VERSION = "2.1-desktop-alpha.73";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -495,7 +495,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
     if(result.candidate){
       if(result.mayEvict){c.enabled=false;c.deferred="Cache próximo do limite; nenhum vetor anterior foi descartado pela indexação contínua";return;}
       const a=result.candidate;
-      const q=historyIndexQueue.create({model:c.model,historyRefs:[{id:a.id,digest:a.digest}],page:a.nextPage,pageCount:a.pageCount,confirmed:true,localOnlyConfirmed:true},c.identity);
+      const q=historyIndexQueue.create({model:c.model,historyRefs:[{id:a.id,digest:a.digest}],page:a.nextPage,pageCount:a.pageCount,confirmed:true,localOnlyConfirmed:true},c.identity,"continuous");
       c.queueId=q.id;c.before=null;return;
     }
     c.before=result.nextBefore;
@@ -606,6 +606,14 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="remove")return json(res,memoryLinks.remove(b));
         fail(404,"Operação inválida");
       }
+      if(kind==="semantic-cache-capacity"){
+        if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Operação de capacidade inválida");
+        if(method==="GET")return json(res,semanticCache.capacityStatus());
+        const b=await jsonBody(req);
+        if(!plain(b)||Object.keys(b).sort().join(",")!=="capacity,confirmed,expected"||b.confirmed!==true)fail(400,"Confirme a capacidade local");
+        if(aiRunning||voice.isRunning()||historyIndexEnabled||continuous?.enabled)fail(409,"Pause a indexação e aguarde o trabalho local");
+        return json(res,semanticCache.configureCapacity(b.expected,b.capacity));
+      }
       if(kind==="semantic-cache"){
         if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Operação de cache inválida");
         if(method==="GET")return json(res,semanticCache.status());
@@ -668,14 +676,16 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action!=="start")fail(404,"Operação inválida");
         if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,localOnlyConfirmed,model"||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model))fail(400,"Confirme o modelo e a execução contínua local");
-        if(historyIndexClosing||historyIndexEnabled||historyIndexTask||continuous?.enabled||aiRunning||voice.isRunning()||historyIndexQueue.summary())fail(409,"Descarte a fila existente ou aguarde o trabalho local");
+        if(historyIndexClosing||historyIndexEnabled||historyIndexTask||continuous?.enabled||aiRunning||voice.isRunning())fail(409,"Aguarde o trabalho local");
+        const saved=historyIndexQueue.summary();if(saved&&saved.origin!=="continuous")fail(409,"Descarte ou conclua a fila manual antes de iniciar o modo contínuo");
         if(typeof ollama.embeddingIdentity!=="function"||typeof ollama.embed!=="function")fail(503,"Modelo de embeddings indisponível");
         aiRunning=true;const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
         try{
           const identity=await ollama.embeddingIdentity(b.model,controller.signal);
           if(controller.signal.aborted||res.destroyed||historyIndexClosing)return;
           if(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(503,"Identidade do modelo inválida");
-          continuous={enabled:true,model:b.model,identity,before:null,nextScanAt:0,queueId:null,completed:0,computed:0,reused:0,scanned:0,deferred:null};
+          const resumed=historyIndexQueue.resumeContinuous(b.model,identity);
+          continuous={enabled:true,model:b.model,identity,before:null,nextScanAt:0,queueId:resumed?.id??null,completed:0,computed:0,reused:0,scanned:0,deferred:null};
           return json(res,continuousStatus());
         }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
       }

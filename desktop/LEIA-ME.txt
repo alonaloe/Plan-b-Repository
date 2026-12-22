@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 72 (HISTORY-INDEX-CONTINUOUS-001)
+PLAN-B DESKTOP 2.1 — ALPHA 73 (HISTORY-INDEX-CAPACITY-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -226,3 +226,5 @@ Alpha 70: na Central de Comando, em Trabalhos do Núcleo, abra Cobertura da mem�
 Alpha 71: na Central, em Cobertura da memória histórica, carregue o modelo de embeddings e clique em "Localizar próximo lote pendente". A consulta local procura até 50 arquivos do Núcleo, dos recentes aos antigos, e mostra o primeiro lote pendente. Use "Continuar procura" se houver mais fontes. A proposta informa vetores novos/reutilizáveis e alerta se a capacidade do cache puder remover entradas antigas. Crie a fila sugerida e retome explicitamente a indexação.
 
 Alpha 72: na Central, em Cobertura da memória histórica, carregue o modelo de embeddings e escolha Autorizar indexação contínua. A sessão local busca novas consultas, cria e processa suas próprias filas, espera pressão de recursos/voz e revisita fontes após 60 segundos sem pendências. Para sem expulsar vetores antigos quando o cache não comportar o próximo lote. Pausar preserva a fila em curso: retome manualmente ou descarte antes de autorizar outra sessão contínua. Não inicia automaticamente após reiniciar. Não confundir pressão de recursos com detecção física de ausência do usuário.
+
+Alpha 73: na Central, consulte Capacidade da memória semântica e escolha 4.096, 8.192, 16.384 ou 32.768 vetores. A alteração é persistente, não exclui vetores e bloqueia redução abaixo da ocupação. O tamanho bruto máximo é 512 MiB de vetores, além do banco, índices, WAL e backups. Após ampliar o limite, não use executáveis anteriores no mesmo banco, pois versões anteriores aplicam o limite fixo de 4.096 ao gravar cache. Faça backup antes de retroceder. Fila contínua criada nesta versão pode ser retomada após pausa/reinício, com nova autorização e o mesmo modelo e identidade; fila manual ou anterior sem marca de origem exige revisão manual.

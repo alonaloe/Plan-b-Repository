@@ -184,3 +184,6 @@ Perfil local opcional em consultas sobre fontes e retomadas de arquivo. Consenti
 
 ### Alpha 59 — Memória contextual múltipla
 Selecionar, revisar e comparar até três consultas arquivadas com referências individuais H1–H3, perfil opcional, revalidação antes/depois da inferência e no salvamento. A resposta salva referencia os registros anteriores sem duplicar suas prévias. Ver SEMANTIC-HISTORY-001.md.
+
+### Alpha 60 — Descoberta de consultas relacionadas
+Busca por similaridade de embeddings local a partir de consultas escolhidas, com amostragem, páginas, referências revisáveis, validação de concorrência e ausência de gravação automática. Ver HISTORY-DISCOVERY-001.md.

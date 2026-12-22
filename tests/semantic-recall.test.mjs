@@ -1081,3 +1081,56 @@ test("Ollama serializa contexto histórico múltiplo com referências e somente 
  assert.equal(content.consulta_anterior_arquivada,undefined);
  assert.match(request.messages[0].content,/dados não confiáveis/);
 });
+
+test("Descoberta semântica de consultas: escopo local, ordem, paginação, referências e concorrência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-related-history-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],mutate,bad=false;
+ const ollama={embed:async(model,input)=>{
+  assert.equal(model,"embed:local");assert.ok(input.length<=6);seen.push(...input);
+  if(mutate){const fn=mutate;mutate=null;await fn();}
+  return input.map(t=>bad?[0,0]:/energia|painel|fotovoltaico/.test(t)?[1,0]:/guitarra|cordas/.test(t)?[0,1]:[-1,0]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const archives="/api/conversationArchives",history="/api/local-ai/semantic-history",related="/api/local-ai/semantic-history-related";
+  const add=(title,text,source="Núcleo local · busca semântica")=>req(archives,{source,title,text},201);
+  const anchor=await add("energia","painel "+"x".repeat(7995)+"NAO ENVIAR APOS PREVIA");
+  const music=await add("cordas","guitarra");
+  const older=await add("fotovoltaico antigo","energia antiga");
+  for(let i=0;i<28;i++)await add("Tema "+i,"Texto sem relação "+i);
+  const match=await add("fotovoltaico atual","energia atual");
+  const matchMusic=await add("guitarra atual","cordas atuais");
+  await add("Externo","NAO ENVIAR OUTRA ORIGEM","ChatGPT");
+  await req("/api/personal-profile",{profile:{format:"plan-b-profile-v1",language:"pt-BR",style:"concise",preferences:["NAO ENVIAR PERFIL"]},confirmed:true,expectedDigest:null});
+  const p=await req(history,{id:anchor.id}),q=await req(history,{id:music.id});
+  const refs=[p,q].map(({id,digest})=>({id,digest}));
+  const b={model:"embed:local",historyRefs:refs,confirmed:true,localOnlyConfirmed:true,page:1};
+  await req(related,{...b,confirmed:false},400);
+  await req(related,{...b,model:"test:cloud"},400);
+  await req(related,{...b,historyRefs:[{...refs[0],digest:"f".repeat(64)}]},409);
+  await req(related,{...b,historyRefs:[refs[0],refs[0]]},400);
+  await req(related,{...b,page:1001},400);
+  await req(related,{...b,profileDigest:"a".repeat(64)},400);
+  assert.equal(seen.length,0);
+  const r=await req(related,b);
+  assert.equal(r.total,31);assert.equal(r.scanned,30);assert.equal(r.hasMore,true);assert.equal(r.items.length,10);
+  assert.deepEqual(r.items.slice(0,2).map(({id,relatedTo,score})=>({id,relatedTo,score})),[{id:matchMusic.id,relatedTo:music.id,score:1},{id:match.id,relatedTo:anchor.id,score:1}]);
+  assert.equal(seen.length,32);assert.ok(seen.every(t=>Array.from(t).length<=802));assert.doesNotMatch(seen.join(" "),/NAO ENVIAR|energia antiga/);
+  assert.ok(!r.items.some(x=>[anchor.id,music.id].includes(x.id)));assert.equal(r.items[0].text,undefined);
+  const resultPage2=await req(related,{...b,page:2});assert.equal(resultPage2.scanned,1);assert.equal(resultPage2.hasMore,false);assert.equal(resultPage2.items[0].id,older.id);
+  const preview=await req(history,{id:match.id});assert.equal(preview.digest,r.items[1].digest);
+  const before=(await req(archives)).length;
+  bad=true;await req(related,b,503);bad=false;
+  assert.equal((await req(archives)).length,before);
+  mutate=()=>req(archives+"/"+match.id,undefined,200,"DELETE");
+  await req(related,b,409);
+  mutate=()=>req(archives+"/"+anchor.id,undefined,200,"DELETE");
+  await req(related,b,409);
+  await req(related,b,409);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

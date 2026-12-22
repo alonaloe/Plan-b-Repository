@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.64";
+const VERSION = "2.1-desktop-alpha.65";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -807,7 +807,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           aiRunning=true;const controller=new AbortController();
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
-            const result=await searchHistoryPassages(s,b,(m,i,signal)=>ollama.embed(m,i,signal),controller.signal);
+            const result=await searchHistoryPassages(s,b,(m,i,signal,identity)=>ollama.embed(m,i,signal,identity),controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity});
             if(controller.signal.aborted||res.destroyed)return;
             return json(res,result);
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}

@@ -199,3 +199,6 @@ Revisar e enviar um caminho de 2–4 consultas ao Núcleo local com referências
 
 ### Alpha 64 — Trechos históricos profundos
 Pesquisa por significado em páginas das consultas escolhidas (inclusive além da prévia inicial), revisão até quatro trechos com posições e digest, contexto local e arquivamento por referência. Ver HISTORY-PASSAGE-001.md.
+
+### Alpha 65 — Cache persistente de trechos históricos
+Reutilização opt-in dos vetores locais entre consultas e reinícios, chaves por versão de janela, digest da fonte e modelo, limpeza e revalidação concorrente. Ver HISTORY-PASSAGE-CACHE-001.md.

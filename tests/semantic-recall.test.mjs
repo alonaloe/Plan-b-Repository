@@ -1345,3 +1345,42 @@ test("Trechos históricos profundos: ranking por página, referências exatas, U
   assert.equal((await req(ar+"/"+saved.id)).text,record.text);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Cache histórico opt-in: reaproveitamento após reinício, identidade, limite Unicode, invalidação e limpeza",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-cache-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],digest="a".repeat(64),mutate;
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs,signal,identity)=>{
+  assert.equal(model,"embed:local");if(identity&&identity!==digest)throw Object.assign(Error("Modelo alterado"),{status:409});
+  for(const input of inputs){assert.ok(input.trim()&&input.length<=600&&input.isWellFormed());calls.push(input);}
+  if(mutate){const fn=mutate;mutate=null;await fn();}
+  return inputs.map(t=>/solar|energia/.test(t)?[1,0]:[0,1]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",search=prefix+"-passages",cache="/api/semantic-cache";
+  const raw="x".repeat(499)+"😀"+" solar "+" ".repeat(1600)+"energia";
+  const a=await req(ar,{title:"Arquivo fictício",source:"Núcleo local · busca semântica",text:raw},201);
+  const p=await req(prefix,{id:a.id}),body={model:"embed:local",query:"solar",historyRefs:[{id:a.id,digest:p.digest}],confirmed:true,localOnlyConfirmed:true,cache:true};
+  const cold=await req(search,{...body,cache:false});assert.equal(cold.reused,0);assert.equal((await req(cache)).count,0);
+  assert.ok(cold.scanned>0&&cold.scanned<5);assert.equal(cold.computed,cold.scanned);
+  assert.ok(cold.items.some(x=>x.start===499));
+  await req(search,{...body,cache:"sim"},400);
+  const first=await req(search,body);assert.equal(first.computed,cold.scanned);assert.equal((await req(cache)).count,first.computed);
+  await run.close();run=await start();calls=[];
+  const warm=await req(search,{...body,query:"energia"});
+  assert.equal(warm.reused,first.computed);assert.equal(warm.computed,0);assert.deepEqual(calls,["energia"]);
+  assert.deepEqual(warm.items.map(x=>x.index),first.items.map(x=>x.index));
+  const noReuse=await req(search,{...body,cache:false});assert.equal(noReuse.reused,0);assert.equal(noReuse.computed,first.computed);
+  digest="b".repeat(64);const changed=await req(search,body);assert.equal(changed.reused,0);assert.equal(changed.computed,first.computed);
+  assert.equal((await req(cache)).count,first.computed*2);
+  await req(cache,{confirmed:true});assert.equal((await req(cache)).count,0);
+  mutate=()=>{digest="c".repeat(64);};await req(search,body,409);assert.equal((await req(cache)).count,0);
+  await req(search,body);assert.equal((await req(cache)).count,first.computed);
+  mutate=()=>req(ar+"/"+a.id,undefined,200,"DELETE");await req(search,body,409);assert.equal((await req(cache)).count,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

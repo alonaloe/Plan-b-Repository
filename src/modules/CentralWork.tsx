@@ -5,7 +5,8 @@ import {useApp} from "../store";
 type QueueSummary={id:string;revision:number;model:string;createdAt:string;total:number;pending:number;done:number;error:number;stale:number;reviewable:number;retryable:number;outdated:number};
 type VoiceSummary={ready:boolean;paused:boolean;automatic:boolean;language:string;active:boolean;counts:{queued:number;running:number;done:number;failed:number;cancelled:number};reviewed:number;unreviewed:number;deferred:string|null};
 type IndexQueue={id:string;revision:number;model:string;createdAt:string;sourceCount:number;startPage:number;endPage:number;nextPage:number;total:number;done:number;pending:number;computed:number;reused:number};
-type WorkStatus={historyIndex:IndexQueue|null;historyIndexActive:boolean;historyIndexEnabled:boolean;historyIndexDeferred:string|null;queue:QueueSummary|null;triageActive:boolean;localAiBusy:boolean;voiceActive:boolean;voice:VoiceSummary;autopilot:{enabled:boolean;nextAt:string|null;deferred:boolean;lastAt:string|null}};
+type ContinuousIndex={enabled:boolean;model:string;completed:number;computed:number;reused:number;scanned:number;deferred:string|null;active:boolean};
+type WorkStatus={historyContinuous:ContinuousIndex|null;historyIndex:IndexQueue|null;historyIndexActive:boolean;historyIndexEnabled:boolean;historyIndexDeferred:string|null;queue:QueueSummary|null;triageActive:boolean;localAiBusy:boolean;voiceActive:boolean;voice:VoiceSummary;autopilot:{enabled:boolean;nextAt:string|null;deferred:boolean;lastAt:string|null}};
 async function localRequest<T>(path:string,signal:AbortSignal,body?:unknown):Promise<T>{
  const res=await fetch(path,{method:body===undefined?"GET":"POST",credentials:"same-origin",headers:body===undefined?undefined:{"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal});
  const data=await res.json();if(!res.ok)throw Error(data.error||"Central local indisponível");return data;
@@ -40,7 +41,7 @@ export default function CentralWork(){
   }
  }
  async function runIndex(action:"start"|"pause"|"clear"){
-  const q=status?.historyIndex;if(!q||locked.current)return;
+  const q=status?.historyIndex;if(!q||locked.current||status?.historyContinuous?.enabled)return;
   if(action==="start"&&(!q.pending||status?.historyIndexEnabled||status?.historyIndexActive))return;
   if(action==="clear"&&(status?.localAiBusy||status?.historyIndexEnabled))return;
   if(action!=="pause"&&!window.confirm(action==="clear"?"Descartar somente a fila de indexação? Os vetores e textos já salvos serão preservados.":"Autorizar o servidor local a preparar "+q.pending+" página(s) em segundo plano enquanto estiver aberto?"))return;
@@ -83,8 +84,8 @@ export default function CentralWork(){
      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>void toggleVoice()}>{status.voice.paused?<Play size={15}/>:<Pause size={15}/>} {status.voice.paused?"Retomar voz":"Pausar novos trabalhos de voz"}</button><button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>go({module:"captura",voice:true})}>Abrir transcrições <ArrowUpRight size={14}/></button></div>
      <p className="small muted">Pausar a fila de voz não interrompe o áudio em andamento. A transcrição continua no servidor local mesmo ao mudar de tela.</p>
     </div>
-    <div><strong>Fila de indexação da memória</strong>{iq?<><p className="small muted">{iq.model} · {iq.sourceCount} consultas · páginas {iq.startPage}–{iq.endPage}</p><progress aria-label="Progresso da indexação" style={{width:"100%"}} value={iq.done} max={iq.total}/><p className="small" role="status">{iq.done}/{iq.total} páginas processadas · {iq.computed} vetores calculados · {iq.reused} reutilizados</p><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={!iq.pending||running||indexRunning||voiceBusy||status.historyIndexEnabled||status.historyIndexActive} onClick={()=>void runIndex("start")}><Play size={15}/> Retomar indexação</button>{status.historyIndexEnabled&&<button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>void runIndex("pause")}><Pause size={15}/> Pausar indexação</button>}<button className="btn" disabled={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled} onClick={()=>void runIndex("clear")}>Descartar fila</button></div><p role="status" className="small">{status.historyIndexEnabled?(status.historyIndexActive?"Processando lote":"Habilitada · aguardando execução"):status.historyIndexActive?"Pausando lote":iq.pending?"Pausada":"Concluída"}{status.historyIndexDeferred?" · "+status.historyIndexDeferred:""}</p><p className="small muted">A execução continua ao mudar de tela enquanto o servidor local estiver aberto. Após reiniciar o servidor, autorize a retomada. A contagem de páginas não garante permanência no cache limitado.</p></>:<p className="small muted">Crie uma fila em Memória pessoal, na pesquisa por significado das consultas arquivadas.</p>}</div>
-    <HistoryCoverage unavailable={running||indexRunning||voiceBusy||status.localAiBusy} hasQueue={!!iq} onQueued={()=>void refresh()}/>
+    <div><strong>Fila de indexação da memória</strong>{iq?<><p className="small muted">{iq.model} · {iq.sourceCount} consultas · páginas {iq.startPage}–{iq.endPage}</p><progress aria-label="Progresso da indexação" style={{width:"100%"}} value={iq.done} max={iq.total}/><p className="small" role="status">{iq.done}/{iq.total} páginas processadas · {iq.computed} vetores calculados · {iq.reused} reutilizados</p><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={!iq.pending||running||indexRunning||voiceBusy||status.historyIndexEnabled||status.historyIndexActive||status.historyContinuous?.enabled} onClick={()=>void runIndex("start")}><Play size={15}/> Retomar indexação</button>{status.historyIndexEnabled&&<button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>void runIndex("pause")}><Pause size={15}/> Pausar indexação</button>}<button className="btn" disabled={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled||status.historyContinuous?.enabled} onClick={()=>void runIndex("clear")}>Descartar fila</button></div><p role="status" className="small">{status.historyContinuous?.enabled?"Gerida pela indexação contínua":status.historyIndexEnabled?(status.historyIndexActive?"Processando lote":"Habilitada · aguardando execução"):status.historyIndexActive?"Pausando lote":iq.pending?"Pausada":"Concluída"}{status.historyIndexDeferred?" · "+status.historyIndexDeferred:""}</p><p className="small muted">A execução continua ao mudar de tela enquanto o servidor local estiver aberto. Após reiniciar o servidor, autorize a retomada. A contagem de páginas não garante permanência no cache limitado.</p></>:<p className="small muted">Crie uma fila em Memória pessoal, na pesquisa por significado das consultas arquivadas.</p>}</div>
+    <HistoryCoverage unavailable={running||indexRunning||voiceBusy||status.localAiBusy} hasQueue={!!iq} continuous={status.historyContinuous} onQueued={()=>void refresh()}/>
     <div><strong>Fila de triagem</strong>{q?<><p className="small muted">{q.model} · {q.total} registros</p><progress aria-label="Progresso da fila" style={{width:"100%"}} value={q.total-q.pending} max={q.total}/><p className="small" role="status">{q.pending} pendentes · {q.done} concluídos · {q.error} falhas · {q.stale} ignorados por alteração</p><p className="small muted">{q.reviewable} sugestões atuais para revisar · {q.outdated} fontes desatualizadas (podem estar entre os estados acima)</p></>:<p className="muted small">Nenhuma fila salva. Crie uma no Hub de informações.</p>}</div>
    </>}
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
@@ -100,13 +101,13 @@ export default function CentralWork(){
 type CoverageItem={id:number;title:string;digest:string;total:number;indexed:number;reusable:number;missing:number;maxPage:number;nextPage:number|null;pageCount:number;batchMissing:number;batchReusable:number;truncated:boolean};
 type CoverageResult={totalSources:number;items:CoverageItem[];nextBefore:number|null;capacity:number;cacheCount:number};
 type NextBatch={scanned:number;pages:number;totalSources:number;candidate:CoverageItem|null;nextBefore:number|null;capacity:number;cacheCount:number;mayEvict:boolean};
-function HistoryCoverage({unavailable,hasQueue,onQueued}:{unavailable:boolean;hasQueue:boolean;onQueued:()=>void}){
+function HistoryCoverage({unavailable,hasQueue,continuous,onQueued}:{unavailable:boolean;hasQueue:boolean;continuous:ContinuousIndex|null;onQueued:()=>void}){
  const [models,setModels]=useState<{name:string}[]>([]),[model,setModel]=useState(""),[result,setResult]=useState<CoverageResult|null>(null),[cursors,setCursors]=useState<(number|null)[]>([null]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [nextBatch,setNextBatch]=useState<NextBatch|null>(null);
  const op=useRef<AbortController|null>(null),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;op.current?.abort();};},[]);
- async function run(fn:(signal:AbortSignal)=>Promise<void>){
-  if(op.current||unavailable)return;const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+ async function run(fn:(signal:AbortSignal)=>Promise<void>,allowBusy=false){
+  if(op.current||unavailable&&!allowBusy)return;const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
   try{await fn(c.signal);}catch(e){if(mounted.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"Consulta local indisponível");}
   finally{if(op.current===c){op.current=null;if(mounted.current)setBusy(false);}}
  }
@@ -119,17 +120,34 @@ function HistoryCoverage({unavailable,hasQueue,onQueued}:{unavailable:boolean;ha
   if(!model)return;
   void run(async signal=>{setNextBatch(null);const r=await localRequest<NextBatch>("/api/local-ai/semantic-history-next",signal,{model,before,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted)setNextBatch(r);});
  }
+ function continuousAction(action:"start"|"pause"){
+  if(action==="start"&&(!model||hasQueue||continuous?.enabled||unavailable))return;
+  if(action==="pause"&&!continuous?.enabled)return;
+  if(action==="start"&&!window.confirm("Autorizar o Núcleo a localizar e indexar consultas históricas continuamente enquanto o servidor local estiver aberto, usando "+model+"? Não haverá envio à nuvem; a operação para antes de descartar vetores antigos e exige nova autorização após reiniciar."))return;
+  void run(async signal=>{
+   const body=action==="start"?{model,confirmed:true,localOnlyConfirmed:true}:{confirmed:true};
+   await localRequest("/api/history-index-continuous/"+action,signal,body);
+   if(!signal.aborted){setNotice(action==="start"?"Indexação contínua autorizada.":"Pausa solicitada; fila atual preservada.");setNextBatch(null);setResult(null);onQueued();}
+  },action==="pause");
+ }
  function queue(item:CoverageItem,mayEvict=false){
-  if(hasQueue||item.nextPage===null||!item.pageCount||!model)return;
+  if(hasQueue||continuous?.enabled||item.nextPage===null||!item.pageCount||!model)return;
   if(!window.confirm("Criar uma fila local para "+item.title+", páginas "+item.nextPage+"–"+(item.nextPage+item.pageCount-1)+"? Nenhum texto será enviado à nuvem. A execução requer Retomar indexação."+(mayEvict?" Atenção: o cache pode descartar vetores anteriores para abrir espaço.":"")))return;
   void run(async signal=>{await localRequest("/api/history-index-queue/create",signal,{model,historyRefs:[{id:item.id,digest:item.digest}],page:item.nextPage,pageCount:item.pageCount,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted){setNotice("Fila criada. Use Retomar indexação acima.");setResult(null);setNextBatch(null);onQueued();}});
  }
- const disabled=busy||unavailable;
+ const disabled=busy||unavailable||!!continuous?.enabled;
  const pageTotal=result?.items.reduce((n,r)=>n+r.total,0)??0,pageIndexed=result?.items.reduce((n,r)=>n+r.indexed,0)??0;
  return <section style={{borderTop:"1px solid var(--border)",paddingTop:10,display:"grid",gap:6}}>
   <strong>Cobertura da memória histórica</strong>
   <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede o índice atual de consultas arquivadas do Núcleo, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled} onClick={loadModels}>Carregar modelos locais</button>{models.length>0&&<select aria-label="Modelo de embeddings para cobertura" className="input" disabled={disabled} value={model} onChange={e=>{setModel(e.target.value);setResult(null);setNextBatch(null);setCursors([null]);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}<button className="btn" disabled={disabled||!model} onClick={()=>loadCoverage([null])}>Ver cobertura local</button><button className="btn btn-accent" disabled={disabled||!model} onClick={()=>discover(null)}>Localizar próximo lote pendente</button></div>
+  <article className="panel" style={{padding:8,display:"grid",gap:6}}>
+   <strong>Indexação contínua local</strong>
+   <p className="small muted">Localiza e processa consultas pendentes em segundo plano enquanto o servidor estiver aberto, respeitando a pressão do computador e a prioridade da voz. Para antes de descartar vetores por falta de espaço. Não reinicia automaticamente.</p>
+   {continuous&&<p className="small" role="status">{continuous.enabled?(continuous.active?"Processando":"Habilitada"):"Parada"} · {continuous.model} · {continuous.completed} lotes concluídos · {continuous.computed} vetores novos · {continuous.reused} reutilizados · {continuous.scanned} fontes inspecionadas (podem se repetir){continuous.deferred?" · "+continuous.deferred:""}</p>}
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{continuous?.enabled?<button className="btn" disabled={busy} onClick={()=>continuousAction("pause")}><Pause size={15}/> Pausar contínua</button>:<button className="btn btn-accent" disabled={disabled||hasQueue||!model} onClick={()=>continuousAction("start")}><Play size={15}/> Autorizar indexação contínua</button>}</div>
+   {!continuous?.enabled&&hasQueue&&<p className="small muted">Há uma fila salva. Retome-a manualmente ou descarte-a antes de iniciar o modo contínuo.</p>}
+  </article>
   {nextBatch&&<article className="panel" style={{padding:8,display:"grid",gap:6}}>
    <strong>Descoberta de lotes pendentes</strong>
    <p className="small muted">{nextBatch.scanned} fontes inspecionadas nesta busca · {nextBatch.totalSources} consultas no total · cache {nextBatch.cacheCount}/{nextBatch.capacity}. Prioridade para as mais recentes.</p>

@@ -140,9 +140,11 @@ export function createSemanticCache(db){
    if(v.some(x=>!Number.isFinite(x)))return null;
    const magnitude=Math.hypot(...v);return magnitude>1e-12&&Number.isFinite(magnitude)?v.map(x=>x/magnitude):null;},
   historyRows(model,identity){return listHistory.all(model,identity);},
-  write(entries){
+  write(entries,{noEvict=false}={}){
    db.exec("BEGIN IMMEDIATE");
-   try{for(const {key,recordId,fileId,vector,history} of entries){
+   try{
+    if(noEvict&&stat().count+new Set(entries.filter(e=>!get.get(e.key)).map(e=>e.key)).size>cacheLimit)fail(409,"Cache sem espaço para indexação contínua");
+    for(const {key,recordId,fileId,vector,history} of entries){
     const b=Buffer.alloc(vector.length*4);vector.forEach((x,i)=>b.writeFloatLE(x,i*4));put.run(key,recordId,fileId,b,Date.now());
     if(history)putHistory.run(key,history.model,history.identity,history.digest,history.index);
    }
@@ -376,7 +378,7 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,pr
  if(cache&&await cacheOptions.identity(b.model,signal)!==identity)fail(409,"Modelo alterado durante a pesquisa");
  if(signal?.aborted)throw signal.reason;
  resolveSemanticHistories(store,b.historyRefs);
- if(cache)cacheOptions.cache.write(entries);
+ if(cache)cacheOptions.cache.write(entries,{noEvict:cacheOptions.noEvict===true});
  if(prepare)return {...coverage,reused,computed:misses.length};
  const items=candidates.map((p,i)=>({...p,score:Math.max(-1,Math.min(1,vectors[0].reduce((sum,x,k)=>sum+x*vectors[i+1][k],0)))})).sort((a,b)=>b.score-a.score||a.id-b.id||a.index-b.index).slice(0,8);
  return {...coverage,items,reused,computed:misses.length};

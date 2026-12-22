@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.71";
+const VERSION = "2.1-desktop-alpha.72";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -413,7 +413,7 @@ async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse
 function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
 function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
 
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -456,8 +456,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const semanticCache=createSemanticCache(s.db);
   const historyIndexQueue=createHistoryIndexQueue(s);
   let historyIndexActive=false,historyIndexEnabled=false,historyIndexDeferred=null,historyIndexController=null,historyIndexTask=null,historyIndexClosing=false;
+  let continuous=null;
+  const continuousStatus=()=>continuous?{enabled:continuous.enabled,model:continuous.model,completed:continuous.completed,computed:continuous.computed,reused:continuous.reused,scanned:continuous.scanned,deferred:continuous.deferred,active:historyIndexActive&&continuous.enabled}:null;
   function historyIndexStatus(){return {queue:historyIndexQueue.summary(),enabled:historyIndexEnabled,active:historyIndexActive,deferred:historyIndexDeferred};}
-  async function executeHistoryIndex(job,signal){
+  async function executeHistoryIndex(job,signal,noEvict=false){
     const identity=async(m,innerSignal)=>{
       const value=await ollama.embeddingIdentity(m,innerSignal);
       if(value!==job.queue.identity)fail(409,"Modelo alterado; descarte a fila e prepare outra");
@@ -465,12 +467,56 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
     };
     await identity(job.queue.model,signal);
     if(signal.aborted)throw signal.reason;
-    const result=await searchHistoryPassages(s,job.request,(m,i,inner,id)=>ollama.embed(m,i,inner,id),signal,{cache:semanticCache,identity},true);
+    const result=await searchHistoryPassages(s,job.request,(m,i,inner,id)=>ollama.embed(m,i,inner,id),signal,{cache:semanticCache,identity,noEvict},true);
     if(signal.aborted)throw signal.reason;
     return historyIndexQueue.finish(job.queue,result);
   }
+  async function continuousStep(c,signal){
+    const identity=async(model,inner)=>{
+      const current=await ollama.embeddingIdentity(model,inner);
+      if(current!==c.identity)fail(409,"Modelo alterado; autorize novamente");
+      return current;
+    };
+    const q=historyIndexQueue.summary();
+    if(q){
+      if(q.id!==c.queueId)fail(409,"Fila alterada; revise a Central");
+      const job=historyIndexQueue.prepare({id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true});
+      const result=await executeHistoryIndex(job,signal,true);
+      c.computed+=result.computed-q.computed;c.reused+=result.reused-q.reused;
+      if(!result.pending){
+        historyIndexQueue.clear({id:result.id,revision:result.revision,confirmed:true});
+        c.queueId=null;c.completed++;c.before=null;
+      }
+      return;
+    }
+    const result=await discoverHistoryIndexBatch(s,{model:c.model,before:c.before,confirmed:true,localOnlyConfirmed:true},signal,{cache:semanticCache,identity});
+    if(signal.aborted)throw signal.reason;
+    c.scanned+=result.scanned;
+    if(result.candidate){
+      if(result.mayEvict){c.enabled=false;c.deferred="Cache próximo do limite; nenhum vetor anterior foi descartado pela indexação contínua";return;}
+      const a=result.candidate;
+      const q=historyIndexQueue.create({model:c.model,historyRefs:[{id:a.id,digest:a.digest}],page:a.nextPage,pageCount:a.pageCount,confirmed:true,localOnlyConfirmed:true},c.identity);
+      c.queueId=q.id;c.before=null;return;
+    }
+    c.before=result.nextBefore;
+    if(c.before===null){c.nextScanAt=Date.now()+historyContinuousRescanMs;c.deferred="Nenhuma pendência encontrada; aguardando nova verificação";}
+  }
   function tickHistoryIndex(){
-    if(historyIndexClosing||!historyIndexEnabled||historyIndexTask)return;
+    if(historyIndexClosing||(!historyIndexEnabled&&!continuous?.enabled)||historyIndexTask)return;
+    if(continuous?.enabled){
+      const c=continuous;
+      try{
+      if(aiRunning||voice.isRunning()){c.deferred="Aguardando IA ou voz local";return;}
+      if((historyIndexPressure??(()=>health.status().pressure))().length){c.deferred="Aguardando recursos do computador";return;}
+      if(Date.now()<c.nextScanAt)return;
+      voice.tick();if(voice.isRunning()){c.deferred="Aguardando transcrição de voz";return;}
+      const controller=new AbortController();historyIndexController=controller;historyIndexActive=true;aiRunning=true;c.deferred=null;
+      historyIndexTask=continuousStep(c,controller.signal).catch(e=>{
+        if(!controller.signal.aborted){c.enabled=false;c.deferred=e.status===409?(/Cache sem espaço/.test(e.message)?"Cache sem espaço; fila preservada":"Fonte, modelo ou fila alterada; revise a Central"):"Falha na indexação contínua; revise o Ollama";}
+      }).finally(()=>{historyIndexController=null;historyIndexTask=null;historyIndexActive=false;aiRunning=false;});
+      }catch{c.enabled=false;c.deferred="Falha na preparação da indexação contínua; revise a Central";}
+      return;
+    }
     try{
       const q=historyIndexQueue.summary();
       if(!q?.pending){historyIndexEnabled=false;historyIndexDeferred=null;return;}
@@ -609,12 +655,35 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="desktop-work"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");
         const a=autopilot.status();
-        return json(res,{queue:hubQueue.summary(),historyIndex:historyIndexQueue.summary(),historyIndexActive,historyIndexEnabled,historyIndexDeferred,triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+        return json(res,{queue:hubQueue.summary(),historyIndex:historyIndexQueue.summary(),historyIndexActive,historyIndexEnabled,historyIndexDeferred,historyContinuous:continuousStatus(),triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+      }
+      if(kind==="history-index-continuous"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de indexação contínua inválida");
+        const b=await jsonBody(req),action=parts[2];
+        if(action==="status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,continuousStatus());}
+        if(action==="pause"){
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed"||b.confirmed!==true||!continuous?.enabled)fail(409,"Confirme a pausa do modo contínuo");
+          continuous.enabled=false;continuous.deferred="Pausa solicitada; fila atual preservada";historyIndexController?.abort();
+          return json(res,continuousStatus());
+        }
+        if(action!=="start")fail(404,"Operação inválida");
+        if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,localOnlyConfirmed,model"||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model))fail(400,"Confirme o modelo e a execução contínua local");
+        if(historyIndexClosing||historyIndexEnabled||historyIndexTask||continuous?.enabled||aiRunning||voice.isRunning()||historyIndexQueue.summary())fail(409,"Descarte a fila existente ou aguarde o trabalho local");
+        if(typeof ollama.embeddingIdentity!=="function"||typeof ollama.embed!=="function")fail(503,"Modelo de embeddings indisponível");
+        aiRunning=true;const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+        try{
+          const identity=await ollama.embeddingIdentity(b.model,controller.signal);
+          if(controller.signal.aborted||res.destroyed||historyIndexClosing)return;
+          if(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(503,"Identidade do modelo inválida");
+          continuous={enabled:true,model:b.model,identity,before:null,nextScanAt:0,queueId:null,completed:0,computed:0,reused:0,scanned:0,deferred:null};
+          return json(res,continuousStatus());
+        }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
       }
       if(kind==="history-index-queue"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de fila inválida");
         const b=await jsonBody(req);
         if(parts[2]==="status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,historyIndexStatus());}
+        if(continuous?.enabled)fail(409,"Pause a indexação contínua antes de alterar a fila");
         if(parts[2]==="pause"){
           const q=historyIndexQueue.summary();
           if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,id"||b.confirmed!==true||!q||b.id!==q.id)fail(409,"Confirme a pausa da fila atual");
@@ -1071,7 +1140,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);clearInterval(indexTimer);try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;historyIndexClosing=true;historyIndexEnabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

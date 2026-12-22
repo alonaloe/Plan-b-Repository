@@ -876,3 +876,57 @@ test("Perfil portátil: exportação opt-in, restauração explícita, conflito,
   assert.equal((await req("/api/personal-profile")).profile,null);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Backup físico verificável: restaura áudio, revisão, perfil, arquivo e vínculos em outra instalação",async()=>{
+ const {createBackup,verifyBackup,restoreBackup}=await import("../desktop/maintenance.mjs");
+ const {randomUUID,createHash}=await import("node:crypto");
+ const {readFile,cp}=await import("node:fs/promises");
+ const root=await mkdtemp(join(tmpdir(),"pb-physical-backup-")),source=join(root,"source"),dest=join(root,"destination"),distDir=join(root,"dist");let run;
+ const voiceEngine={status:()=>({ready:true}),transcribe:async()=>({text:"Transcrição fictícia original",seconds:1,engine:"whisper.cpp",model:"ggml-base.bin"})};
+ const ollama={embed:async(m,i)=>i.map(()=>[1,0])};
+ const profile={format:"plan-b-profile-v1",language:"pt-BR",style:"balanced",preferences:["Exemplo fictício"]};
+ const bytes=Buffer.alloc(44+16000*2);bytes.write("RIFF",0);bytes.writeUInt32LE(bytes.length-8,4);bytes.write("WAVEfmt ",8);bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(16000,24);bytes.writeUInt32LE(32000,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write("data",36);bytes.writeUInt32LE(bytes.length-44,40);
+ const start=dir=>startDesktop({distDir,dataDir:join(dir,"Dados"),port:0,mobilePort:0,voiceEngine,ollama});
+ const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await start(source);
+  const saved=await req("/api/personal-profile",{confirmed:true,expectedDigest:null,profile});
+  const c=await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Observatório fictício",audio:{mime:"audio/wav",base64:bytes.toString("base64")}},201);
+  const fileId=c.attachments[0].id;
+  const archive=await req("/api/conversationArchives",{title:"Arquivo fictício",source:"teste",text:"Astronomia fictícia"},201);
+  await req("/api/voice/enqueue",{fileId,language:"pt",confirmed:true},202);
+  let j;for(let i=0;i<100;i++){j=await req("/api/voice/job?id="+fileId);if(j.status==="done")break;await new Promise(r=>setTimeout(r,20));}assert.equal(j.status,"done");
+  const reviewed=await req("/api/voice/review",{fileId,text:"Revisão fictícia",confirmed:true});
+  const copy=await req("/api/voice/send-to-hub",{fileId,revision:reviewed.revision,confirmed:true},201);
+  const item=(await req("/api/capture-hub/list",{state:"todos"})).items.find(i=>i.id===c.card.id);
+  const found=await req("/api/capture-hub/related-memory",{id:item.id,digest:item.digest,model:"test:local",page:1,includeArchives:true,confirmed:true,localOnlyConfirmed:true});
+  const target=found.items.find(i=>i.archiveId===archive.id);assert.ok(target);await req("/api/capture-hub/related-memory-link",{ticket:target.linkTicket,confirmed:true},201);
+  assert.throws(()=>createBackup(source),/bloqueio|em uso/);
+  await run.close();run=null;
+  const snap=createBackup(source),report=verifyBackup(snap.folder);
+  assert.equal(report.valid,true);assert.equal(report.inventory.audio,1);assert.equal(report.inventory.attachmentBytes,bytes.length);assert.equal(report.inventory.reviewedVoice,1);assert.equal(report.inventory.voiceJobs,1);assert.equal(report.inventory.conversations,1);assert.equal(report.inventory.memoryLinks,1);assert.equal(report.inventory.profile,true);
+  assert.doesNotMatch(JSON.stringify(report),/Observatório|Revisão fictícia|Exemplo fictício/);
+  const dbPath=join(snap.folder,"plan-b.sqlite"),manifestPath=join(snap.folder,"backup.json");
+  const hash=async p=>createHash("sha256").update(await readFile(p)).digest("hex");
+  const before=await hash(dbPath);verifyBackup(snap.folder);assert.equal(await hash(dbPath),before);
+  const {spawnSync}=await import("node:child_process"),{fileURLToPath}=await import("node:url");
+  const cli=spawnSync(process.execPath,[fileURLToPath(new URL("../desktop/launcher.mjs",import.meta.url)),"verify-backup",snap.folder],{encoding:"utf8"});
+  assert.equal(cli.status,0,cli.stderr);assert.deepEqual(JSON.parse(cli.stdout).inventory,report.inventory);
+  const legacy=join(root,"legacy");await cp(snap.folder,legacy,{recursive:true});const original=JSON.parse(await readFile(manifestPath,"utf8"));const {inventory,...old}=original;await writeFile(join(legacy,"backup.json"),JSON.stringify(old));assert.equal(verifyBackup(legacy).inventory.audio,1);
+  const bad=join(root,"bad");await cp(snap.folder,bad,{recursive:true});await writeFile(join(bad,"backup.json"),JSON.stringify({...original,inventory:{...original.inventory,audio:999}}));assert.throws(()=>verifyBackup(bad),/Inventário/);assert.throws(()=>restoreBackup(dest,bad),/Inventário/);
+  await writeFile(join(bad,"backup.json"),JSON.stringify(original));await writeFile(join(bad,"plan-b.sqlite-wal"),"fictício");assert.throws(()=>verifyBackup(bad),/snapshot/);
+  await rm(join(bad,"plan-b.sqlite-wal"));await writeFile(join(bad,"plan-b.sqlite"),"corrompido");assert.throws(()=>verifyBackup(bad),/alterado/);
+  const separate=join(root,"separate");run=await start(separate);
+  const independent=await req("/api/cards",{type:"nota",title:"Outra instalação",body:"Preservar"},201);
+  await run.close();run=null;assert.throws(()=>restoreBackup(separate,snap.folder),/outra instalação/);
+  run=await start(separate);assert.equal((await req("/api/cards/"+independent.id)).body,"Preservar");await run.close();run=null;
+  restoreBackup(dest,snap.folder);run=await start(dest);
+  assert.deepEqual(await req("/api/personal-profile"),saved);assert.equal((await req("/api/voice/job?id="+fileId)).revision,reviewed.revision);assert.equal((await req("/api/cards/"+copy.id)).body,"Revisão fictícia");
+  assert.equal((await req("/api/conversationArchives/"+archive.id)).text,"Astronomia fictícia");
+  assert.equal((await req("/api/memory-links/list")).total,1);
+  const audio=await fetch(run.url+"/api/quick-capture/audio/"+fileId);assert.equal(audio.status,200);assert.deepEqual(Buffer.from(await audio.arrayBuffer()),bytes);
+  await req("/api/cards",{title:"Após backup",type:"nota",body:"Registro fictício"},201);await run.close();run=null;
+  const restored=restoreBackup(dest,snap.folder);assert.ok(restored.safety);assert.equal(verifyBackup(restored.safety).inventory.records,report.inventory.records+1);
+  assert.equal(verifyBackup(snap.folder).inventory.records,report.inventory.records);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

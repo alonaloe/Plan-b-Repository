@@ -1,10 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, cpSync, readdirSync, lstatSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, cpSync, readdirSync, lstatSync, openSync, readSync, closeSync } from "node:fs";
 import { resolve, join, dirname, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { acquireDataLock } from "./lock.mjs";
 
-const sha=path=>createHash("sha256").update(readFileSync(path)).digest("hex");
+// Bound memory use even for large voice/attachment-rich databases.
+const sha=path=>{
+  const fd=openSync(path,"r"),hash=createHash("sha256"),buffer=Buffer.allocUnsafe(1024*1024);
+  try{for(;;){const n=readSync(fd,buffer,0,buffer.length,null);if(!n)break;hash.update(buffer.subarray(0,n));}return hash.digest("hex");}finally{closeSync(fd);}
+};
 const readJson=p=>JSON.parse(readFileSync(p,"utf8"));
 const stamp=()=>new Date().toISOString().replace(/[:.]/g,"-")+"-"+randomUUID().slice(0,8);
 const dataFile=root=>join(root,"Dados","plan-b.sqlite");
@@ -25,7 +29,20 @@ function inspectDb(file){
     if(!row)throw Error("Banco sem identificação Plan-B");
     const instance=JSON.parse(row.value);
     if(typeof instance!=="string"||!instance)throw Error("Identificação do banco inválida");
-    return {instance,records:db.prepare("SELECT count(*) n FROM records").get().n,attachments:db.prepare("SELECT count(*) n FROM files").get().n};
+    const count=sql=>db.prepare(sql).get().n;
+    const table=name=>!!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name);
+    const inventory={
+      records:count("SELECT count(*) n FROM records"),
+      attachments:count("SELECT count(*) n FROM files"),
+      audio:count("SELECT count(*) n FROM files WHERE mime LIKE 'audio/%'"),
+      attachmentBytes:count("SELECT coalesce(sum(length(content)),0) n FROM files"),
+      conversations:count("SELECT count(*) n FROM records WHERE kind='conversationArchives'"),
+      voiceJobs:table("voice_jobs")?count("SELECT count(*) n FROM voice_jobs"):0,
+      reviewedVoice:table("voice_jobs")?count("SELECT count(*) n FROM voice_jobs WHERE reviewed_at IS NOT NULL"):0,
+      memoryLinks:table("memory_links")?count("SELECT count(*) n FROM memory_links"):0,
+      profile:!!db.prepare("SELECT 1 FROM meta WHERE key='personalProfileV1' AND value<>'null'").get()
+    };
+    return {instance,records:inventory.records,attachments:inventory.attachments,inventory};
   }finally{db.close();}
 }
 function backupUnlocked(root,reason="manual"){
@@ -48,12 +65,30 @@ function locked(root,purpose,fn){
 }
 export const createBackup=(root)=>locked(root,"backup",()=>backupUnlocked(root));
 
+// A backup is a standalone database, not a live WAL database. Verification is read-only.
+function checkBackup(folder){
+  folder=resolve(folder);
+  if(!lstatSync(folder).isDirectory()||lstatSync(folder).isSymbolicLink())throw Error("Pasta de backup inválida");
+  const source=join(folder,"plan-b.sqlite"),manifestPath=join(folder,"backup.json");
+  if(!regular(source)||!regular(manifestPath)||lstatSync(manifestPath).size>65536)throw Error("Arquivos de backup inválidos");
+  for(const suffix of ["-wal","-shm","-journal"])if(existsSync(source+suffix))throw Error("Backup contém arquivos de banco ativo; não é um snapshot independente");
+  const manifest=readJson(manifestPath);
+  if(manifest?.format!==1||typeof manifest.sha256!=="string"||!(/^[a-f0-9]{64}$/).test(manifest.sha256)||manifest.sha256!==sha(source))throw Error("Backup inválido ou alterado");
+  const info=inspectDb(source);
+  if(info.instance!==manifest.instance||info.records!==manifest.records||info.attachments!==manifest.attachments)throw Error("Inventário do backup divergente");
+  if(manifest.inventory!==undefined){
+    if(!manifest.inventory||Object.keys(info.inventory).some(k=>manifest.inventory[k]!==info.inventory[k]))throw Error("Inventário detalhado do backup divergente");
+  }
+  if(sha(source)!==manifest.sha256)throw Error("Backup mudou durante a verificação");
+  return {source,manifest,info};
+}
+export function verifyBackup(folder){
+  const {source,manifest,info}=checkBackup(folder);
+  return {valid:true,format:manifest.format,createdAt:manifest.createdAt,bytes:lstatSync(source).size,inventory:info.inventory};
+}
 export function restoreBackup(root,folder){
   return locked(root,"restauração",()=>{
-    const source=join(resolve(folder),"plan-b.sqlite"),manifest=readJson(join(resolve(folder),"backup.json"));
-    if(manifest.format!==1||manifest.sha256!==sha(source))throw Error("Backup inválido ou alterado");
-    const info=inspectDb(source);
-    if(info.instance!==manifest.instance)throw Error("Identificação do backup inválida");
+    const {source,manifest,info}=checkBackup(folder);
     const file=dataFile(root);
     let safety;
     if(existsSync(file)){
@@ -100,7 +135,7 @@ export function makeManifest(root){
   if(files.some(p=>!allowedPath(p)))throw Error("Nome de arquivo inválido no pacote");
   const entries=Object.fromEntries(files.map(p=>[p,sha(join(root,p))]));
   const id=createHash("sha256").update(JSON.stringify(entries)).digest("hex");
-  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.55",files:entries};
+  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.56",files:entries};
   writeFileSync(join(root,"package-manifest.json"),JSON.stringify(manifest,null,2));return manifest;
 }
 export function verifyPackage(root){

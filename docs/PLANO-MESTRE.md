@@ -172,3 +172,6 @@ Central Desktop exibe contadores privados da fila de voz, pendências de revisã
 
 ### Alpha 55 — Perfil pessoal portátil
 Perfil opcional em backup local, validação de integridade e consentimento, preservação do perfil existente, revisão do perfil de backup sem importar novamente registros. Ver PROFILE-PORTABLE-001.md.
+
+### Alpha 56 — Backup físico verificável
+Launcher opção 13 verifica snapshot sem restaurar, com inventário de registros, anexos, áudio, voz, conversas, perfil e rede. Teste ponta a ponta de restauração e cópia de segurança anterior; ver BACKUP-VERIFY-001.md.

@@ -265,3 +265,6 @@ Relatório por conta e moeda, saldos cadastrados com datas distintas, entradas/s
 
 ### Alpha 86 — Planejamento geográfico e comparação veicular locais
 Locais cadastrados com coordenadas, distância geodésica, seleção ordenada ou vizinho mais próximo, retorno opcional. Veículos/anúncios selecionados com odômetro normalizado e valores associados por moeda/tipo/status. Ver GEO-VEH-PLAN-001.md.
+
+### Alpha 87 — Importação de agenda offline
+Arquivo ICS, subconjunto UTC/dia inteiro, prévia sem gravação, UID deduplicado, conflito e seleção atômica. Não altera agenda externa. Ver CALENDAR-FILE-001.md.

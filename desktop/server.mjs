@@ -11,7 +11,7 @@ import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
 import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport} from "./mamon-bridge.mjs";
-import { createGoogleCalendar } from "./google-calendar.mjs";
+import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.86";
+const VERSION = "2.1-desktop-alpha.87";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -1014,6 +1014,33 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="read"){requireOnline();return json(res,await alpaca.read());}
         if(parts[2]==="disconnect"){alpaca.clear();return json(res,alpaca.status());}
         fail(404,"Somente leitura de conta e posições Paper disponível");
+      }
+      if(kind==="calendar-file"){
+        if(parts.length!==3||q.size||method!=="POST"||!["preview","import"].includes(parts[2]))fail(405,"Operação de calendário inválida");
+        const b=await jsonBody(req),commit=parts[2]==="import";
+        if(!plain(b)||Object.keys(b).sort().join(",")!==(commit?"confirmed,digest,raw,selected,spaceId":"raw,spaceId")||!Number.isSafeInteger(b.spaceId)||b.spaceId<1)fail(400,"Escolha arquivo e mapa");
+        const space=s.requireRecord("spaces",b.spaceId),parsed=parseCalendarFile(b.raw);
+        const review=()=>{
+          const prior=new Map(s.list("cards").filter(c=>c.data?.calendarFile?.key).map(c=>[c.data.calendarFile.key,c]));
+          const seen=new Set(),items=parsed.events.map(e=>{
+            const old=prior.get(e.key),fingerprint=createHash("sha256").update(JSON.stringify(e)).digest("hex");
+            const state=seen.has(e.key)?"repeated":old?(old.data.calendarFile.fingerprint===fingerprint?"existing":"conflict"):"new";seen.add(e.key);
+            return {...e,state,fingerprint};
+          });
+          // Repeated UID with differing data is ambiguous: block every occurrence.
+          const counts=new Map();for(const e of items)counts.set(e.key,(counts.get(e.key)??0)+1);
+          for(const e of items)if(counts.get(e.key)>1)e.state="repeated";
+          const digest=createHash("sha256").update(JSON.stringify([space.id,items])).digest("hex");
+          return {items,digest,total:parsed.total,skipped:parsed.skipped,unsupported:parsed.unsupported};
+        };
+        if(!commit)return json(res,review());
+        if(b.confirmed!==true||typeof b.digest!=="string"||!Array.isArray(b.selected)||!b.selected.length||b.selected.length>1000||new Set(b.selected).size!==b.selected.length||b.selected.some(k=>typeof k!=="string"))fail(400,"Selecione e confirme os eventos");
+        const result=s.transaction(()=>{
+          const p=review();if(p.digest!==b.digest)fail(409,"Prévia alterada; revise novamente");
+          const choose=b.selected.map(key=>p.items.find(e=>e.key===key&&e.state==="new")??fail(409,"Evento duplicado, alterado ou não selecionável"));
+          for(const e of choose)s.add("cards",{spaceId:space.id,type:"evento",title:e.title,body:[e.location?"Local: "+e.location:"","Início: "+e.start,"Fim: "+e.end+(e.allDay?" (exclusivo)":""),"Importado de calendário local. Não sincroniza com a origem."].filter(Boolean).join("\n"),dueAt:e.allDay?null:new Date(e.start).toISOString(),data:{calendarFile:{key:e.key,fingerprint:e.fingerprint,start:e.start,end:e.end,allDay:e.allDay}}});
+          return {created:choose.length};
+        });return json(res,result,201);
       }
       if(kind==="google-calendar"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");

@@ -282,6 +282,50 @@ export function resolveSemanticHistories(store,refs){
  });
 }
 
+// Compare bounded archive samples locally; no writes, no automatic selection, no profile.
+export async function discoverSemanticHistories(store,body,embed,signal){
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["model","historyRefs","page","confirmed","localOnlyConfirmed"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true)fail(400,"Confirme a comparação local de consultas arquivadas");
+ const page=body.page??1,limit=30;
+ if(!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Página inválida");
+ const selected=resolveSemanticHistories(store,body.historyRefs);
+ const ids=selected.map(v=>v.id),where="kind='conversationArchives' AND json_extract(data,'$.source')=? AND id NOT IN ("+ids.map(()=>"?").join(",")+")";
+ const scope=()=>{
+  const total=store.db.prepare("SELECT count(*) AS n FROM records WHERE "+where).get(semanticArchiveSource,...ids).n;
+  const rows=store.db.prepare("SELECT id FROM records WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?").all(semanticArchiveSource,...ids,limit,(page-1)*limit);
+  return {total,rows:rows.map(r=>semanticHistoryPreview(store,r.id))};
+ };
+ const snapshot=scope(),coverage={page,total:snapshot.total,scanned:snapshot.rows.length,hasMore:page<1000&&page*limit<snapshot.total};
+ if(!snapshot.rows.length)return {...coverage,items:[]};
+ const sample=v=>{
+  // Title plus two small, surrogate-safe samples from the reviewed preview.
+  const chars=Array.from(v.text);
+  return [v.title,chars.slice(0,300).join(""),chars.length>300?chars.slice(Math.max(300,chars.length-300)).join(""):""].filter(Boolean).join("\n");
+ };
+ const inputs=[...selected,...snapshot.rows].map(sample),vectors=[];
+ for(let i=0;i<inputs.length;i+=6){
+  if(signal?.aborted)throw signal.reason;
+  const batch=inputs.slice(i,i+6),out=await embed(body.model,batch,signal);
+  if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
+  for(const v of out){
+   if(!Array.isArray(v)||v.length<2||v.length>4096||v.some(x=>typeof x!=="number"||!Number.isFinite(x)))fail(503,"Vetor inválido do modelo local");
+   const mag=Math.hypot(...v);if(!Number.isFinite(mag)||mag<=1e-12||vectors.length&&vectors[0].length!==v.length)fail(503,"Modelo retornou vetor inconsistente");
+   vectors.push(v.map(x=>x/mag));
+  }
+ }
+ if(signal?.aborted)throw signal.reason;
+ resolveSemanticHistories(store,body.historyRefs);
+ const fresh=scope();
+ if(fresh.total!==snapshot.total||JSON.stringify(fresh.rows.map(r=>[r.id,r.digest]))!==JSON.stringify(snapshot.rows.map(r=>[r.id,r.digest])))fail(409,"Histórico alterado durante a comparação; tente novamente");
+ const seeds=vectors.slice(0,selected.length);
+ const items=snapshot.rows.map((r,i)=>{
+  const vector=vectors[selected.length+i];
+  const scores=seeds.map(v=>Math.max(-1,Math.min(1,v.reduce((sum,x,k)=>sum+x*vector[k],0))));
+  const score=Math.max(...scores),match=scores.indexOf(score);
+  return {id:r.id,title:r.title,digest:r.digest,score,relatedTo:selected[match].id};
+ }).sort((a,b)=>b.score-a.score||b.id-a.id).slice(0,10);
+ return {...coverage,items};
+}
+
 // Only completed server-generated answers may be archived; unsaved answers stay in bounded volatile memory.
 export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=600000,maxTickets=16}={}){
  const pending=new Map();

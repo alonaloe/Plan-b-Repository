@@ -1,7 +1,7 @@
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.59";
+const VERSION = "2.1-desktop-alpha.60";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -773,6 +773,19 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).length!==1)fail(400,"Selecione uma consulta arquivada");
           return json(res,semanticHistoryPreview(s,b.id));
+        }
+        if(parts[2]==="semantic-history-related"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||!modelName(b.model)||b.confirmed!==true||b.localOnlyConfirmed!==true)fail(400,"Confirme o modelo de embeddings local");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+          if(typeof ollama.embed!=="function")fail(503,"Modelo de embeddings indisponível");
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const result=await discoverSemanticHistories(s,b,(m,i,signal)=>ollama.embed(m,i,signal),controller.signal);
+            if(controller.signal.aborted||res.destroyed)return;
+            return json(res,result);
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="semantic-continue"&&method==="POST"){
           const b=await jsonBody(req);

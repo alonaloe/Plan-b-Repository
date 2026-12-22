@@ -244,3 +244,6 @@ Seleção de até 20 arquivos originais por página, confirmação explícita, v
 
 ### Alpha 79 — Pendências do Autopilot no telefone
 Leitura paginada na ponte privada autenticada, permissão explícita independente, sem digest nem corpo do registro, sem cache dos resultados. Revogação no PC. Ver MOBILE-PILOT-001.md.
+
+### Alpha 80 — Prioridades pessoais do Autopilot
+Sete condições configuráveis e janela de 1–30 dias. Persistência SQLite, digest da configuração, conflitos detectados; consulta Desktop e telefone e relatórios futuros seguem as regras. Ver PILOT-RULES-001.md.

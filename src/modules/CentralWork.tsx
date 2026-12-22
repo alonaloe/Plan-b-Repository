@@ -104,6 +104,28 @@ export default function CentralWork(){
 type AlertItem={key:string;digest:string;kind:string;id:number;condition:string;title:string;when:string|null;snoozedUntil:string|null};
 type AlertPage={total:number;snoozed:number;items:AlertItem[];nextOffset:number|null};
 const alertLabels:Record<string,string>={overdue:"Obrigação atrasada",dueSoon:"Obrigação próxima",pendingTransactions:"Movimento pendente",unpaidWork:"Trabalho a receber",vehiclesExpired:"Prazo de veículo vencido",vehiclesDueSoon:"Prazo de veículo próximo",expiredRates:"Taxa desatualizada"};
+type PilotRules={rules:{days:number;enabled:Record<string,boolean>};digest:string};
+function AutopilotRules({onSaved,blocked}:{onSaved:()=>Promise<void>;blocked:boolean}){
+ const [value,setValue]=useState<PilotRules|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null);
+ useEffect(()=>()=>op.current?.abort(),[]);
+ async function run(save:boolean){
+  if(op.current||blocked||save&&!value)return;
+  if(save&&!window.confirm("Aplicar prioridades do Autopilot? Os dados originais permanecem intactos."))return;
+  const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{const v=await localRequest<PilotRules>("/api/autopilot/rules",c.signal,save?{...value,confirmed:true}:undefined);if(!c.signal.aborted){setValue(v);if(save){setNotice("Prioridades salvas.");await onSaved();}}}
+  catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Prioridades indisponíveis");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ return <details className="panel" style={{padding:8}}><summary>Configurar prioridades</summary>
+  <p className="small muted">As condições desmarcadas não aparecem nos alertas atuais, nem nos próximos relatórios programados. Relatórios anteriores não são recalculados.</p>
+  <button className="btn" disabled={busy||blocked} onClick={()=>void run(false)}>Carregar prioridades</button>
+  {value&&<><label>Antecedência em dias (1–30)<input className="input" type="number" min={1} max={30} value={value.rules.days} disabled={busy} onChange={e=>setValue({...value,rules:{...value.rules,days:Number(e.target.value)}})}/></label>
+   {Object.entries(value.rules.enabled).map(([key,enabled])=><label key={key} style={{display:"block"}}><input type="checkbox" checked={enabled} disabled={busy} onChange={e=>setValue({...value,rules:{...value.rules,enabled:{...value.rules.enabled,[key]:e.target.checked}}})}/> {alertLabels[key]||key}</label>)}
+   <button className="btn btn-accent" disabled={busy||blocked||!Number.isInteger(value.rules.days)||value.rules.days<1||value.rules.days>30} onClick={()=>void run(true)}>Salvar prioridades</button></>}
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+ </details>;
+}
 function AutopilotAlerts(){
  const [page,setPage]=useState<AlertPage|null>(null),[offset,setOffset]=useState(0),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const op=useRef<AbortController|null>(null);
@@ -124,6 +146,7 @@ function AutopilotAlerts(){
  return <details className="panel" style={{padding:8}}>
   <summary>Pendências do Autopilot</summary>
   <p className="small muted">Consulta atual dos dados locais, mesmo com o monitoramento desligado. Adiar um alerta não paga, conclui nem modifica o registro; mudanças no registro reativam sua revisão.</p>
+  <AutopilotRules blocked={busy} onSaved={async()=>{setPage(null);await run(signal=>load(signal,0,show));}}/>
   <button className="btn" disabled={busy} onClick={()=>void run(signal=>load(signal,0,show))}>Atualizar pendências</button>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {page&&<><p className="small" role="status">{page.total-page.snoozed} ativos · {page.snoozed} adiados</p>

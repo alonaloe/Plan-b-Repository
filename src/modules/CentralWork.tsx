@@ -84,6 +84,7 @@ export default function CentralWork(){
      <p className="small muted">Pausar a fila de voz não interrompe o áudio em andamento. A transcrição continua no servidor local mesmo ao mudar de tela.</p>
     </div>
     <div><strong>Fila de indexação da memória</strong>{iq?<><p className="small muted">{iq.model} · {iq.sourceCount} consultas · páginas {iq.startPage}–{iq.endPage}</p><progress aria-label="Progresso da indexação" style={{width:"100%"}} value={iq.done} max={iq.total}/><p className="small" role="status">{iq.done}/{iq.total} páginas processadas · {iq.computed} vetores calculados · {iq.reused} reutilizados</p><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={!iq.pending||running||indexRunning||voiceBusy||status.historyIndexEnabled||status.historyIndexActive} onClick={()=>void runIndex("start")}><Play size={15}/> Retomar indexação</button>{status.historyIndexEnabled&&<button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>void runIndex("pause")}><Pause size={15}/> Pausar indexação</button>}<button className="btn" disabled={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled} onClick={()=>void runIndex("clear")}>Descartar fila</button></div><p role="status" className="small">{status.historyIndexEnabled?(status.historyIndexActive?"Processando lote":"Habilitada · aguardando execução"):status.historyIndexActive?"Pausando lote":iq.pending?"Pausada":"Concluída"}{status.historyIndexDeferred?" · "+status.historyIndexDeferred:""}</p><p className="small muted">A execução continua ao mudar de tela enquanto o servidor local estiver aberto. Após reiniciar o servidor, autorize a retomada. A contagem de páginas não garante permanência no cache limitado.</p></>:<p className="small muted">Crie uma fila em Memória pessoal, na pesquisa por significado das consultas arquivadas.</p>}</div>
+    <HistoryCoverage unavailable={running||indexRunning||voiceBusy||status.localAiBusy} hasQueue={!!iq} onQueued={()=>void refresh()}/>
     <div><strong>Fila de triagem</strong>{q?<><p className="small muted">{q.model} · {q.total} registros</p><progress aria-label="Progresso da fila" style={{width:"100%"}} value={q.total-q.pending} max={q.total}/><p className="small" role="status">{q.pending} pendentes · {q.done} concluídos · {q.error} falhas · {q.stale} ignorados por alteração</p><p className="small muted">{q.reviewable} sugestões atuais para revisar · {q.outdated} fontes desatualizadas (podem estar entre os estados acima)</p></>:<p className="muted small">Nenhuma fila salva. Crie uma no Hub de informações.</p>}</div>
    </>}
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
@@ -93,6 +94,50 @@ export default function CentralWork(){
    </div>
    <p className="small muted">A triagem é manual; sair desta tela durante a triagem solicita sua interrupção. A indexação autorizada em segundo plano continua enquanto o servidor estiver aberto.</p>
   </div>
+ </section>;
+}
+
+type CoverageItem={id:number;title:string;digest:string;total:number;indexed:number;reusable:number;missing:number;maxPage:number;nextPage:number|null;pageCount:number;truncated:boolean};
+type CoverageResult={totalSources:number;items:CoverageItem[];nextBefore:number|null;capacity:number;cacheCount:number};
+function HistoryCoverage({unavailable,hasQueue,onQueued}:{unavailable:boolean;hasQueue:boolean;onQueued:()=>void}){
+ const [models,setModels]=useState<{name:string}[]>([]),[model,setModel]=useState(""),[result,setResult]=useState<CoverageResult|null>(null),[cursors,setCursors]=useState<(number|null)[]>([null]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null),mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;op.current?.abort();};},[]);
+ async function run(fn:(signal:AbortSignal)=>Promise<void>){
+  if(op.current||unavailable)return;const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{await fn(c.signal);}catch(e){if(mounted.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"Consulta local indisponível");}
+  finally{if(op.current===c){op.current=null;if(mounted.current)setBusy(false);}}
+ }
+ function loadModels(){void run(async signal=>{const r=await localRequest<{models:{name:string}[]}>("/api/local-ai/models",signal);if(signal.aborted)return;setModels(r.models);setModel(r.models[0]?.name??"");setResult(null);setCursors([null]);if(!r.models.length)setNotice("Nenhum modelo local disponível.");});}
+ function loadCoverage(stack:(number|null)[]){
+  if(!model)return;
+  void run(async signal=>{setResult(null);const r=await localRequest<CoverageResult>("/api/local-ai/semantic-history-coverage",signal,{model,before:stack.at(-1)??null,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted){setCursors(stack);setResult(r);}});
+ }
+ function queue(item:CoverageItem){
+  if(hasQueue||item.nextPage===null||!item.pageCount||!model)return;
+  if(!window.confirm("Criar uma fila local para "+item.title+", páginas "+item.nextPage+"–"+(item.nextPage+item.pageCount-1)+"? Nenhum texto será enviado à nuvem. A execução requer Retomar indexação."))return;
+  void run(async signal=>{await localRequest("/api/history-index-queue/create",signal,{model,historyRefs:[{id:item.id,digest:item.digest}],page:item.nextPage,pageCount:item.pageCount,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted){setNotice("Fila criada. Use Retomar indexação acima.");setResult(null);onQueued();}});
+ }
+ const disabled=busy||unavailable;
+ const pageTotal=result?.items.reduce((n,r)=>n+r.total,0)??0,pageIndexed=result?.items.reduce((n,r)=>n+r.indexed,0)??0;
+ return <section style={{borderTop:"1px solid var(--border)",paddingTop:10,display:"grid",gap:6}}>
+  <strong>Cobertura da memória histórica</strong>
+  <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede o índice atual de consultas arquivadas do Núcleo, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
+  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled} onClick={loadModels}>Carregar modelos locais</button>{models.length>0&&<select aria-label="Modelo de embeddings para cobertura" className="input" disabled={disabled} value={model} onChange={e=>{setModel(e.target.value);setResult(null);setCursors([null]);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}<button className="btn" disabled={disabled||!model} onClick={()=>loadCoverage([null])}>Ver cobertura local</button></div>
+  {busy&&<p role="status" className="small">Consultando…</p>}{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {result&&<>
+   <p className="small">{result.totalSources} consultas no total · cache {result.cacheCount}/{result.capacity} vetores (compartilhado)</p>
+   {pageTotal>0&&<progress aria-label="Cobertura dos arquivos desta página" style={{width:"100%"}} value={pageIndexed} max={pageTotal}/>}
+   <p className="small" role="status">Nesta página: {pageIndexed}/{pageTotal} trechos registrados · {result.items.length} consultas · página {cursors.length}. Atualize após processar ou excluir fontes.</p>
+   {result.items.map(item=><article key={item.id} className="panel" style={{padding:8}}>
+    <strong>{item.title}</strong>
+    <p className="small muted">{item.indexed}/{item.total} registrados · {item.reusable} vetores antigos reutilizáveis · {item.missing} sem vetor{item.truncated?" · cobertura limitada a 1.000 páginas":""}</p>
+    {item.total>0&&<progress aria-label={"Cobertura de "+item.title} style={{width:"100%"}} value={item.indexed} max={item.total}/>}
+    {item.nextPage!==null?<><p className="small">Próximo lote pendente: páginas {item.nextPage}–{item.nextPage+item.pageCount-1} de {item.maxPage}</p><button className="btn" disabled={disabled||hasQueue} onClick={()=>queue(item)}>Criar fila deste lote</button></>:<p className="small muted">{item.total?"Todos os trechos desta fonte estão registrados nesta consulta.":"Nenhum trecho não vazio."}</p>}
+   </article>)}
+   {hasQueue&&<p className="small muted">Conclua ou descarte a fila atual antes de criar outra.</p>}
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled||cursors.length===1} onClick={()=>loadCoverage(cursors.slice(0,-1))}>Anterior</button><button className="btn" disabled={disabled} onClick={()=>loadCoverage(cursors)}>Atualizar página</button><button className="btn" disabled={disabled||result.nextBefore===null} onClick={()=>loadCoverage([...cursors,result.nextBefore])}>Próxima</button></div>
+  </>}
  </section>;
 }
 

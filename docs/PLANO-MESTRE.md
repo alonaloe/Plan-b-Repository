@@ -214,3 +214,6 @@ A fila selecionada e autorizada roda no servidor local sem depender da tela, com
 
 ### Alpha 69 — Pesquisa global no índice histórico
 Ranking dos trechos registrados para o modelo local, entre diferentes arquivos e páginas, com seleção de até quatro trechos verificáveis para nova consulta. Repreparar páginas antigas registra vetores válidos sem recalculá-los. Ver HISTORY-INDEX-GLOBAL-001.md.
+
+### Alpha 70 — Cobertura do índice histórico na Central
+Consulta somente local e paginada, por modelo e fonte, distingue registros pesquisáveis, vetores antigos reutilizáveis e ausências; prepara a próxima faixa contígua pendente de até 32 páginas mediante confirmação, aproveitando a fila durável existente. A execução continua exigindo retomada explícita. Ver HISTORY-INDEX-COVERAGE-001.md.

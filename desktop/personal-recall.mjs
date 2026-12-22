@@ -419,6 +419,40 @@ export async function searchIndexedHistory(store,b,embed,signal,cacheOptions){
  return {indexed,scanned,sourceCount:sources.size,skipped:indexed-scanned,items:best};
 }
 
+// Read-only coverage of a bounded page of archives for the exact local model.
+// Count usable registered vectors separately from reusable legacy cache entries.
+export async function historyIndexCoverage(store,b,signal,cacheOptions){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="before,confirmed,localOnlyConfirmed,model"||b.confirmed!==true||b.localOnlyConfirmed!==true||!(b.before===null||Number.isSafeInteger(b.before)&&b.before>0))fail(400,"Confirme a consulta local de cobertura");
+ if(!cacheOptions?.cache||typeof cacheOptions.identity!=="function")fail(503,"Índice local indisponível");
+ const identity=await cacheOptions.identity(b.model,signal);
+ if(signal?.aborted)throw signal.reason;
+ if(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(503,"Identidade do modelo inválida");
+ const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,b.before,b.before);
+ const totalSources=store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text'").get(semanticArchiveSource).n;
+ const registered=new Map(cacheOptions.cache.historyRows(b.model,identity).map(r=>[r.key,r]));
+ const items=[];
+ for(const {id} of rows.slice(0,10)){
+  const record=store.get("conversationArchives",id),digest=hash(JSON.stringify([record.title,record.source,record.text]));
+  const count=historyCount(record.text.length),maxPage=Math.min(1000,Math.ceil(count/historyPageSize));
+  let total=0,indexed=0,reusable=0,missing=0,nextPage=null,pageCount=0,previousPending=null;
+  for(let page=1;page<=maxPage;page++){
+   let pending=false;
+   for(let index=(page-1)*historyPageSize;index<Math.min(page*historyPageSize,count);index++){
+    const p={id,digest,index,...historyWindow(record.text,index)};
+    if(!p.text.trim())continue;
+    total++;
+    const key=historyCacheKey(b.model,identity,p),vector=cacheOptions.cache.read(key);
+    const entry=registered.get(key);
+    if(vector&&entry?.id===id&&entry.digest===digest&&entry.idx===index)indexed++;
+    else{pending=true;if(vector)reusable++;else missing++;}
+   }
+   if(pending){if(nextPage===null){nextPage=page;pageCount=1;}else if(previousPending===page-1&&page===nextPage+pageCount&&pageCount<32)pageCount++;previousPending=page;}
+  }
+  items.push({id,title:record.title,digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,truncated:Math.ceil(count/historyPageSize)>1000});
+ }
+ return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cacheLimit,cacheCount:cacheOptions.cache.status().count};
+}
+
 // Durable cursor for owner-selected historical indexing. No text, query, or vector in queue metadata.
 export function createHistoryIndexQueue(store){
  const key="historyIndexQueueV1",read=()=>store.meta(key)??null,write=q=>store.setMeta(key,q);

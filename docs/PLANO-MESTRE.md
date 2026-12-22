@@ -289,3 +289,6 @@ Após pareamento, guardar documento no aparelho mesmo com PC indisponível, envi
 
 ### Alpha 94 — Visão de imagens recebidas
 Modelo multimodal Ollama local analisa exclusivamente a imagem original selecionada; resposta consultiva e editável, incorporação explícita e protegida contra concorrência. Ver DOCUMENT-VISION-001.md.
+
+### Alpha 95 — Leitura local de PDFs
+Extração de texto por páginas, motor Poppler instalado, prévia e incorporação explícita por página ao arquivo pesquisável. Sem OCR ou envio externo. Ver DOCUMENT-PDF-001.md.

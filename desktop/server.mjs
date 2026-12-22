@@ -1,3 +1,4 @@
+import {createPdfTextEngine} from "./document-text.mjs";
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
@@ -21,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.94";
+const VERSION = "2.1-desktop-alpha.95";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -505,7 +506,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,pdfTextEngine=createPdfTextEngine()}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -516,6 +517,18 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   let origin;
   let aiRunning=false,backupWorker=null;
   const documentVisionTickets=new Map();
+  const documentPdfTickets=new Map();
+  function documentPdfInput(cardId,fileId){
+    if(!Number.isSafeInteger(cardId)||cardId<1||!Number.isSafeInteger(fileId)||fileId<1)fail(400,"Selecione um PDF do Hub");
+    const card=s.get("cards",cardId),doc=card?.data?.captureDocument;
+    const file=s.db.prepare("SELECT * FROM files WHERE id=? AND card_id=?").get(fileId,cardId);
+    if(!doc||!file||file.mime!=="application/pdf"||doc.mime!==file.mime||file.content.length>5*1024*1024)fail(404,"PDF original não encontrado");
+    const bytes=Buffer.from(file.content),hash=createHash("sha256").update(bytes).digest("hex");
+    if(hash!==doc.fileDigest)fail(409,"PDF original alterado");
+    return {card,file,bytes,hash};
+  }
+  function prunePdfTickets(){const now=Date.now();for(const [id,t] of documentPdfTickets)if(t.until<=now)documentPdfTickets.delete(id);while(documentPdfTickets.size>=8)documentPdfTickets.delete(documentPdfTickets.keys().next().value);}
+
   function documentVisionInput(cardId,fileId){
     if(!Number.isSafeInteger(cardId)||cardId<1||!Number.isSafeInteger(fileId)||fileId<1)fail(400,"Selecione uma imagem do Hub");
     const card=s.get("cards",cardId),doc=card?.data?.captureDocument;
@@ -1031,6 +1044,41 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");
+      }
+      if(kind==="document-pdf"){
+        if(parts.length!==3||q.size)fail(405,"Operação PDF inválida");
+        if(parts[2]==="status"&&method==="GET")return json(res,pdfTextEngine.status());
+        if(method!=="POST")fail(405,"Operação PDF inválida");
+        const b=await jsonBody(req);if(!plain(b))fail(400,"Pedido inválido");
+        if(parts[2]==="preview"){
+          if(Object.keys(b).sort().join(",")!=="cardId,confirmed,fileId,first,last"||b.confirmed!==true||!Number.isSafeInteger(b.first)||!Number.isSafeInteger(b.last)||b.first<1||b.last<b.first||b.last-b.first>=50||b.last>100000)fail(400,"Confirme intervalo de até 50 páginas");
+          const input=documentPdfInput(b.cardId,b.fileId);
+          if(aiRunning||voice.isRunning())fail(409,"Já existe operação de processamento local");
+          aiRunning=true;const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const pages=await pdfTextEngine.extract({bytes:input.bytes,first:b.first,last:b.last,signal:controller.signal});
+            if(controller.signal.aborted||res.destroyed)return;
+            if(documentPdfInput(b.cardId,b.fileId).hash!==input.hash)fail(409,"PDF original mudou");
+            if(!Array.isArray(pages)||!pages.length||pages.length>b.last-b.first+1||pages.some((p,i)=>!plain(p)||p.page!==b.first+i||typeof p.text!=="string"||!p.text.isWellFormed())||Buffer.byteLength(JSON.stringify(pages))>1024*1024)fail(503,"Resultado PDF inválido");
+            prunePdfTickets();const ticket=randomUUID();
+            documentPdfTickets.set(ticket,{cardId:b.cardId,fileId:b.fileId,hash:input.hash,pages,until:Date.now()+10*60000});
+            return json(res,{ticket,pages,first:b.first,last:pages.at(-1).page,requestedLast:b.last,empty:pages.filter(p=>!p.text.trim()).length});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
+        if(parts[2]==="save"){
+          if(Object.keys(b).sort().join(",")!=="confirmed,selected,ticket"||b.confirmed!==true||typeof b.ticket!=="string"||!Array.isArray(b.selected)||!b.selected.length||b.selected.length>50||new Set(b.selected).size!==b.selected.length||b.selected.some(p=>!Number.isSafeInteger(p)))fail(400,"Confirme páginas selecionadas");
+          const t=documentPdfTickets.get(b.ticket);if(!t||t.until<=Date.now())fail(409,"Prévia vencida; extraia novamente");
+          const input=documentPdfInput(t.cardId,t.fileId);if(input.hash!==t.hash)fail(409,"PDF original mudou");
+          const pages=t.pages.filter(p=>b.selected.includes(p.page)&&p.text.trim());
+          if(pages.length!==b.selected.length)fail(400,"Escolha somente páginas com texto da prévia");
+          const result=s.transaction(()=>{let imported=0,duplicates=0;
+            for(const p of pages){
+              const r=s.importConversation({title:(input.file.name+" · página "+p.page).slice(0,200),source:"PDF local · texto extraído",text:"PDF SHA-256: "+t.hash+"\nPágina "+p.page+" (extração local, confira o original):\n"+p.text});
+              if(r.duplicate)duplicates++;else imported++;
+            }return {imported,duplicates};
+          });documentPdfTickets.delete(b.ticket);return json(res,result,201);
+        }
+        fail(404,"Operação PDF inválida");
       }
       if(kind==="document-vision"){
         if(method!=="POST"||parts.length!==3||q.size)fail(405,"Operação de visão inválida");

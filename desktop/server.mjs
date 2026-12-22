@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.100";
+const VERSION = "2.1-desktop-alpha.101";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -1516,8 +1516,14 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="screen-ocr-status"&&method==="GET")return json(res,{captureAvailable:process.platform==="win32",ocrAvailable:documentOcrEngine.status().available,languages:OCR_LANGUAGES});
         if(parts[2]==="screen-ocr"&&method==="POST"){
           const b=await jsonBody(req);
-          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,image,language,localOnlyConfirmed"||b.confirmed!==true||b.localOnlyConfirmed!==true||!OCR_LANGUAGES.includes(b.language))fail(400,"Confirme o OCR exclusivamente local");
+          if(!plain(b)||!["confirmed,image,language,localOnlyConfirmed","confirmed,image,language,localOnlyConfirmed,region"].includes(Object.keys(b).sort().join(","))||b.confirmed!==true||b.localOnlyConfirmed!==true||!OCR_LANGUAGES.includes(b.language))fail(400,"Confirme o OCR exclusivamente local");
           let image;try{image=validateScreenCapture(b.image);}catch{fail(400,"Imagem de tela inválida");}
+          let region=null;
+          if(Object.hasOwn(b,"region")){
+            const r=b.region;
+            if(!plain(r)||Object.keys(r).sort().join(",")!=="height,sourceHeight,sourceWidth,width,x,y"||![r.x,r.y,r.width,r.height,r.sourceWidth,r.sourceHeight].every(Number.isSafeInteger)||r.x<0||r.y<0||r.width!==image.width||r.height!==image.height||r.sourceWidth<1||r.sourceHeight<1||Math.max(r.sourceWidth,r.sourceHeight)>1920||r.x+r.width>r.sourceWidth||r.y+r.height>r.sourceHeight)fail(400,"Região da captura inválida");
+            region={x:r.x,y:r.y,width:r.width,height:r.height,sourceWidth:r.sourceWidth,sourceHeight:r.sourceHeight};
+          }
           const bytes=Buffer.from(image.png,"base64");
           if(!bytes.length||bytes.length>5*1024*1024)fail(413,"Captura excede 5 MiB; tente outra tela");
           if(bytes.toString("base64")!==image.png)fail(400,"Codificação de imagem inválida");
@@ -1532,15 +1538,15 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             const time=Date.now();for(const [id,t] of screenOcrTickets)if(t.until<=time)screenOcrTickets.delete(id);
             while(screenOcrTickets.size>=16)screenOcrTickets.delete(screenOcrTickets.keys().next().value);
             const ticket=randomUUID();
-            screenOcrTickets.set(ticket,{language:b.language,hash:createHash("sha256").update(bytes).digest("hex"),until:time+10*60000});
-            return json(res,{ticket,text,language:b.language});
+            screenOcrTickets.set(ticket,{language:b.language,hash:createHash("sha256").update(bytes).digest("hex"),region,until:time+10*60000});
+            return json(res,{ticket,text,language:b.language,...(region?{region}:{})});
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="screen-ocr-save"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,text,ticket,title"||b.confirmed!==true||typeof b.ticket!=="string"||typeof b.title!=="string"||!b.title.trim()||b.title.length>200||!b.title.isWellFormed()||typeof b.text!=="string"||!b.text.trim()||!b.text.isWellFormed()||Buffer.byteLength(b.text)>128*1024)fail(400,"Confirme título e texto revisado");
           const t=screenOcrTickets.get(b.ticket);if(!t||t.until<=Date.now())fail(409,"Prévia vencida; extraia novamente");
-          const r=s.transaction(()=>s.importConversation({title:b.title.trim(),source:"AutoControl · OCR revisado",text:"Imagem de tela SHA-256: "+t.hash+" (imagem não armazenada)\nOCR local "+t.language+" · texto revisado pelo proprietário, não verificado:\n"+b.text.trim()}));
+          const r=s.transaction(()=>s.importConversation({title:b.title.trim(),source:"AutoControl · OCR revisado",text:"Imagem "+(t.region?"de região":"de tela")+" SHA-256: "+t.hash+" (imagem não armazenada)\n"+(t.region?"Região indicada pelo cliente: x="+t.region.x+", y="+t.region.y+", "+t.region.width+"×"+t.region.height+" px, captura "+t.region.sourceWidth+"×"+t.region.sourceHeight+" px (origem não verificada).\n":"")+"OCR local "+t.language+" · texto revisado pelo proprietário, não verificado:\n"+b.text.trim()}));
           screenOcrTickets.delete(b.ticket);return json(res,{id:r.id,duplicate:r.duplicate},r.duplicate?200:201);
         }
         if(parts[2]==="screen-ocr-discard"&&method==="POST"){

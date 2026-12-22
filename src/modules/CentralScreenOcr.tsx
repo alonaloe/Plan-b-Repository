@@ -1,17 +1,32 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type PointerEvent} from "react";
+import {imagePoint,regionFromPoints,validRegion,type ScreenRegion,type Point} from "./screen-region";
 import {ScanText} from "lucide-react";
 import {useApp} from "../store";
 
 type Capture={width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 type Status={captureAvailable:boolean;ocrAvailable:boolean;languages:string[]};
-type Preview={ticket:string;text:string;language:string};
+type Preview={ticket:string;text:string;language:string;region?:ScreenRegion};
 async function request<T>(action:string,signal:AbortSignal,body?:unknown):Promise<T>{
  const r=await fetch("/api/autocontrol/"+action,{method:body===undefined?"GET":"POST",credentials:"same-origin",headers:body===undefined?undefined:{"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal});
  const data=await r.json();if(!r.ok)throw Error(data.error||"AutoControl indisponível");return data as T;
 }
 export default function CentralScreenOcr(){
  const {bump}=useApp(),[status,setStatus]=useState<Status|null>(null),[image,setImage]=useState<Capture|null>(null),[preview,setPreview]=useState<Preview|null>(null),[text,setText]=useState(""),[title,setTitle]=useState(""),[language,setLanguage]=useState("por+eng"),[busy,setBusy]=useState(""),[note,setNote]=useState("");
- const op=useRef<AbortController|null>(null),live=useRef(false);
+ const op=useRef<AbortController|null>(null),live=useRef(false),imgRef=useRef<HTMLImageElement|null>(null),drag=useRef<{id:number;start:Point}|null>(null);
+ const [region,setRegion]=useState<ScreenRegion|null>(null),[selecting,setSelecting]=useState(false);
+ function invalidatePreview(){void discard(preview);setPreview(null);setText("");setTitle("");}
+ function chooseRegion(r:ScreenRegion|null){invalidatePreview();setRegion(r);}
+ function selectMode(){if(!image)return;chooseRegion({x:0,y:0,width:image.width,height:image.height,sourceWidth:image.width,sourceHeight:image.height});setSelecting(true);setNote("Arraste sobre a captura ou ajuste os valores em pixels.");}
+ function pointerDown(e:PointerEvent<HTMLDivElement>){if(!selecting||busy||!image||!imgRef.current||drag.current||e.button!==0)return;e.preventDefault();const start=imagePoint(e.clientX,e.clientY,imgRef.current.getBoundingClientRect(),image.width,image.height);invalidatePreview();drag.current={id:e.pointerId,start};e.currentTarget.setPointerCapture(e.pointerId);}
+ function pointerMove(e:PointerEvent<HTMLDivElement>){if(!drag.current||drag.current.id!==e.pointerId||!image||!imgRef.current)return;const point=imagePoint(e.clientX,e.clientY,imgRef.current.getBoundingClientRect(),image.width,image.height);setRegion(regionFromPoints(drag.current.start,point,image.width,image.height));}
+ function pointerUp(e:PointerEvent<HTMLDivElement>){if(!drag.current||drag.current.id!==e.pointerId)return;pointerMove(e);drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}
+ function pointerCancel(){drag.current=null;setRegion(null);setNote("Seleção cancelada; arraste novamente ou volte à captura inteira.");}
+ function editRegion(key:"x"|"y"|"width"|"height",v:string){if(!region||v.trim()==="")return;const n=Number(v);if(!Number.isSafeInteger(n))return;const r={...region,[key]:n};if(validRegion(r))chooseRegion(r);}
+ function cropCapture(source:Capture,r:ScreenRegion):Capture{
+  const img=imgRef.current;if(!img||!img.complete||img.naturalWidth!==source.width||img.naturalHeight!==source.height||!validRegion(r)||r.sourceWidth!==source.width||r.sourceHeight!==source.height)throw Error("Imagem ou região inválida");
+  const cv=document.createElement("canvas");cv.width=r.width;cv.height=r.height;const ctx=cv.getContext("2d");if(!ctx)throw Error("Recorte indisponível");
+  try{ctx.drawImage(img,r.x,r.y,r.width,r.height,0,0,r.width,r.height);const data=cv.toDataURL("image/png");if(!data.startsWith("data:image/png;base64,"))throw Error("Recorte inválido");return {width:r.width,height:r.height,screenWidth:r.width,screenHeight:r.height,x:0,y:0,png:data.slice(22),at:source.at};}finally{cv.width=0;cv.height=0;}
+ }
  useEffect(()=>{live.current=true;const c=new AbortController();request<Status>("screen-ocr-status",c.signal).then(s=>{if(!c.signal.aborted)setStatus(s);}).catch(()=>{if(!c.signal.aborted)setNote("Status do OCR indisponível.");});return()=>{live.current=false;c.abort();op.current?.abort();};},[]);
  async function discard(p:Preview|null){if(p)try{await request("screen-ocr-discard",AbortSignal.timeout(5000),{ticket:p.ticket});}catch{/* expires automatically */}}
  async function run(action:string,fn:(c:AbortController)=>Promise<void>){
@@ -19,19 +34,19 @@ export default function CentralScreenOcr(){
   try{await fn(c);}catch(e){if(live.current&&!c.signal.aborted)setNote(e instanceof Error?e.message:"Operação não concluída.");}
   finally{if(op.current===c){op.current=null;if(live.current){setBusy("");if(c.signal.aborted)setNote("Operação cancelada.");}}}
  }
- function clear(){void discard(preview);setImage(null);setPreview(null);setText("");setTitle("");}
+ function clear(){void discard(preview);setImage(null);setPreview(null);setText("");setTitle("");setRegion(null);setSelecting(false);drag.current=null;}
  async function capture(){
   if(!window.confirm("Capturar uma vez o monitor principal? Feche dados pessoais e senhas. Você tem 3 segundos para trocar de janela; F12 cancela."))return;
   clear();await run("Capturando…",async c=>{const r=await request<Capture>("capture",c.signal,{confirmed:true});if(!c.signal.aborted&&live.current){setImage(r);setNote("Confira a imagem antes de reconhecer o texto.");}});
  }
  async function extract(){
-  if(!image||!window.confirm("Executar OCR somente neste computador, sobre esta imagem? Nenhuma informação será salva automaticamente."))return;
+  if(!image||selecting&&!region||drag.current||!window.confirm(selecting?"Reconhecer somente a região selecionada neste computador? Nenhuma informação será salva automaticamente.":"Executar OCR local sobre a captura inteira? Nenhuma informação será salva automaticamente."))return;
   void discard(preview);setPreview(null);setText("");setTitle("");
-  await run("Reconhecendo…",async c=>{const r=await request<Preview>("screen-ocr",c.signal,{image,language,confirmed:true,localOnlyConfirmed:true});if(!live.current||c.signal.aborted){void discard(r);return;}setPreview(r);setText(r.text);setTitle("Leitura da tela");setNote(r.text?"Revise o texto antes de arquivar.":"Nenhum texto reconhecido.");});
+  await run("Reconhecendo…",async c=>{const chosen=selecting?region:null;const input=chosen?cropCapture(image,chosen):image;const r=await request<Preview>("screen-ocr",c.signal,{image:input,language,confirmed:true,localOnlyConfirmed:true,...(chosen?{region:chosen}:{})});if(!live.current||c.signal.aborted){void discard(r);return;}setPreview(r);setText(r.text);setTitle(chosen?"Leitura de região da tela":"Leitura da tela");setNote(r.text?"Revise o texto antes de arquivar.":"Nenhum texto reconhecido.");});
  }
  async function save(){
   if(!preview||!title.trim()||!text.trim()||!window.confirm("Arquivar somente o título e o texto revisado na memória local? A imagem não será armazenada."))return;
-  await run("Arquivando…",async c=>{const r=await request<{id:number;duplicate:boolean}>("screen-ocr-save",c.signal,{ticket:preview.ticket,title,text,confirmed:true});if(live.current&&!c.signal.aborted){setPreview(null);setImage(null);setText("");setTitle("");setNote(r.duplicate?"Texto já arquivado.":"Texto arquivado na memória local (#"+r.id+").");bump();}});
+  await run("Arquivando…",async c=>{const r=await request<{id:number;duplicate:boolean}>("screen-ocr-save",c.signal,{ticket:preview.ticket,title,text,confirmed:true});if(live.current&&!c.signal.aborted){setPreview(null);setImage(null);setText("");setTitle("");setRegion(null);setSelecting(false);setNote(r.duplicate?"Texto já arquivado.":"Texto arquivado na memória local (#"+r.id+").");bump();}});
  }
  return <section className="panel">
   <header className="panel-head"><h3><ScanText size={16}/> AutoControl · leitura visual da tela</h3></header>
@@ -44,10 +59,22 @@ export default function CentralScreenOcr(){
     <button className="btn" disabled={!!busy||!image} onClick={clear}>Descartar</button>
     {busy&&<button className="btn" onClick={()=>op.current?.abort()}>Cancelar espera</button>}
    </div>
-   {image&&<><img src={"data:image/png;base64,"+image.png} alt="Captura local para revisão" style={{maxWidth:"100%",maxHeight:420,objectFit:"contain",borderRadius:6}}/>
+   {image&&<>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+     <button className="btn" disabled={!!busy||selecting} onClick={selectMode}>Selecionar região</button>
+     <button className="btn" disabled={!!busy||!selecting} onClick={()=>{chooseRegion(null);setSelecting(false);}}>Usar captura inteira</button>
+    </div>
+    <div onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel} style={{position:"relative",width:"fit-content",maxWidth:"100%",touchAction:selecting&&!busy?"none":"auto",cursor:selecting&&!busy?"crosshair":"default",overflow:"hidden",borderRadius:6}}>
+     <img ref={imgRef} draggable={false} src={"data:image/png;base64,"+image.png} alt="Captura local para revisão" style={{display:"block",maxWidth:"100%",maxHeight:420,width:"auto",height:"auto"}}/>
+     {selecting&&region&&<div aria-hidden="true" style={{position:"absolute",pointerEvents:"none",left:(region.x/image.width*100)+"%",top:(region.y/image.height*100)+"%",width:(region.width/image.width*100)+"%",height:(region.height/image.height*100)+"%",border:"2px solid #49d4a3",boxSizing:"border-box",boxShadow:"0 0 0 2000px rgba(0,0,0,.55)"}}/>}
+    </div>
+    {selecting&&<><p className="small muted">Arraste para delimitar a área. Os valores referem-se à imagem capturada, não às coordenadas do mouse.</p>
+     {!region&&<button className="btn" disabled={!!busy} onClick={selectMode}>Redefinir região</button>}
+     {region&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{(["x","y","width","height"] as const).map(key=><label key={key} className="small">{({x:"X",y:"Y",width:"Largura",height:"Altura"})[key]} <input className="input" type="number" min={key==="x"||key==="y"?0:1} max={key==="x"?region.sourceWidth-region.width:key==="y"?region.sourceHeight-region.height:key==="width"?region.sourceWidth-region.x:region.sourceHeight-region.y} value={region[key]} disabled={!!busy} onChange={e=>editRegion(key,e.target.value)} style={{width:84}}/></label>)}</div>}
+    </>}
     <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
      <label>Idioma <select className="input" value={language} disabled={!!busy} onChange={e=>setLanguage(e.target.value)}><option value="por+eng">Português + inglês</option><option value="por">Português</option><option value="eng">Inglês</option></select></label>
-     <button className="btn btn-accent" disabled={!!busy||!status?.ocrAvailable} onClick={()=>void extract()}>Reconhecer texto</button>
+     <button className="btn btn-accent" disabled={!!busy||!status?.ocrAvailable||selecting&&!region} onClick={()=>void extract()}>Reconhecer texto</button>
     </div>
    </>}
    {preview&&<><label>Título <input className="input" value={title} maxLength={200} disabled={!!busy} onChange={e=>setTitle(e.target.value)}/></label>

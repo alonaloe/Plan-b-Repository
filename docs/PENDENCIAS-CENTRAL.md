@@ -51,3 +51,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 99: backup integral SQLite autenticado com anexos, verificação sem texto claro em disco e restauração somente em instalação nova. Pendente proteção do banco ativo, arquivos externos, testes físicos e atualização segura do Launcher antigo. Motor documental agora incluído no manifesto.
 
 - Alpha 100: leitura visual pontual da tela principal, OCR local com prévia e arquivo de texto revisado (sem imagem persistida); pendentes captura física Windows, OCR português, seleção de região/janela, interpretação local visual com modelo físico e automações orientadas por elementos.
+
+- Alpha 101: OCR de região selecionável por arraste ou coordenadas, recorte PNG no navegador local, validação de limites e origem indicada na memória. Pendente seleção nativa de janela, múltiplos monitores, interpretação de elementos, OCR português e homologação física.

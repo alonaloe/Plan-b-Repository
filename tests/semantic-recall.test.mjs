@@ -1134,3 +1134,49 @@ test("Descoberta semântica de consultas: escopo local, ordem, paginação, refe
   await req(related,b,409);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Vínculos entre consultas: sugestão autenticada, confirmação, rede persistente, backup portátil e exclusão",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-links-")),distDir=join(root,"dist");let run,embeds=0;
+ const ollama={embed:async(m,i)=>{embeds++;return i.map(()=>[1,0]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=data=>startDesktop({distDir,dataDir:join(root,data),port:0,mobilePort:0,ollama});run=await start("source");
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history";
+  const create=(title,text)=>req(ar,{title,text,source:"Núcleo local · busca semântica"},201);
+  const a=await create("Origem fictícia","Texto original"),b=await create("Destino fictício","Texto relacionado"),c=await create("Terceiro fictício","Texto distinto");
+  const ref=async id=>{const {digest}=await req(prefix,{id});return {id,digest};};
+  const aa=await ref(a.id),bb=await ref(b.id);
+  const search=()=>req(prefix+"-related",{model:"test:local",historyRefs:[aa],confirmed:true,localOnlyConfirmed:true});
+  const save=(ticket,status=200,extras={})=>req(prefix+"-link",{ticket,confirmed:true,...extras},status);
+  const list=refs=>req(prefix+"-links",{historyRefs:refs});
+  const result=await search(),found=result.items.find(x=>x.id===b.id),stale=result.items.find(x=>x.id===c.id);
+  assert.equal(found.existingLinkId,null);assert.match(found.linkTicket,/^[a-f0-9-]{36}$/);
+  assert.equal((await list([aa])).items.length,0);
+  await save(found.linkTicket,400,{confirmed:false});await save(found.linkTicket,400,{score:1});await save("forjado",409);
+  const saved=await save(found.linkTicket,201);assert.equal(saved.duplicate,false);assert.deepEqual(await save(found.linkTicket),{id:saved.id,duplicate:true});
+  assert.equal((await search()).items.find(x=>x.id===b.id).existingLinkId,saved.id);
+  const graph=await req("/api/memory-links/list");assert.equal(graph.total,1);
+  assert.equal(graph.items[0].semantic.method,"embedding");assert.equal(graph.items[0].semantic.score,1);
+  assert.equal(graph.items[0].status,"current");
+  assert.deepEqual((await list([aa])).items,[{linkId:saved.id,relatedTo:a.id,id:b.id,title:"Destino fictício",digest:bb.digest}]);
+  assert.equal((await list([bb])).items[0].id,a.id);assert.equal((await list([aa,bb])).items.length,1);
+  const before=embeds;
+  await req(ar+"/"+c.id,undefined,200,"DELETE");await save(stale.linkTicket,409);
+  const backup=await req("/api/export");assert.equal(backup.memoryLinks.items.length,1);
+  await run.close();run=await start("source");await save(found.linkTicket,409);
+  assert.equal((await list([aa])).items[0].id,b.id);assert.equal(embeds,before);
+  assert.equal((await req(ar+"/"+a.id)).text,"Texto original");assert.equal((await req(ar+"/"+b.id)).text,"Texto relacionado");
+  await req(ar+"/"+b.id,undefined,200,"DELETE");const missing=await list([aa]);assert.equal(missing.items.length,0);assert.equal(missing.unavailable,1);
+  await run.close();run=await start("destination");
+  await req("/api/cards",{type:"nota",title:"Outro ID",body:"Não é conversa"},201);
+  const imported=await req("/api/import",backup);assert.equal(imported.memoryLinks.imported,1);
+  const restored=await req(prefix),ra=restored.find(x=>x.title==="Origem fictícia"),rb=restored.find(x=>x.title==="Destino fictício");
+  const links=await list([await ref(ra.id)]);assert.equal(links.items[0].id,rb.id);
+  await req("/api/memory-links/remove",{id:links.items[0].linkId,confirmed:true});assert.equal((await list([await ref(ra.id)])).items.length,0);
+  assert.equal((await req(ar+"/"+rb.id)).text,"Texto relacionado");assert.equal(embeds,before);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -187,3 +187,6 @@ Selecionar, revisar e comparar até três consultas arquivadas com referências 
 
 ### Alpha 60 — Descoberta de consultas relacionadas
 Busca por similaridade de embeddings local a partir de consultas escolhidas, com amostragem, páginas, referências revisáveis, validação de concorrência e ausência de gravação automática. Ver HISTORY-DISCOVERY-001.md.
+
+### Alpha 61 — Relações permanentes entre consultas
+Confirmação de sugestões semânticas entre duas consultas arquivadas na rede já existente, recuperação de relações diretas sem IA, integração ao backup e revisão das fontes. Ver HISTORY-LINKS-001.md.

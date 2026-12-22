@@ -1,6 +1,6 @@
 // Local, evidence-based suggestions. No automatic writes. Semantic hypotheses are separately confirmed.
 import {createHash,randomUUID} from "node:crypto";
-import {resolvePersonalContext,searchPersonalMemory} from "./personal-recall.mjs";
+import {resolvePersonalContext,searchPersonalMemory,resolveSemanticHistories,semanticHistoryPreview} from "./personal-recall.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const stop=new Set("sobre entre para quando porque como esta este isso essa esse aqui agora ainda depois antes muito mais menos minha meu meus minhas suas seus neste nesta nosso nossa nossos nossas tenho tendo fazer feito lugar alguma algum outra outro outras outros todos todas pode posso precisa preciso quero queria resposta anterior arquivo conversa pergunta usuario assistente transcricao automatica revisada texto nao verificada".split(" "));
@@ -32,8 +32,8 @@ export function createMemoryLinks(store){
  // Additive migration preserves Alpha 32 rows. No mutation of original records.
  if(!db.prepare("PRAGMA table_info(memory_links)").all().some(c=>c.name==="semantic"))db.exec("ALTER TABLE memory_links ADD COLUMN semantic TEXT");
  db.exec("CREATE INDEX IF NOT EXISTS memory_links_b ON memory_links(b)");
- const tickets=new Map(),hubTickets=new Map(),ttl=10*60*1000;
- const prune=()=>{for(const map of [tickets,hubTickets])for(const [id,t] of map)if(t.expires<=Date.now())map.delete(id);};
+ const tickets=new Map(),hubTickets=new Map(),historyTickets=new Map(),ttl=10*60*1000;
+ const prune=()=>{for(const map of [tickets,hubTickets,historyTickets])for(const [id,t] of map)if(t.expires<=Date.now())map.delete(id);};
  const read=(a,b)=>db.prepare("SELECT id FROM memory_links WHERE a=? AND b=?").get(a,b);
  function resolve(body){
   if(!body||typeof body!=="object"||Array.isArray(body)||!Array.isArray(body.refs)||body.refs.length<2||body.refs.length>5)fail(400,"Selecione de 2 a 5 fontes");
@@ -128,6 +128,55 @@ export function createMemoryLinks(store){
    return acceptedPair(t.p);
   });
  }
+ // Only server-ranked history pairs are eligible; review and confirmation precede writes.
+ function historyPreview(body,result){
+  prune();
+  const roots=resolveSemanticHistories(store,body.historyRefs);
+  return {...result,items:result.items.map(r=>{
+   const anchor=roots.find(v=>v.id===r.relatedTo);
+   if(!anchor||anchor.id===r.id)return {...r,linkTicket:null,existingLinkId:null};
+   const other=semanticHistoryPreview(store,r.id);
+   let a=source(store,"a:"+anchor.id),b=source(store,"a:"+other.id);
+   if(!a||!b||anchor.digest!==a.digest||other.digest!==r.digest||other.digest!==b.digest)fail(409,"Consulta alterada; pesquise novamente");
+   if(a.key>b.key)[a,b]=[b,a];
+   const existingLinkId=read(a.key,b.key)?.id??null,ticket=randomUUID();
+   const p={a,b,terms:[],semantic:{model:body.model,method:"embedding",score:r.score,reason:"Similaridade entre amostras de consultas arquivadas, confirmada pelo usuário; não é verificação factual.",quoteA:a.title.slice(0,180).replace(/[\uD800-\uDBFF]$/,""),quoteB:b.title.slice(0,180).replace(/[\uD800-\uDBFF]$/,"")}};
+   while(historyTickets.size>=100)historyTickets.delete(historyTickets.keys().next().value);
+   historyTickets.set(ticket,{p,refs:[{id:anchor.id,digest:anchor.digest},{id:other.id,digest:other.digest}],expires:Date.now()+ttl});
+   return {...r,linkTicket:ticket,existingLinkId};
+  })};
+ }
+ function acceptHistory(b){
+  if(!b||Object.keys(b).sort().join(",")!=="confirmed,ticket"||b.confirmed!==true||typeof b.ticket!=="string")fail(400,"Confirme o vínculo entre consultas");
+  prune();const t=historyTickets.get(b.ticket);if(!t)fail(409,"Sugestão expirada; compare novamente");
+  return store.transaction(()=>{
+   resolveSemanticHistories(store,t.refs);
+   const a=source(store,t.p.a.key),c=source(store,t.p.b.key);
+   if(!a||!c||a.digest!==t.p.a.digest||c.digest!==t.p.b.digest)fail(409,"Consultas alteradas; compare novamente");
+   return acceptedPair(t.p);
+  });
+ }
+ function historyLinks(body){
+  if(!body||Object.keys(body).sort().join(",")!=="historyRefs")fail(400,"Selecione as consultas para recuperar vínculos");
+  const roots=resolveSemanticHistories(store,body.historyRefs),items=[],seen=new Set(),unavailable=new Set();
+  const query=db.prepare("SELECT * FROM memory_links WHERE a=? OR b=? ORDER BY id DESC");
+  let truncated=false;
+  for(const root of roots){
+   const k="a:"+root.id;
+   for(const row of query.all(k,k)){
+    const other=row.a===k?row.b:row.a;
+    if(!other.startsWith("a:")||seen.has(row.id))continue;
+    const a=source(store,row.a),b=source(store,row.b);
+    if(!a||!b||a.digest!==row.digest_a||b.digest!==row.digest_b){unavailable.add(row.id);continue;}
+    const n=other===a.key?a:b;
+    // Other archive origins remain available in the general memory graph, not this history panel.
+    if(store.get("conversationArchives",n.archiveId)?.source!=="Núcleo local · busca semântica")continue;
+    if(items.length>=30){truncated=true;continue;}
+    seen.add(row.id);items.push({linkId:row.id,relatedTo:root.id,id:n.archiveId,title:n.title,digest:n.digest});
+   }
+  }
+  return {items,unavailable:unavailable.size,truncated};
+ }
  function list(page=1){
   if(!Number.isSafeInteger(page)||page<1||page>Math.ceil(linkLimit/pageSize))fail(400,"Página de vínculos inválida");
   const total=db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n;
@@ -205,5 +254,5 @@ export function createMemoryLinks(store){
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,list,remove,neighborhood,exportPortable,importPortable};
+ return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,historyPreview,acceptHistory,historyLinks,list,remove,neighborhood,exportPortable,importPortable};
 }

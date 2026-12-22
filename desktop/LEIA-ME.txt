@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 63 (HISTORY-PATH-CONTEXT-001)
+PLAN-B DESKTOP 2.1 — ALPHA 64 (HISTORY-PASSAGE-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -208,3 +208,5 @@ Alpha 61: Memória pessoal > Pesquisa por significado > Retomar consultas arquiv
 Alpha 62: Memória pessoal > Pesquisa por significado > Retomar consultas arquivadas > Explorar caminhos da memória (offline). Selecione uma a três consultas e a profundidade de 1 a 3 vínculos. O painel mostra até 30 outras consultas alcançáveis e o menor caminho registrado a partir de uma das origens. Relações indiretas não são relações comprovadas; nenhum vínculo é criado ou alterado. Revise e adicione uma consulta ao contexto manualmente. Fontes alteradas/excluídas não são percorridas. A exploração não necessita de Ollama.
 
 Alpha 63: Em Explorar caminhos da memória, escolha Usar caminho completo. Revise até quatro consultas (prévia de 4.000 caracteres cada), permita explicitamente a utilização e pergunte ao Núcleo local. O caminho substitui a seleção individual nessa consulta e é revalidado na resposta e ao arquivar. Requer Ollama para responder; explorar e revisar não exige IA.
+
+Alpha 64: Memória pessoal > Pesquisa por significado > Retomar consultas arquivadas > Buscar trechos profundos. Escolha até três consultas e um modelo de embeddings local. Digite a busca, autorize, escolha a página (12 janelas por arquivo) e revise até quatro resultados. Eles substituem prévias/caminho na próxima pergunta. O Núcleo precisa do Ollama local; nenhum vetor ou resposta é gravado automaticamente.

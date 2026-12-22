@@ -1,7 +1,7 @@
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.63";
+const VERSION = "2.1-desktop-alpha.64";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -799,17 +799,30 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="semantic-history-path-preview"&&method==="POST"){
           return json(res,memoryLinks.resolveHistoryPath(await jsonBody(req)));
         }
+        if(parts[2]==="semantic-history-passages"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||!modelName(b.model))fail(400,"Escolha um modelo de embeddings local");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
+          if(typeof ollama.embed!=="function")fail(503,"Modelo de embeddings indisponível");
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const result=await searchHistoryPassages(s,b,(m,i,signal)=>ollama.embed(m,i,signal),controller.signal);
+            if(controller.signal.aborted||res.destroyed)return;
+            return json(res,result);
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
         if(parts[2]==="semantic-continue"&&method==="POST"){
           const b=await jsonBody(req);
-          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","historyRef","historyRefs","historyPath","confirmed","localOnlyConfirmed","profileDigest"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme a consulta anterior e o modelo local");
+          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","historyRef","historyRefs","historyPath","historyPassages","confirmed","localOnlyConfirmed","profileDigest"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme a consulta anterior e o modelo local");
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
           if(typeof ollama.chat!=="function")fail(503,"Modelo conversacional indisponível");
-          const pathMode=Object.hasOwn(b,"historyPath"),multi=Object.hasOwn(b,"historyRefs");
-          if([pathMode,multi,Object.hasOwn(b,"historyRef")].filter(Boolean).length!==1)fail(400,"Escolha somente uma forma de contexto histórico");
+          const passageMode=Object.hasOwn(b,"historyPassages"),pathMode=Object.hasOwn(b,"historyPath"),multi=Object.hasOwn(b,"historyRefs");
+          if([passageMode,pathMode,multi,Object.hasOwn(b,"historyRef")].filter(Boolean).length!==1)fail(400,"Escolha somente uma forma de contexto histórico");
           const refs=multi?b.historyRefs:[b.historyRef],path=pathMode?memoryLinks.resolveHistoryPath(b.historyPath):null;
-          const previous=path?path.previews:resolveSemanticHistories(s,refs);
-          const summaries=previous.map((v,i)=>({id:v.id,reference:"H"+(i+1),title:v.title,truncated:v.truncated}));
-          const historyInput=multi||pathMode?{archivedContexts:previous.map((v,i)=>({reference:summaries[i].reference,title:v.title,text:v.text,truncated:v.truncated}))}:{archivedContext:{title:previous[0].title,text:previous[0].text,truncated:previous[0].truncated}};
+          const previous=passageMode?resolveHistoryPassages(s,b.historyPassages):path?path.previews:resolveSemanticHistories(s,refs);
+          const summaries=previous.map((v,i)=>({id:v.id,reference:"H"+(i+1),title:v.title,truncated:v.truncated,...(passageMode?{start:v.start,end:v.end,sourceLength:v.sourceLength}: {})}));
+          const historyInput=multi||pathMode||passageMode?{archivedContexts:previous.map((v,i)=>({reference:summaries[i].reference,title:v.title,text:v.text,truncated:v.truncated,...(passageMode?{start:v.start,end:v.end,sourceLength:v.sourceLength}:{})}))}:{archivedContext:{title:previous[0].title,text:previous[0].text,truncated:previous[0].truncated}};
           const pathContext=path?{linkIds:path.linkIds,sequence:summaries.map(v=>v.reference)}:undefined;
           const profile=profileContext(s,b.profileDigest);
           aiRunning=true;const controller=new AbortController();
@@ -818,8 +831,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             const answer=await ollama.chat({model:b.model,prompt:b.prompt,profile,...historyInput,...(pathContext?{archivedPath:pathContext}:{})},controller.signal);
             if(controller.signal.aborted||res.destroyed)return;
             profileContext(s,b.profileDigest);
-            if(pathMode)memoryLinks.resolveHistoryPath(b.historyPath);else resolveSemanticHistories(s,refs);
-            return json(res,{profileApplied:!!profile,model:answer.model,text:answer.text,truncated:answer.truncated,context:[],...(pathContext?{path:pathContext}:{}),...(multi||pathMode?{histories:summaries}:{history:{id:previous[0].id,title:previous[0].title,truncated:previous[0].truncated}}),archiveTicket:semanticArchive.issue({...(pathMode?{historyPath:b.historyPath}:multi?{historyRefs:refs}:{historyRef:refs[0]}),prompt:b.prompt,answer})});
+            if(passageMode)resolveHistoryPassages(s,b.historyPassages);else if(pathMode)memoryLinks.resolveHistoryPath(b.historyPath);else resolveSemanticHistories(s,refs);
+            return json(res,{profileApplied:!!profile,model:answer.model,text:answer.text,truncated:answer.truncated,context:[],...(pathContext?{path:pathContext}:{}),...(multi||pathMode||passageMode?{histories:summaries}:{history:{id:previous[0].id,title:previous[0].title,truncated:previous[0].truncated}}),archiveTicket:semanticArchive.issue({...(passageMode?{historyPassages:b.historyPassages}:pathMode?{historyPath:b.historyPath}:multi?{historyRefs:refs}:{historyRef:refs[0]}),prompt:b.prompt,answer})});
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="semantic-archive"&&method==="POST"){

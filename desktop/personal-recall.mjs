@@ -282,6 +282,59 @@ export function resolveSemanticHistories(store,refs){
  });
 }
 
+// Search within explicitly selected historical records, not just their initial preview.
+const historyWidth=600,historyStride=500,historyPageSize=12;
+const historyCount=length=>Math.max(1,1+Math.ceil((length-historyWidth)/historyStride));
+function historyWindow(raw,index){
+ let start=index*historyStride,end=Math.min(raw.length,start+historyWidth);
+ if(start>0&&/[\uDC00-\uDFFF]/.test(raw[start]))start--;
+ if(end<raw.length&&/[\uDC00-\uDFFF]/.test(raw[end]))end++;
+ return {start,end,text:raw.slice(start,end)};
+}
+export function resolveHistoryPassages(store,refs){
+ if(!Array.isArray(refs)||refs.length<1||refs.length>4)fail(400,"Selecione de um a quatro trechos históricos");
+ const seen=new Set(),archives=new Map();
+ return refs.map(ref=>{
+  if(!ref||typeof ref!=="object"||Array.isArray(ref)||Object.keys(ref).some(k=>!["id","digest","index"].includes(k))||!Number.isSafeInteger(ref.index)||ref.index<0)fail(400,"Trecho histórico inválido");
+  const key=ref.id+":"+ref.index;if(seen.has(key))fail(400,"Trecho repetido");seen.add(key);
+  let a=archives.get(ref.id);
+  if(!a){const p=resolveSemanticHistory(store,{id:ref.id,digest:ref.digest});a={p,raw:store.get("conversationArchives",ref.id).text};archives.set(ref.id,a);}
+  if(a.p.digest!==ref.digest)fail(409,"Consulta anterior alterada");
+  if(ref.index>=historyCount(a.raw.length))fail(400,"Trecho fora do arquivo");
+  return {id:a.p.id,title:a.p.title,digest:a.p.digest,index:ref.index,...historyWindow(a.raw,ref.index),sourceLength:a.raw.length,truncated:true};
+ });
+}
+export async function searchHistoryPassages(store,b,embed,signal){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["model","query","historyRefs","page","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||typeof b.query!=="string"||!b.query.trim()||b.query.length>500)fail(400,"Confirme busca local de trechos históricos");
+ const page=b.page??1;if(!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Página inválida");
+ const previews=resolveSemanticHistories(store,b.historyRefs),candidates=[];
+ let maxPage=0;
+ for(const p of previews){
+  const raw=store.get("conversationArchives",p.id).text,count=historyCount(raw.length);
+  maxPage=Math.max(maxPage,Math.ceil(count/historyPageSize));
+  for(let index=(page-1)*historyPageSize;index<Math.min(page*historyPageSize,count);index++){
+   candidates.push({id:p.id,title:p.title,digest:p.digest,index,...historyWindow(raw,index),sourceLength:raw.length});
+  }
+ }
+ const coverage={page,maxPage,scanned:candidates.length,hasMore:page<Math.min(maxPage,1000)};
+ if(!candidates.length)return {...coverage,items:[]};
+ const vectors=[],inputs=[b.query.trim(),...candidates.map(p=>p.text)];
+ for(let i=0;i<inputs.length;i+=6){
+  if(signal?.aborted)throw signal.reason;
+  const batch=inputs.slice(i,i+6),out=await embed(b.model,batch,signal);
+  if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
+  for(const v of out){
+   if(!Array.isArray(v)||v.length<2||v.length>4096||v.some(x=>typeof x!=="number"||!Number.isFinite(x)))fail(503,"Vetor inválido do modelo local");
+   const mag=Math.hypot(...v);if(!Number.isFinite(mag)||mag<=1e-12||vectors.length&&vectors[0].length!==v.length)fail(503,"Modelo retornou vetor inconsistente");
+   vectors.push(v.map(x=>x/mag));
+  }
+ }
+ if(signal?.aborted)throw signal.reason;
+ resolveSemanticHistories(store,b.historyRefs);
+ const items=candidates.map((p,i)=>({...p,score:Math.max(-1,Math.min(1,vectors[0].reduce((sum,x,k)=>sum+x*vectors[i+1][k],0)))})).sort((a,b)=>b.score-a.score||a.id-b.id||a.index-b.index).slice(0,8);
+ return {...coverage,items};
+}
+
 // Compare bounded archive samples locally; no writes, no automatic selection, no profile.
 export async function discoverSemanticHistories(store,body,embed,signal){
  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["model","historyRefs","page","confirmed","localOnlyConfirmed"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true)fail(400,"Confirme a comparação local de consultas arquivadas");
@@ -332,12 +385,12 @@ export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=60000
  const prune=()=>{for(const [id,r] of pending)if(r.expires<=clock())pending.delete(id);};
  return {
   prune,
-  issue({ticket,selected=[],prompt,answer,historyRef,historyRefs,historyPath}){
+  issue({ticket,selected=[],prompt,answer,historyRef,historyRefs,historyPath,historyPassages}){
    prune();
    if(typeof answer.text!=="string"||Buffer.byteLength(answer.text,"utf8")>128*1024)return null;
    while(pending.size>=maxTickets)pending.delete(pending.keys().next().value);
    const id=randomUUID();
-   pending.set(id,{ticket,selected:[...selected],labeled:!!historyRefs||!!historyPath,historyPath:historyPath?structuredClone(historyPath):null,historyRefs:historyRefs?historyRefs.map(ref=>({...ref})):historyRef?[{...historyRef}]:null,prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
+   pending.set(id,{ticket,selected:[...selected],labeled:!!historyRefs||!!historyPath||!!historyPassages,historyPassages:historyPassages?structuredClone(historyPassages):null,historyPath:historyPath?structuredClone(historyPath):null,historyRefs:historyRefs?historyRefs.map(ref=>({...ref})):historyRef?[{...historyRef}]:null,prompt,model:answer.model,text:answer.text,truncated:!!answer.truncated,expires:clock()+ttlMs});
    return id;
   },
   save(body){
@@ -345,13 +398,13 @@ export function createSemanticArchive(store,evidence,{clock=Date.now,ttlMs=60000
    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["ticket","confirmed"].includes(k))||body.confirmed!==true||typeof body.ticket!=="string")fail(400,"Confirme o arquivamento da resposta e dos trechos");
    const r=pending.get(body.ticket);if(!r)fail(409,"Resposta expirada ou já arquivada; consulte o histórico ou refaça a pergunta");
    const result=store.transaction(()=>{
-    const refs=r.historyRefs||r.historyPath?[]:evidence.resolve(r.ticket,r.selected);
+    const refs=r.historyRefs||r.historyPath||r.historyPassages?[]:evidence.resolve(r.ticket,r.selected);
     const path=r.historyPath?resolvePath(r.historyPath):null;
-    const previous=path?path.previews:r.historyRefs?resolveSemanticHistories(store,r.historyRefs):[];
+    const previous=r.historyPassages?resolveHistoryPassages(store,r.historyPassages):path?path.previews:r.historyRefs?resolveSemanticHistories(store,r.historyRefs):[];
     const text=["Registro histórico de uma consulta à IA local; não constitui confirmação de fatos. Os trechos são cópias da fonte no momento do arquivamento.",
       "Modelo: "+r.model+(r.truncated?" (resposta truncada)":""),
       "Você:\n"+r.prompt,"Núcleo:\n"+r.text,
-      ...previous.flatMap((v,i)=>[(r.labeled?"[H"+(i+1)+"] ":"")+"Continuação do arquivo #"+v.id+" · "+v.title+" (histórico não verificado"+(v.truncated?", prévia parcial":"")+")","Digest da consulta anterior: "+v.digest]),
+      ...previous.flatMap((v,i)=>[(r.labeled?"[H"+(i+1)+"] ":"")+"Continuação do arquivo #"+v.id+" · "+v.title+" (histórico não verificado"+(v.truncated?", prévia parcial":"")+")","Digest da consulta anterior: "+v.digest,...(r.historyPassages?["Trecho histórico: posições UTF-16 "+v.start+"–"+v.end+" de "+v.sourceLength+" (não duplicado)"]:[])]),
       ...(path?["Caminho de memória registrado no arquivamento (não comprova fatos): "+path.linkIds.map((id,i)=>"[H"+(i+1)+"] — vínculo #"+id+" — [H"+(i+2)+"]").join("; ")]:[]),
       ...(refs.length?["Fontes selecionadas (contexto, não validação das conclusões):"]:[]),
       ...refs.map(v=>"["+v.id+"] "+v.title+"\n"+v.source+"\n"+v.excerpt)].join("\n\n");

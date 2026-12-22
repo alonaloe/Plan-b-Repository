@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 65 (HISTORY-PASSAGE-CACHE-001)
+PLAN-B DESKTOP 2.1 — ALPHA 66 (HISTORY-INDEX-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -212,3 +212,5 @@ Alpha 63: Em Explorar caminhos da memória, escolha Usar caminho completo. Revis
 Alpha 64: Memória pessoal > Pesquisa por significado > Retomar consultas arquivadas > Buscar trechos profundos. Escolha até três consultas e um modelo de embeddings local. Digite a busca, autorize, escolha a página (12 janelas por arquivo) e revise até quatro resultados. Eles substituem prévias/caminho na próxima pergunta. O Núcleo precisa do Ollama local; nenhum vetor ou resposta é gravado automaticamente.
 
 Alpha 65: Em Buscar trechos profundos, marque Reutilizar e salvar vetores para aproveitar cálculos anteriores. O cache SQLite compartilhado guarda até 4.096 vetores das fontes, nunca os vetores da pergunta; é incluído nos backups físicos. Ver/limpar cache compartilhado não altera conversas. Desmarcar impede leitura/gravação nesta busca, mas não apaga entradas existentes.
+
+Alpha 66: Em Buscar trechos profundos, selecione as consultas, modelo local, página, autorize o processamento e marque o cache. Preparar lote sem pesquisa calcula somente os vetores ausentes (1–2 páginas). Selecionar próximo lote permite avançar após nova autorização. Repita após reinício para aproveitar os dados ainda presentes no cache. Não há mecanismo automático de indexação global; limite compartilhado de 4.096 vetores.

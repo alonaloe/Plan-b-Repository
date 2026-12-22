@@ -126,7 +126,9 @@ export function createSemanticCache(db){
  const put=db.prepare("INSERT INTO semantic_cache(key,record_id,file_id,vector,touched) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET vector=excluded.vector,touched=excluded.touched");
  const stat=()=>db.prepare("SELECT count(*) AS count,coalesce(sum(length(vector)),0) AS bytes FROM semantic_cache").get();
  return {
-  read(key,dimensions){const blob=get.get(key)?.vector;if(!blob||blob.byteLength!==dimensions*4)return null;
+  read(key,dimensions){const blob=get.get(key)?.vector;if(!blob)return null;
+   dimensions=dimensions??blob.byteLength/4;
+   if(!Number.isSafeInteger(dimensions)||dimensions<2||dimensions>4096||blob.byteLength!==dimensions*4)return null;
    const b=Buffer.from(blob),v=Array.from({length:dimensions},(_,i)=>b.readFloatLE(i*4));
    if(v.some(x=>!Number.isFinite(x)))return null;
    const magnitude=Math.hypot(...v);return magnitude>1e-12&&Number.isFinite(magnitude)?v.map(x=>x/magnitude):null;},
@@ -305,24 +307,27 @@ export function resolveHistoryPassages(store,refs){
   return {id:a.p.id,title:a.p.title,digest:a.p.digest,index:ref.index,...historyWindow(a.raw,ref.index),sourceLength:a.raw.length,truncated:true};
  });
 }
-export async function searchHistoryPassages(store,b,embed,signal,cacheOptions){
- if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!["model","query","historyRefs","page","confirmed","localOnlyConfirmed","cache"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||typeof b.query!=="string"||!b.query.trim()||b.query.length>500)fail(400,"Confirme busca local de trechos históricos");
- const cache=b.cache===undefined?false:b.cache;
+export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,prepare=false){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!(prepare?["model","historyRefs","page","pageCount","confirmed","localOnlyConfirmed"]:["model","query","historyRefs","page","confirmed","localOnlyConfirmed","cache"]).includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||(!prepare&&(typeof b.query!=="string"||!b.query.trim()||b.query.length>500)))fail(400,"Confirme busca local de trechos históricos");
+ const cache=prepare?true:b.cache===undefined?false:b.cache;
  if(typeof cache!=="boolean")fail(400,"Preferência de cache inválida");
  if(cache&&(!cacheOptions?.cache||typeof cacheOptions.identity!=="function"))fail(503,"Cache local indisponível");
  const page=b.page??1;if(!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Página inválida");
+ const pageCount=prepare?(b.pageCount??1):1;
+ if(!Number.isSafeInteger(pageCount)||pageCount<1||pageCount>2||page+pageCount-1>1000)fail(400,"Lote de páginas inválido");
  const previews=resolveSemanticHistories(store,b.historyRefs),candidates=[];
  let maxPage=0;
  for(const p of previews){
   const raw=store.get("conversationArchives",p.id).text,count=historyCount(raw.length);
   maxPage=Math.max(maxPage,Math.ceil(count/historyPageSize));
-  for(let index=(page-1)*historyPageSize;index<Math.min(page*historyPageSize,count);index++){
+  for(let index=(page-1)*historyPageSize;index<Math.min((page+pageCount-1)*historyPageSize,count);index++){
    const window=historyWindow(raw,index);
    if(window.text.trim())candidates.push({id:p.id,title:p.title,digest:p.digest,index,...window,sourceLength:raw.length});
   }
  }
- const coverage={page,maxPage,scanned:candidates.length,hasMore:page<Math.min(maxPage,1000)};
- if(!candidates.length)return {...coverage,items:[],reused:0,computed:0};
+ const pageEnd=Math.min(page+pageCount-1,Math.max(page,maxPage));
+ const coverage={page,maxPage,scanned:candidates.length,hasMore:pageEnd<Math.min(maxPage,1000),...(prepare?{pageEnd,nextPage:pageEnd<Math.min(maxPage,1000)?pageEnd+1:null}:{})};
+ if(!candidates.length)return {...coverage,...(prepare?{}:{items:[]}),reused:0,computed:0};
  const identity=cache?await cacheOptions.identity(b.model,signal):null;
  if(cache&&(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity)))fail(503,"Identidade do modelo inválida");
  const normalize=v=>{
@@ -331,14 +336,18 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions){
   return v.map(x=>x/mag);
  };
  // Query vector is always recomputed, never persisted. Keys are distinct from general memory search.
- const q=await embed(b.model,[b.query.trim()],signal,identity);
- if(!Array.isArray(q)||q.length!==1)fail(503,"Quantidade incorreta de vetores");
- const query=normalize(q[0]),vectors=[query],entries=[],misses=[];
+ let query=null,dimensions;
+ if(!prepare){
+  const q=await embed(b.model,[b.query.trim()],signal,identity);
+  if(!Array.isArray(q)||q.length!==1)fail(503,"Quantidade incorreta de vetores");
+  query=normalize(q[0]);dimensions=query.length;
+ }
+ const vectors=[query],entries=[],misses=[];
  let reused=0;
  for(const [i,p] of candidates.entries()){
   const key=cache?hash(JSON.stringify(["history-window-v2",b.model,identity,p.id,p.digest,p.index,p.start,p.end])):null;
-  const vector=key?cacheOptions.cache.read(key,query.length):null;
-  if(vector){vectors[i+1]=vector;entries.push({key,recordId:p.id,fileId:null,vector});reused++;}
+  const vector=key?cacheOptions.cache.read(key,dimensions):null;
+  if(vector){dimensions??=vector.length;vectors[i+1]=vector;entries.push({key,recordId:p.id,fileId:null,vector});reused++;}
   else misses.push({i,p,key});
  }
  for(let i=0;i<misses.length;i+=6){
@@ -347,7 +356,8 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions){
   if(!Array.isArray(out)||out.length!==batch.length)fail(503,"Quantidade incorreta de vetores");
   for(const [j,v] of out.entries()){
    const vector=normalize(v),m=batch[j];
-   if(vector.length!==query.length)fail(503,"Modelo retornou vetor inconsistente");
+   dimensions??=vector.length;
+   if(vector.length!==dimensions)fail(503,"Modelo retornou vetor inconsistente");
    vectors[m.i+1]=vector;
    if(cache)entries.push({key:m.key,recordId:m.p.id,fileId:null,vector});
   }
@@ -357,6 +367,7 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions){
  if(signal?.aborted)throw signal.reason;
  resolveSemanticHistories(store,b.historyRefs);
  if(cache)cacheOptions.cache.write(entries);
+ if(prepare)return {...coverage,reused,computed:misses.length};
  const items=candidates.map((p,i)=>({...p,score:Math.max(-1,Math.min(1,vectors[0].reduce((sum,x,k)=>sum+x*vectors[i+1][k],0)))})).sort((a,b)=>b.score-a.score||a.id-b.id||a.index-b.index).slice(0,8);
  return {...coverage,items,reused,computed:misses.length};
 }

@@ -1384,3 +1384,38 @@ test("Cache histórico opt-in: reaproveitamento após reinício, identidade, lim
   mutate=()=>req(ar+"/"+a.id,undefined,200,"DELETE");await req(search,body,409);assert.equal((await req(cache)).count,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Preparação incremental do índice histórico sem pergunta: lotes, retomada, busca quente e atomicidade",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-index-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],digest="a".repeat(64),mutate,failBatch=false;
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs,signal,identity)=>{
+  assert.equal(model,"embed:local");if(identity&&identity!==digest)throw Object.assign(Error("Modelo alterado"),{status:409});
+  assert.ok(inputs.length<=6);calls.push(...inputs);
+  if(mutate){const f=mutate;mutate=null;await f();}
+  if(failBatch&&calls.length>6)throw Object.assign(Error("Falha simulada"),{status:503});
+  return inputs.map(t=>/solar|energia/.test(t)?[1,0]:[0,1]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",index=prefix+"-index",search=prefix+"-passages",cache="/api/semantic-cache";
+  const a=await req(ar,{title:"Arquivo longo",source:"Núcleo local · busca semântica",text:("solar "+"x".repeat(493)).repeat(32)},201);
+  const p=await req(prefix,{id:a.id}),body={model:"embed:local",historyRefs:[{id:a.id,digest:p.digest}],confirmed:true,localOnlyConfirmed:true,page:1,pageCount:2};
+  await req(index,{...body,confirmed:false},400);await req(index,{...body,query:"não permitido"},400);await req(index,{...body,pageCount:3},400);await req(index,{...body,page:1000},400);assert.equal(calls.length,0);
+  failBatch=true;await req(index,body,503);assert.equal((await req(cache)).count,0);
+  failBatch=false;calls=[];
+  const first=await req(index,body);assert.equal(first.computed,24);assert.equal(first.reused,0);assert.equal(first.pageEnd,2);assert.equal(first.nextPage,3);assert.equal(calls.length,24);assert.equal(first.items,undefined);
+  assert.ok(calls.every(t=>t.length>100&&t.length<=600));assert.equal((await req(cache)).count,24);
+  await run.close();run=await start();calls=[];
+  const again=await req(index,body);assert.equal(again.reused,24);assert.equal(again.computed,0);assert.deepEqual(calls,[]);
+  const last=await req(index,{...body,page:3});assert.equal(last.pageEnd,3);assert.equal(last.nextPage,null);assert.equal(last.computed,8);assert.equal((await req(cache)).count,32);
+  calls=[];const {pageCount,...searchBody}=body;
+  const warm=await req(search,{...searchBody,query:"energia",cache:true,page:2});assert.equal(warm.reused,12);assert.equal(warm.computed,0);assert.deepEqual(calls,["energia"]);
+  digest="b".repeat(64);calls=[];mutate=()=>{digest="c".repeat(64);};await req(index,body,409);assert.equal((await req(cache)).count,32);
+  mutate=()=>req(ar+"/"+a.id,undefined,200,"DELETE");await req(index,body,409);assert.equal((await req(cache)).count,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

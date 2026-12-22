@@ -78,6 +78,7 @@ export default function CentralWork(){
    {status&&<>
     <div style={{display:"flex",gap:10,flexWrap:"wrap"}}><span className="chip">{status.historyIndexActive?"Indexação em processamento":running||status.triageActive?"Triagem em processamento":status.localAiBusy?"IA local ocupada":"IA local livre"}</span><span className="chip">{status.voiceActive?"Voz em transcrição":"Voz sem transcrição ativa"}</span><button className="chip" disabled={running||indexRunning||voiceBusy} onClick={()=>go({module:"autopilot"})}>{status.autopilot.enabled?"Autopilot ativo":"Autopilot desativado"}{status.autopilot.deferred?" · adiado":""} <ArrowUpRight size={12}/></button></div>
     <AutopilotAlerts/>
+    <PhysicalAcceptance/>
     <div style={{display:"grid",gap:6}}>
      <strong>Transcrição de áudio local</strong>
      <p className="small muted">{status.voice.ready?"Arquivos do motor encontrados":"Motor local não instalado"} · {status.voice.paused?"Novos trabalhos pausados":"Fila habilitada"} · {status.voice.automatic?"Novos áudios automáticos":"Inclusão manual"}</p>
@@ -99,6 +100,50 @@ export default function CentralWork(){
    <p className="small muted">A triagem é manual; sair desta tela durante a triagem solicita sua interrupção. A indexação autorizada em segundo plano continua enquanto o servidor estiver aberto.</p>
   </div>
  </section>;
+}
+
+const physicalSteps:Record<string,[string,string]>={
+ install:["Instalação no Windows","Abra o pacote em uma pasta de teste e inicie o Plan-B pelo Launcher."],
+ offlineRestart:["Reabertura sem internet","Crie uma nota fictícia, desligue a internet, feche e reabra. Verifique a nota."],
+ upgrade:["Atualização sem perda","Faça backup. Atualize uma cópia de teste, abra e confira os registros anteriores."],
+ backupRestore:["Backup e restauração","Com o servidor fechado, restaure um backup em pasta de teste e confira os registros."],
+ localChat:["IA local","Com Ollama e modelo local instalados, faça uma pergunta fictícia sem internet."],
+ semanticRecall:["Pesquisa semântica","Crie duas notas fictícias e pesquise por significado; confira a fonte."],
+ voice:["Captura e voz","Grave um áudio de teste, transcreva com o motor local e confira o texto."],
+ mobileCapture:["Captura no celular","Pareie o aparelho. Grave uma nota sem conexão, reconecte e confirme a entrega única."],
+ mobileChat:["IA pelo celular","Com permissão específica, consulte o modelo do PC e confira a resposta."],
+ mobileAlerts:["Pendências pelo celular","Autorize alertas, confira os títulos e revogue o aparelho; acesso deve ser recusado."],
+ windowControl:["AutoControl do Windows","Use Bloco de Notas fictício: selecione alvo, teste foco/teclado e F12; confirme que janela diferente recusa entrada."],
+ onlineOffline:["Alternância online/offline","Ative online, depois offline. Confira a desativação da ponte e dos conectores externos; dados locais permanecem."]
+};
+type PhysicalState="passed"|"failed"|"not_tested";
+type PhysicalReport={version:string;revision:number;items:{id:string;state:PhysicalState;at:string|null}[];observations:{platform:string;networkMode:string;databaseReadable:boolean;voiceFilesDetected:boolean;bridgeActive:boolean};generatedAt:string;evidence:string};
+function PhysicalAcceptance(){
+ const [report,setReport]=useState<PhysicalReport|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const operation=useRef<AbortController|null>(null);
+ useEffect(()=>()=>operation.current?.abort(),[]);
+ async function run(id?:string,state?:PhysicalState){
+  if(operation.current||id&&!report)return;
+  if(id&&state==="passed"&&!window.confirm("Você executou este teste nesta versão e confirmou o resultado no aparelho real?"))return;
+  const c=new AbortController();operation.current=c;setBusy(true);setError("");
+  try{const r=await localRequest<PhysicalReport>("/api/physical-acceptance",c.signal,id?{id,state,confirmed:true,version:report?.version,revision:report?.revision}:undefined);if(!c.signal.aborted)setReport(r);}
+  catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Validação indisponível");}
+  finally{if(operation.current===c){operation.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ function exportReport(){
+  if(!report)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="Plan-B-validacao-"+report.version+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
+ return <details className="panel" style={{padding:8}}><summary>Validação no seu computador e telefone</summary>
+  <p className="small muted">Roteiro de testes com dados fictícios. Resultados marcados pelo proprietário, separados de observações automáticas. Um novo pacote começa com testes não realizados. O arquivo exportado não inclui notas, conversas, chaves nem identificação da máquina.</p>
+  <button className="btn" disabled={busy} onClick={()=>void run()}>Carregar roteiro</button>
+  {error&&<p role="alert">{error}</p>}
+  {report&&<><p className="small">{report.version} · {report.items.filter(i=>i.state==="passed").length}/{report.items.length} confirmados pelo proprietário</p>
+   <p className="small muted">Observações: {report.observations.platform} · modo {report.observations.networkMode} · consulta SQLite {report.observations.databaseReadable?"responde":"falhou"} · arquivos de voz {report.observations.voiceFilesDetected?"detectados":"ausentes"} · ponte {report.observations.bridgeActive?"ativa":"inativa"}. Não comprovam funcionamento físico.</p>
+   {report.items.map(i=><article className="panel" style={{padding:8}} key={i.id}><strong>{physicalSteps[i.id]?.[0]||i.id}</strong><p className="small muted">{physicalSteps[i.id]?.[1]}</p><label>Resultado<select className="input" disabled={busy} value={i.state} onChange={e=>void run(i.id,e.target.value as PhysicalState)}><option value="not_tested">Não testado</option><option value="passed">Funcionou</option><option value="failed">Falhou</option></select></label>{i.at&&<p className="small muted">{new Date(i.at).toLocaleString("pt-BR")}</p>}</article>)}
+   <button className="btn" disabled={busy} onClick={exportReport}>Exportar relatório JSON</button></>}
+ </details>;
 }
 
 type AlertItem={key:string;digest:string;kind:string;id:number;condition:string;title:string;when:string|null;snoozedUntil:string|null};

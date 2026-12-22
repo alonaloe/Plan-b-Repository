@@ -1973,3 +1973,19 @@ test("AutoControl: seleção de janela com identidade completa e ações estrita
   execFileSync(ps,["-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(script,"utf16le").toString("base64")],{env:{...process.env,PB_TEST_SCRIPT:desktopScript},timeout:30000,stdio:"pipe"});
  }
 });
+
+test("Validação física: roteiro versionado local, revisão e relatório mínimo sem dados pessoais",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-physical-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});run=await start();
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const p="/api/physical-acceptance";await req("/api/cards",{title:"Nota privada fictícia",type:"nota",spaceId:1},201);
+  const first=await req(p);assert.equal(first.items.length,12);assert.ok(first.items.every(i=>i.state==="not_tested"));assert.equal(first.observations.databaseReadable,true);assert.equal(JSON.stringify(first).includes("Nota privada"),false);assert.equal(first.evidence,"owner_reported");
+  const b={id:"offlineRestart",state:"passed",revision:first.revision,version:first.version,confirmed:true};
+  await req(p,{...b,confirmed:false},400);await req(p,{...b,version:"old"},400);await req(p,{...b,notes:"private"},400);
+  const saved=await req(p,b);assert.equal(saved.revision,first.revision+1);assert.equal(saved.items.find(i=>i.id===b.id).state,"passed");
+  await req(p,b,409);await run.close();run=await start();assert.equal((await req(p)).items.find(i=>i.id===b.id).state,"passed");
+  const failed=await req(p,{...b,revision:saved.revision,state:"failed"});assert.equal(failed.items.find(i=>i.id===b.id).state,"failed");
+  const reset=await req(p,{...b,revision:failed.revision,state:"not_tested"});assert.equal(reset.items.find(i=>i.id===b.id).at,null);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

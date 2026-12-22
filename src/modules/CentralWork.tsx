@@ -97,10 +97,12 @@ export default function CentralWork(){
  </section>;
 }
 
-type CoverageItem={id:number;title:string;digest:string;total:number;indexed:number;reusable:number;missing:number;maxPage:number;nextPage:number|null;pageCount:number;truncated:boolean};
+type CoverageItem={id:number;title:string;digest:string;total:number;indexed:number;reusable:number;missing:number;maxPage:number;nextPage:number|null;pageCount:number;batchMissing:number;batchReusable:number;truncated:boolean};
 type CoverageResult={totalSources:number;items:CoverageItem[];nextBefore:number|null;capacity:number;cacheCount:number};
+type NextBatch={scanned:number;pages:number;totalSources:number;candidate:CoverageItem|null;nextBefore:number|null;capacity:number;cacheCount:number;mayEvict:boolean};
 function HistoryCoverage({unavailable,hasQueue,onQueued}:{unavailable:boolean;hasQueue:boolean;onQueued:()=>void}){
  const [models,setModels]=useState<{name:string}[]>([]),[model,setModel]=useState(""),[result,setResult]=useState<CoverageResult|null>(null),[cursors,setCursors]=useState<(number|null)[]>([null]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [nextBatch,setNextBatch]=useState<NextBatch|null>(null);
  const op=useRef<AbortController|null>(null),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;op.current?.abort();};},[]);
  async function run(fn:(signal:AbortSignal)=>Promise<void>){
@@ -108,23 +110,35 @@ function HistoryCoverage({unavailable,hasQueue,onQueued}:{unavailable:boolean;ha
   try{await fn(c.signal);}catch(e){if(mounted.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"Consulta local indisponível");}
   finally{if(op.current===c){op.current=null;if(mounted.current)setBusy(false);}}
  }
- function loadModels(){void run(async signal=>{const r=await localRequest<{models:{name:string}[]}>("/api/local-ai/models",signal);if(signal.aborted)return;setModels(r.models);setModel(r.models[0]?.name??"");setResult(null);setCursors([null]);if(!r.models.length)setNotice("Nenhum modelo local disponível.");});}
+ function loadModels(){void run(async signal=>{const r=await localRequest<{models:{name:string}[]}>("/api/local-ai/models",signal);if(signal.aborted)return;setModels(r.models);setModel(r.models[0]?.name??"");setResult(null);setNextBatch(null);setCursors([null]);if(!r.models.length)setNotice("Nenhum modelo local disponível.");});}
  function loadCoverage(stack:(number|null)[]){
   if(!model)return;
   void run(async signal=>{setResult(null);const r=await localRequest<CoverageResult>("/api/local-ai/semantic-history-coverage",signal,{model,before:stack.at(-1)??null,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted){setCursors(stack);setResult(r);}});
  }
- function queue(item:CoverageItem){
+ function discover(before:number|null){
+  if(!model)return;
+  void run(async signal=>{setNextBatch(null);const r=await localRequest<NextBatch>("/api/local-ai/semantic-history-next",signal,{model,before,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted)setNextBatch(r);});
+ }
+ function queue(item:CoverageItem,mayEvict=false){
   if(hasQueue||item.nextPage===null||!item.pageCount||!model)return;
-  if(!window.confirm("Criar uma fila local para "+item.title+", páginas "+item.nextPage+"–"+(item.nextPage+item.pageCount-1)+"? Nenhum texto será enviado à nuvem. A execução requer Retomar indexação."))return;
-  void run(async signal=>{await localRequest("/api/history-index-queue/create",signal,{model,historyRefs:[{id:item.id,digest:item.digest}],page:item.nextPage,pageCount:item.pageCount,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted){setNotice("Fila criada. Use Retomar indexação acima.");setResult(null);onQueued();}});
+  if(!window.confirm("Criar uma fila local para "+item.title+", páginas "+item.nextPage+"–"+(item.nextPage+item.pageCount-1)+"? Nenhum texto será enviado à nuvem. A execução requer Retomar indexação."+(mayEvict?" Atenção: o cache pode descartar vetores anteriores para abrir espaço.":"")))return;
+  void run(async signal=>{await localRequest("/api/history-index-queue/create",signal,{model,historyRefs:[{id:item.id,digest:item.digest}],page:item.nextPage,pageCount:item.pageCount,confirmed:true,localOnlyConfirmed:true});if(!signal.aborted){setNotice("Fila criada. Use Retomar indexação acima.");setResult(null);setNextBatch(null);onQueued();}});
  }
  const disabled=busy||unavailable;
  const pageTotal=result?.items.reduce((n,r)=>n+r.total,0)??0,pageIndexed=result?.items.reduce((n,r)=>n+r.indexed,0)??0;
  return <section style={{borderTop:"1px solid var(--border)",paddingTop:10,display:"grid",gap:6}}>
   <strong>Cobertura da memória histórica</strong>
   <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede o índice atual de consultas arquivadas do Núcleo, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
-  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled} onClick={loadModels}>Carregar modelos locais</button>{models.length>0&&<select aria-label="Modelo de embeddings para cobertura" className="input" disabled={disabled} value={model} onChange={e=>{setModel(e.target.value);setResult(null);setCursors([null]);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}<button className="btn" disabled={disabled||!model} onClick={()=>loadCoverage([null])}>Ver cobertura local</button></div>
-  {busy&&<p role="status" className="small">Consultando…</p>}{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled} onClick={loadModels}>Carregar modelos locais</button>{models.length>0&&<select aria-label="Modelo de embeddings para cobertura" className="input" disabled={disabled} value={model} onChange={e=>{setModel(e.target.value);setResult(null);setNextBatch(null);setCursors([null]);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}<button className="btn" disabled={disabled||!model} onClick={()=>loadCoverage([null])}>Ver cobertura local</button><button className="btn btn-accent" disabled={disabled||!model} onClick={()=>discover(null)}>Localizar próximo lote pendente</button></div>
+  {nextBatch&&<article className="panel" style={{padding:8,display:"grid",gap:6}}>
+   <strong>Descoberta de lotes pendentes</strong>
+   <p className="small muted">{nextBatch.scanned} fontes inspecionadas nesta busca · {nextBatch.totalSources} consultas no total · cache {nextBatch.cacheCount}/{nextBatch.capacity}. Prioridade para as mais recentes.</p>
+   {nextBatch.candidate?<><strong>{nextBatch.candidate.title}</strong><p className="small">Páginas {nextBatch.candidate.nextPage}–{(nextBatch.candidate.nextPage??1)+nextBatch.candidate.pageCount-1} · {nextBatch.candidate.batchMissing} novos vetores · {nextBatch.candidate.batchReusable} reutilizáveis</p>
+    {nextBatch.mayEvict&&<p role="alert" className="small">Cache próximo do limite: processar este lote poderá remover vetores antigos. Os textos originais serão preservados.</p>}
+    <button className="btn" disabled={disabled||hasQueue} onClick={()=>queue(nextBatch.candidate!,nextBatch.mayEvict)}>Criar fila sugerida</button></>:nextBatch.nextBefore!==null?<><p className="small">Nenhuma pendência no trecho examinado. Há arquivos mais antigos a verificar.</p><button className="btn" disabled={disabled} onClick={()=>discover(nextBatch.nextBefore)}>Continuar procura</button></>:<p className="small">Nenhum lote pendente no trecho examinado. Consulte novamente a partir das fontes recentes após alterações.</p>}
+   {hasQueue&&<p className="small muted">Descarte a fila atual antes de criar outra.</p>}
+  </article>}
+  {busy&&<><p role="status" className="small">Consultando…</p><button className="btn" onClick={()=>op.current?.abort()}>Cancelar consulta</button></>}{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {result&&<>
    <p className="small">{result.totalSources} consultas no total · cache {result.cacheCount}/{result.capacity} vetores (compartilhado)</p>
    {pageTotal>0&&<progress aria-label="Cobertura dos arquivos desta página" style={{width:"100%"}} value={pageIndexed} max={pageTotal}/>}
@@ -133,7 +147,7 @@ function HistoryCoverage({unavailable,hasQueue,onQueued}:{unavailable:boolean;ha
     <strong>{item.title}</strong>
     <p className="small muted">{item.indexed}/{item.total} registrados · {item.reusable} vetores antigos reutilizáveis · {item.missing} sem vetor{item.truncated?" · cobertura limitada a 1.000 páginas":""}</p>
     {item.total>0&&<progress aria-label={"Cobertura de "+item.title} style={{width:"100%"}} value={item.indexed} max={item.total}/>}
-    {item.nextPage!==null?<><p className="small">Próximo lote pendente: páginas {item.nextPage}–{item.nextPage+item.pageCount-1} de {item.maxPage}</p><button className="btn" disabled={disabled||hasQueue} onClick={()=>queue(item)}>Criar fila deste lote</button></>:<p className="small muted">{item.total?"Todos os trechos desta fonte estão registrados nesta consulta.":"Nenhum trecho não vazio."}</p>}
+    {item.nextPage!==null?<><p className="small">Próximo lote pendente: páginas {item.nextPage}–{item.nextPage+item.pageCount-1} de {item.maxPage}</p><button className="btn" disabled={disabled||hasQueue} onClick={()=>queue(item,item.batchMissing>Math.max(0,result.capacity-result.cacheCount))}>Criar fila deste lote</button></>:<p className="small muted">{item.total?"Todos os trechos desta fonte estão registrados nesta consulta.":"Nenhum trecho não vazio."}</p>}
    </article>)}
    {hasQueue&&<p className="small muted">Conclua ou descarte a fila atual antes de criar outra.</p>}
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled||cursors.length===1} onClick={()=>loadCoverage(cursors.slice(0,-1))}>Anterior</button><button className="btn" disabled={disabled} onClick={()=>loadCoverage(cursors)}>Atualizar página</button><button className="btn" disabled={disabled||result.nextBefore===null} onClick={()=>loadCoverage([...cursors,result.nextBefore])}>Próxima</button></div>

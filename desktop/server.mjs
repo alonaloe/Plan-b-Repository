@@ -1,7 +1,7 @@
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.70";
+const VERSION = "2.1-desktop-alpha.71";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -872,14 +872,15 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="semantic-history-path-preview"&&method==="POST"){
           return json(res,memoryLinks.resolveHistoryPath(await jsonBody(req)));
         }
-        if(parts[2]==="semantic-history-coverage"&&method==="POST"){
+        if(["semantic-history-coverage","semantic-history-next"].includes(parts[2])&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||!modelName(b.model))fail(400,"Escolha o modelo local de embeddings");
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
           aiRunning=true;const controller=new AbortController();
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
-            const result=await historyIndexCoverage(s,b,controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity});
+            const operation=parts[2]==="semantic-history-next"?discoverHistoryIndexBatch:historyIndexCoverage;
+            const result=await operation(s,b,controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity});
             if(controller.signal.aborted||res.destroyed)return;
             return json(res,result);
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}

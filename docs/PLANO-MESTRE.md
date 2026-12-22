@@ -259,3 +259,6 @@ TXT/MD em lote e exportação estruturada JSON, prévia sem escrita de duplicata
 
 ### Alpha 84 — Sequências locais do AutoControl
 Pré-validação integral, confirmação explícita de até dez ações de teclado, mesma janela alvo revalidada por ação, interrupção em erro ou cancelamento. Ver AUTO-SEQUENCE-001.md.
+
+### Alpha 85 — Mamon: consolidação local por moeda
+Relatório por conta e moeda, saldos cadastrados com datas distintas, entradas/saídas importadas por período, sem somar moedas ou duplicar lançamentos manuais. Exportação local JSON. Ver MAMON-REPORT-001.md.

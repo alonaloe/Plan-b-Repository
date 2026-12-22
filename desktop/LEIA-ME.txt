@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 84 (AUTO-SEQUENCE-001)
+PLAN-B DESKTOP 2.1 — ALPHA 85 (MAMON-REPORT-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -250,3 +250,5 @@ Alpha 82: na Central de Comando, abra Validação no seu computador e telefone, 
 Alpha 83: na Central, Importar documentos e históricos privados. Escolha TXT/MD (até 100 e 8 MiB por lote, 1 MiB por arquivo) ou JSON de conversas (até 100 conversas), informe a origem, revise duplicatas, selecione e confirme. Depois, decida se quer incluir os originais na memória histórica. Nenhum modelo é chamado na importação.
 
 Alpha 84: AutoControl, menu de controle, selecione janela alvo e escolha 10. Prepare até dez passos de texto/teclas, revise, confirme EXECUTAR. Cada passo revalida o foco da mesma janela e espera 3 segundos; F12 cancela. Falha interrompe passos posteriores, sem desfazer os anteriores. Teste no Bloco de Notas com dados fictícios.
+
+Alpha 85: Central, Mamon — consolidação por moeda. Escolha o período, consulte saldos registrados separados dos extratos do período e exporte JSON privado. Não soma moedas ou dados manuais aos extratos.

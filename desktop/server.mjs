@@ -10,7 +10,7 @@ import {saveCapture,previewCaptureBatch,importCaptureBatch} from "./quick-captur
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
-import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay} from "./mamon-bridge.mjs";
+import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport} from "./mamon-bridge.mjs";
 import { createGoogleCalendar } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.84";
+const VERSION = "2.1-desktop-alpha.85";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -952,6 +952,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         fail(400,"Operação Autopilot inválida");
       }
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="mamon-report"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de relatório inválida");
+        return json(res,financePeriodReport(s.list("financeAccounts"),s.list("financeMovements"),await jsonBody(req)));
+      }
       if(kind==="mamon-statement"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de extrato inválida");
         const b=await jsonBody(req);if(!plain(b)||!Number.isSafeInteger(b.accountId)||b.accountId<1)fail(400,"Selecione uma conta");

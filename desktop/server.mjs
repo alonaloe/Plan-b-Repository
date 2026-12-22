@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.65";
+const VERSION = "2.1-desktop-alpha.66";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -799,7 +799,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="semantic-history-path-preview"&&method==="POST"){
           return json(res,memoryLinks.resolveHistoryPath(await jsonBody(req)));
         }
-        if(parts[2]==="semantic-history-passages"&&method==="POST"){
+        if(["semantic-history-passages","semantic-history-index"].includes(parts[2])&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||!modelName(b.model))fail(400,"Escolha um modelo de embeddings local");
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
@@ -807,7 +807,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           aiRunning=true;const controller=new AbortController();
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
-            const result=await searchHistoryPassages(s,b,(m,i,signal,identity)=>ollama.embed(m,i,signal,identity),controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity});
+            const result=await searchHistoryPassages(s,b,(m,i,signal,identity)=>ollama.embed(m,i,signal,identity),controller.signal,{cache:semanticCache,identity:ollama.embeddingIdentity},parts[2]==="semantic-history-index");
             if(controller.signal.aborted||res.destroyed)return;
             return json(res,result);
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}

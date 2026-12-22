@@ -202,3 +202,6 @@ Pesquisa por significado em páginas das consultas escolhidas (inclusive além d
 
 ### Alpha 65 — Cache persistente de trechos históricos
 Reutilização opt-in dos vetores locais entre consultas e reinícios, chaves por versão de janela, digest da fonte e modelo, limpeza e revalidação concorrente. Ver HISTORY-PASSAGE-CACHE-001.md.
+
+### Alpha 66 — Preparação incremental do índice histórico
+Preparação sem pergunta das consultas escolhidas, lotes de até duas páginas (72 janelas), reaproveitamento persistente e próximo lote explícito, com cancelamento e validação atômica. Ver HISTORY-INDEX-001.md.

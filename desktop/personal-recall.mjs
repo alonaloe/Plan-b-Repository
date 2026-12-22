@@ -421,36 +421,71 @@ export async function searchIndexedHistory(store,b,embed,signal,cacheOptions){
 
 // Read-only coverage of a bounded page of archives for the exact local model.
 // Count usable registered vectors separately from reusable legacy cache entries.
-export async function historyIndexCoverage(store,b,signal,cacheOptions){
+async function historyCoverageIdentity(store,b,signal,cacheOptions){
  if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="before,confirmed,localOnlyConfirmed,model"||b.confirmed!==true||b.localOnlyConfirmed!==true||!(b.before===null||Number.isSafeInteger(b.before)&&b.before>0))fail(400,"Confirme a consulta local de cobertura");
  if(!cacheOptions?.cache||typeof cacheOptions.identity!=="function")fail(503,"Índice local indisponível");
  const identity=await cacheOptions.identity(b.model,signal);
  if(signal?.aborted)throw signal.reason;
  if(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(503,"Identidade do modelo inválida");
- const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,b.before,b.before);
+ return identity;
+}
+function historyCoveragePage(store,model,identity,before,cache){
+ const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,before,before);
  const totalSources=store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text'").get(semanticArchiveSource).n;
- const registered=new Map(cacheOptions.cache.historyRows(b.model,identity).map(r=>[r.key,r]));
+ const registered=new Map(cache.historyRows(model,identity).map(r=>[r.key,r]));
  const items=[];
  for(const {id} of rows.slice(0,10)){
   const record=store.get("conversationArchives",id),digest=hash(JSON.stringify([record.title,record.source,record.text]));
   const count=historyCount(record.text.length),maxPage=Math.min(1000,Math.ceil(count/historyPageSize));
-  let total=0,indexed=0,reusable=0,missing=0,nextPage=null,pageCount=0,previousPending=null;
+  let total=0,indexed=0,reusable=0,missing=0,nextPage=null,pageCount=0,previousPending=null,batchMissing=0,batchReusable=0;
   for(let page=1;page<=maxPage;page++){
-   let pending=false;
+   let pending=false,pageMissing=0,pageReusable=0;
    for(let index=(page-1)*historyPageSize;index<Math.min(page*historyPageSize,count);index++){
     const p={id,digest,index,...historyWindow(record.text,index)};
     if(!p.text.trim())continue;
     total++;
-    const key=historyCacheKey(b.model,identity,p),vector=cacheOptions.cache.read(key);
+    const key=historyCacheKey(model,identity,p),vector=cache.read(key);
     const entry=registered.get(key);
     if(vector&&entry?.id===id&&entry.digest===digest&&entry.idx===index)indexed++;
-    else{pending=true;if(vector)reusable++;else missing++;}
+    else{pending=true;if(vector){reusable++;pageReusable++;}else{missing++;pageMissing++;}}
    }
-   if(pending){if(nextPage===null){nextPage=page;pageCount=1;}else if(previousPending===page-1&&page===nextPage+pageCount&&pageCount<32)pageCount++;previousPending=page;}
+   if(pending){if(nextPage===null){nextPage=page;pageCount=1;batchMissing=pageMissing;batchReusable=pageReusable;}else if(previousPending===page-1&&page===nextPage+pageCount&&pageCount<32){pageCount++;batchMissing+=pageMissing;batchReusable+=pageReusable;}previousPending=page;}
   }
-  items.push({id,title:record.title,digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,truncated:Math.ceil(count/historyPageSize)>1000});
+  items.push({id,title:record.title,digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,batchMissing,batchReusable,truncated:Math.ceil(count/historyPageSize)>1000});
  }
- return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cacheLimit,cacheCount:cacheOptions.cache.status().count};
+ return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cacheLimit,cacheCount:cache.status().count};
+}
+
+export async function historyIndexCoverage(store,b,signal,cacheOptions){
+ const identity=await historyCoverageIdentity(store,b,signal,cacheOptions);
+ return historyCoveragePage(store,b.model,identity,b.before,cacheOptions.cache);
+}
+
+// Locate a pending batch across up to five bounded pages. No embeddings or writes.
+// Keep a continuation cursor if more archives remain; never repeatedly scan without user action.
+export async function discoverHistoryIndexBatch(store,b,signal,cacheOptions){
+ const identity=await historyCoverageIdentity(store,b,signal,cacheOptions);
+ let before=b.before,scanned=0,pages=0,found=null,coverage;
+ for(;pages<5;){
+  if(signal?.aborted)throw signal.reason;
+  coverage=historyCoveragePage(store,b.model,identity,before,cacheOptions.cache);
+  pages++;
+  // Inspect in newest-first order; all counts refer to this snapshot, not whole-database coverage.
+  for(const item of coverage.items){
+   scanned++;
+   if(item.nextPage!==null){found=item;break;}
+  }
+  if(found||coverage.nextBefore===null)break;
+  before=coverage.nextBefore;
+  await new Promise(resolve=>setImmediate(resolve));
+ }
+ if(signal?.aborted)throw signal.reason;
+ if(await cacheOptions.identity(b.model,signal)!==identity)fail(409,"Modelo alterado durante a descoberta; consulte novamente");
+ if(signal?.aborted)throw signal.reason;
+ if(found)resolveSemanticHistory(store,{id:found.id,digest:found.digest});
+ const cacheCount=cacheOptions.cache.status().count;
+ return {scanned,pages,totalSources:coverage.totalSources,candidate:found,nextBefore:found?null:coverage.nextBefore,capacity:cacheLimit,cacheCount,
+  mayEvict:!!found&&found.batchMissing>Math.max(0,cacheLimit-cacheCount)};
 }
 
 // Durable cursor for owner-selected historical indexing. No text, query, or vector in queue metadata.

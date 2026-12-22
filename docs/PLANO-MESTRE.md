@@ -217,3 +217,6 @@ Ranking dos trechos registrados para o modelo local, entre diferentes arquivos e
 
 ### Alpha 70 — Cobertura do índice histórico na Central
 Consulta somente local e paginada, por modelo e fonte, distingue registros pesquisáveis, vetores antigos reutilizáveis e ausências; prepara a próxima faixa contígua pendente de até 32 páginas mediante confirmação, aproveitando a fila durável existente. A execução continua exigindo retomada explícita. Ver HISTORY-INDEX-COVERAGE-001.md.
+
+### Alpha 71 — Descoberta do próximo lote histórico
+A Central encontra a primeira faixa pendente entre até 50 fontes, em ordem de recência, com cursor de continuação, previsão de vetores novos/reutilizáveis e aviso de capacidade do cache. Não cria nem executa filas sem confirmação. Ver HISTORY-INDEX-DISCOVERY-002.md.

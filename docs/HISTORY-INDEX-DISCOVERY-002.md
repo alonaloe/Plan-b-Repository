@@ -1,0 +1,8 @@
+# Alpha 71 — HISTORY-INDEX-DISCOVERY-002
+Base: Alpha 70, b55091aeb7670db79ee90881272e24acafabcbc4.
+
+- Central de Comando: descoberta sob demanda da primeira faixa de páginas pendentes do índice histórico por modelo de embeddings, priorizando consultas mais recentes. Examina até cinco páginas de dez fontes; se não encontrar uma faixa, retorna cursor para continuar caso ainda haja fontes anteriores. A interface distingue resultado vazio no segmento examinado de uma busca incompleta.
+- Sugestão informa fonte identificada, intervalo contíguo de até 32 páginas, vetores novos e legados reutilizáveis. A pesquisa é somente leitura, não envia textos ao Ollama nem gera vetores. Confirma identidade do modelo antes/depois e revalida digest da fonte antes de responder. A fila existente volta a validar a fonte ao criar e executar.
+- Se novos vetores excederem o espaço disponível no cache compartilhado (4096), avisa antes de confirmar criação da fila; não elimina textos originais e não faz rotação automática. A previsão é uma fotografia do cache e pode mudar após outras operações. Cancelamento entre páginas e consultas de identidade.
+- Testes HTTP/SQLite com Ollama simulado: escopo vazio, consentimento, fonte recente, 50 fontes completas e cursor para antiga pendente, nenhuma inferência/escrita durante descoberta, cache cheio sem descarte, alteração do modelo e exclusão concorrente do candidato.
+- Limites: ainda não é indexação contínua autônoma; o usuário localiza, cria e autoriza cada fila. Cursor não persiste entre sessões; reexecute a partir das fontes recentes após mudanças. Modelo real, relevância semântica e Windows físico pendentes. Sem alteração de main, Netlify ou dados pessoais.

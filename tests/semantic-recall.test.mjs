@@ -1599,3 +1599,43 @@ test("Cobertura histórica na Central: paginação, lacunas, vetores legados, mo
   await req(ar+"/"+a.id,undefined,200,"DELETE");assert.equal((await req(coverage,query)).totalSources,10);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Descoberta do próximo lote histórico: recentes primeiro, continuação limitada, capacidade e revalidação",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-next-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=0,identities=0,onIdentity=null,digest="a".repeat(64);
+ const ollama={embeddingIdentity:async()=>{identities++;if(onIdentity)await onIdentity();return digest;},embed:async(model,inputs)=>{calls+=inputs.length;return inputs.map(()=>[1,0]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",next=prefix+"-next",cache="/api/semantic-cache";
+  const query={model:"embed:local",before:null,confirmed:true,localOnlyConfirmed:true};
+  const add=(title,text=title)=>req(ar,{title,source:"Núcleo local · busca semântica",text},201);
+  const prep=async(a)=>{const p=await req(prefix,{id:a.id});return req(prefix+"-index",{model:query.model,historyRefs:[{id:a.id,digest:p.digest}],page:1,pageCount:1,confirmed:true,localOnlyConfirmed:true});};
+  const empty=await req(next,query);assert.equal(empty.candidate,null);assert.equal(empty.nextBefore,null);assert.equal(empty.scanned,0);
+  await req(next,{...query,confirmed:false},400);await req(next,{...query,before:-1},400);
+  const older=await add("Fonte antiga não indexada","solar ".repeat(1000));
+  for(let i=0;i<50;i++)await prep(await add("Consulta fictícia "+i));
+  const newest=await add("Nova consulta");
+  const beforeCalls=calls,newestPending=await req(next,query);
+  assert.equal(newestPending.candidate.id,newest.id);assert.equal(newestPending.candidate.batchMissing,1);assert.equal(newestPending.scanned,1);
+  assert.equal(calls,beforeCalls);assert.equal((await req(cache)).count,50);assert.equal((await req("/api/desktop-work")).historyIndex,null);
+  await prep(newest);
+  const bounded=await req(next,query);assert.equal(bounded.candidate,null);assert.equal(bounded.scanned,50);assert.equal(bounded.pages,5);assert.ok(bounded.nextBefore);
+  const continued=await req(next,{...query,before:bounded.nextBefore});assert.equal(continued.candidate.id,older.id);assert.equal(continued.candidate.batchMissing,12);assert.equal(continued.scanned,2);assert.equal(continued.mayEvict,false);
+  assert.equal(calls,51);
+  // Fill the shared cache with unrelated synthetic entries; discovery must warn, not evict.
+  await run.close();const {DatabaseSync}=await import("node:sqlite"),db=new DatabaseSync(join(dataDir,"plan-b.sqlite"));
+  const put=db.prepare("INSERT INTO semantic_cache(key,record_id,file_id,vector,touched) VALUES(?,?,NULL,?,?)");
+  const v=Buffer.alloc(8);v.writeFloatLE(1);
+  db.exec("BEGIN");for(let i=0;i<4096-51;i++)put.run("test-"+i,older.id,v,0);db.exec("COMMIT");db.close();run=await start();
+  const full=await req(next,{...query,before:bounded.nextBefore});assert.equal(full.cacheCount,4096);assert.equal(full.mayEvict,true);assert.equal((await req(cache)).count,4096);assert.equal(calls,51);
+  // A changed model or removed candidate during the final identity check cannot be returned as current.
+  let n=0;onIdentity=()=>{if(++n===2)digest="b".repeat(64);};await req(next,{...query,before:bounded.nextBefore},409);onIdentity=null;digest="a".repeat(64);
+  n=0;onIdentity=async()=>{if(++n===2)await req(ar+"/"+older.id,undefined,200,"DELETE");};await req(next,{...query,before:bounded.nextBefore},409);onIdentity=null;
+  const none=await req(next,{...query,before:bounded.nextBefore});assert.equal(none.candidate,null);assert.equal(none.nextBefore,null);assert.equal(calls,51);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -2,7 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAutoControl } from "./autocontrol.mjs";
+import { createAutoControl, validateWindowElements, selectWindowButton } from "./autocontrol.mjs";
 const dataDir=process.env.PLANB_DATA_DIR?resolve(process.env.PLANB_DATA_DIR):resolve(dirname(fileURLToPath(import.meta.url)),"../Dados");
 const agent=createAutoControl({auditDir:join(dataDir,"AutoControl")});
 const rl=createInterface({input:stdin,output:stdout});
@@ -47,9 +47,27 @@ try{
     }
     let target=null;
     while(!stopping&&agent.status().mode==="local-control"){
-     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 7. Selecionar janela alvo de teclado | 8. Focar janela alvo | 9. Limpar alvo | 10. Sequência de teclado | 0. Desativar controle");
+     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 7. Selecionar janela alvo de teclado | 8. Focar janela alvo | 9. Limpar alvo | 10. Sequência de teclado | 11. Acionar botão identificado | 0. Desativar controle");
      const op=(await rl.question("Escolha: ")).trim();let a;
      if(op==="0"){await agent.disableControl();break;}
+     if(op==="11"){
+      if(!target){console.log("Selecione uma janela primeiro (opção 7).");continue;}
+      if(await rl.question("Ler botões nesta janela localmente? Digite LISTAR: ")!=="LISTAR")continue;
+      console.log("Alterne para a janela alvo em até 3 segundos. F12 cancela.");
+      const raw=await agent.inspectWindow(target,true),snapshot=validateWindowElements(raw);
+      if(snapshot.truncated){console.log("Inventário parcial: nenhuma invocação disponível.");continue;}
+      const buttons=snapshot.items.map((item,index)=>({item,index})).filter(({item})=>item.role==="Button"&&item.enabled&&item.name.trim());
+      console.table(buttons.map(({item,index})=>({n:index+1,nome:item.name,x:item.bounds.x,y:item.bounds.y})));
+      const n=Number((await rl.question("Número do botão (0 cancela): ")).trim());
+      if(!Number.isInteger(n)||n<1)continue;
+      const selector=selectWindowButton(raw,n-1);
+      console.log("Botão escolhido:",selector.name,selector.bounds);
+      if(await rl.question("Invocar este botão uma vez? Digite EXECUTAR: ")!=="EXECUTAR")continue;
+      console.log("Volte à mesma janela em até 3 segundos. F12 cancela.");
+      try{await agent.invokeElement(target,selector,true);console.log("InvokePattern aceito; confira o resultado na janela.");}
+      catch{console.error("Invocação não confirmada. Confira a janela e o efeito antes de repetir.");}
+      continue;
+     }
      if(op==="10"){
       if(!target){console.log("Selecione uma janela primeiro.");continue;}
       const steps=[];

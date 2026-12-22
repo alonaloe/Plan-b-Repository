@@ -560,13 +560,15 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         const worker=new Worker(new URL("./maintenance.mjs",import.meta.url),{workerData:{task:"planb-backup-verify",dataDir:resolve(dataDir),id:b.id,instance:s.meta("instance")},execArgv:[]});
         backupWorker=worker;
         const cancel=()=>{if(!res.writableEnded)void worker.terminate();};res.once("close",cancel);
+        let result;
         try{
-          const result=await new Promise((resolve,reject)=>{worker.once("message",resolve);worker.once("error",reject);worker.once("exit",()=>reject(Error("Verificação interrompida")));});
-          if(res.destroyed)return;
-          if(!result.ok)fail(409,"Backup inválido, alterado ou indisponível");
-          return json(res,result.result);
-        }catch(e){if(res.destroyed)return;if(e.status)throw e;fail(409,"Verificação interrompida ou indisponível");}
-        finally{res.off("close",cancel);await worker.terminate();if(backupWorker===worker)backupWorker=null;}
+          result=await new Promise((resolve,reject)=>{worker.once("message",resolve);worker.once("error",reject);worker.once("exit",()=>reject(Error("Verificação interrompida")));});
+        }catch{result={ok:false};}
+        finally{res.off("close",cancel);try{await worker.terminate();}finally{if(backupWorker===worker)backupWorker=null;}}
+        // Release the worker before replying so a subsequent request cannot race its cleanup.
+        if(res.destroyed)return;
+        if(!result.ok)fail(409,"Backup inválido, alterado ou indisponível");
+        return json(res,result.result);
       }
       if(kind==="desktop-work"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");

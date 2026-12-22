@@ -9,6 +9,7 @@ type Result={evidenceTicket:string|null;sourcePages:number;sourcePageEnd:number;
 type HistoryPreview={id:number;title:string;digest:string;text:string;truncated:boolean};
 type RelatedItem={id:number;title:string;digest:string;score:number;relatedTo:number;linkTicket:string|null;existingLinkId:number|null};
 type SavedHistoryLinks={items:{linkId:number;relatedTo:number;id:number;title:string;digest:string}[];unavailable:number;truncated:boolean};
+type HistoryPaths={depth:number;items:{id:number;title:string;digest:string;relatedTo:number;distance:number;path:{id:number;title:string}[];linkIds:number[]}[];unavailable:number;truncated:boolean};
 type RelatedHistory={page:number;total:number;scanned:number;hasMore:boolean;items:RelatedItem[]};
 type Answer={histories?:{id:number;reference:string;title:string;truncated:boolean}[];profileApplied?:boolean;history?:{id:number;title:string;truncated:boolean};archiveTicket:string|null;model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
 const depthKey="plan-b:semantic-depth";
@@ -22,7 +23,8 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [historyList,setHistoryList]=useState<{id:number;title:string;createdAt:string}[]|null>(null),[historyPreviews,setHistoryPreviews]=useState<HistoryPreview[]>([]),[resumePrompt,setResumePrompt]=useState(""),[resumeModel,setResumeModel]=useState(""),[resumeConfirm,setResumeConfirm]=useState(false),[resumeAnswer,setResumeAnswer]=useState<Answer|null>(null),[resumeSaved,setResumeSaved]=useState<{id:number;duplicate:boolean}|null>(null);
  const [related,setRelated]=useState<RelatedHistory|null>(null),[relatedPage,setRelatedPage]=useState(1),[relatedConsent,setRelatedConsent]=useState(false);
  const [historyLinks,setHistoryLinks]=useState<SavedHistoryLinks|null>(null),[linkReview,setLinkReview]=useState<{item:RelatedItem;preview:HistoryPreview}|null>(null),[linkMessage,setLinkMessage]=useState("");
- useEffect(()=>{setRelated(null);setRelatedPage(1);setRelatedConsent(false);setHistoryLinks(null);setLinkReview(null);setLinkMessage("");},[historyPreviews,model]);
+ const [historyPaths,setHistoryPaths]=useState<HistoryPaths|null>(null),[pathDepth,setPathDepth]=useState(2);
+ useEffect(()=>{setRelated(null);setRelatedPage(1);setRelatedConsent(false);setHistoryLinks(null);setHistoryPaths(null);setLinkReview(null);setLinkMessage("");},[historyPreviews,model]);
  const [cache,setCache]=useState(false),[cacheStatus,setCacheStatus]=useState<{count:number;bytes:number}|null>(null);
  const [depth,setDepth]=useState<Depth>(preferredDepth),[page,setPage]=useState(1),[passagePage,setPassagePage]=useState(1),[sourcePages,setSourcePages]=useState(1),[passagePages,setPassagePages]=useState(1);
  const scopeKey=JSON.stringify({...filters,query:""});
@@ -80,6 +82,12 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
   try{setHistoryLinks(await api.post<SavedHistoryLinks>("/api/local-ai/semantic-history-links",{historyRefs:historyPreviews.map(p=>({id:p.id,digest:p.digest}))}));}
   catch(e){setError(e instanceof Error?e.message:"Vínculos indisponíveis");}finally{guard.current=false;setBusy(false);}
  }
+ async function loadHistoryPaths(){
+  if(guard.current||!historyPreviews.length)return;
+  guard.current=true;setBusy(true);setError("");setHistoryPaths(null);
+  try{setHistoryPaths(await api.post<HistoryPaths>("/api/local-ai/semantic-history-paths",{historyRefs:historyPreviews.map(p=>({id:p.id,digest:p.digest})),depth:pathDepth}));}
+  catch(e){setError(e instanceof Error?e.message:"Caminhos indisponíveis");}finally{guard.current=false;setBusy(false);}
+ }
  async function reviewLink(item:RelatedItem){
   if(guard.current||!item.linkTicket||!historyPreviews.some(p=>p.id===item.relatedTo))return;
   guard.current=true;setBusy(true);setError("");setLinkReview(null);setLinkMessage("");
@@ -95,7 +103,7 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
   try{
    const r=await api.post<{id:number;duplicate:boolean}>("/api/local-ai/semantic-history-link",{ticket:linkReview.item.linkTicket,confirmed:true});
    setRelated(v=>v?{...v,items:v.items.map(h=>h.id===linkReview.item.id?{...h,existingLinkId:r.id}:h)}:null);
-   setLinkMessage(r.duplicate?"Vínculo já existente.":"Vínculo salvo na rede de memória.");setLinkReview(null);setHistoryLinks(null);
+   setLinkMessage(r.duplicate?"Vínculo já existente.":"Vínculo salvo na rede de memória.");setLinkReview(null);setHistoryLinks(null);setHistoryPaths(null);
   }catch(e){setError(e instanceof Error?e.message:"Vínculo não salvo");}finally{guard.current=false;setBusy(false);}
  }
  async function continueHistory(){
@@ -162,6 +170,13 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
       {linkMessage&&<p role="status">{linkMessage}</p>}
       <button className="btn" disabled={busy} onClick={()=>void loadHistoryLinks()}>Ver vínculos já salvos (offline)</button>
       {historyLinks&&<><p className="small muted">{historyLinks.items.length} vínculos atuais · {historyLinks.unavailable} indisponíveis.{historyLinks.truncated?" Lista limitada a 30.":""}</p>{historyLinks.items.map(h=><article className="panel" style={{padding:8}} key={h.linkId}><strong>{h.title}</strong><p className="small muted">Vínculo #{h.linkId} com H{historyPreviews.findIndex(p=>p.id===h.relatedTo)+1}</p><button className="btn" disabled={busy||historyPreviews.length>=3||historyPreviews.some(p=>p.id===h.id)} onClick={()=>void historyAction(h.id,h.digest)}>Revisar e adicionar</button></article>)}</>}
+      <div style={{display:"grid",gap:6,borderTop:"1px solid var(--border)",paddingTop:8}}>
+       <strong>Explorar caminhos da memória (offline)</strong>
+       <p className="small muted">Segue somente vínculos atuais entre consultas do Núcleo. Uma cadeia indireta não comprova relação direta nem cria novos vínculos. Cada resultado pode ser revisado antes de entrar no contexto.</p>
+       <label>Profundidade <select className="input" value={pathDepth} disabled={busy} onChange={e=>{setPathDepth(Number(e.target.value));setHistoryPaths(null);}}>{[1,2,3].map(d=><option key={d} value={d}>{d} {d===1?"vínculo":"vínculos"}</option>)}</select></label>
+       <button className="btn" disabled={busy} onClick={()=>void loadHistoryPaths()}>Explorar caminhos registrados</button>
+       {historyPaths&&<><p className="small muted">{historyPaths.items.length} consultas alcançadas · {historyPaths.unavailable} vínculos indisponíveis.{historyPaths.truncated?" Limite de 30 consultas atingido.":""} Caminhos verificados no momento da busca.</p>{historyPaths.items.length===0?<p>Nenhum caminho atual encontrado.</p>:historyPaths.items.map(h=><article className="panel" style={{padding:8}} key={h.id}><strong>{h.title}</strong><p className="small muted">{h.distance===1?"Relação direta":"Relação indireta"} · {h.distance} {h.distance===1?"vínculo":"vínculos"}</p><ol style={{paddingLeft:20,margin:"6px 0"}}>{h.path.map((p,i)=><li key={p.id}>{p.title}{i>0&&<span className="small muted"> · vínculo #{h.linkIds[i-1]}</span>}</li>)}</ol><button className="btn" disabled={busy||historyPreviews.length>=3||historyPreviews.some(p=>p.id===h.id)} onClick={()=>void historyAction(h.id,h.digest)}>Revisar e adicionar</button></article>)}</>}
+      </div>
      </section>
      <label>Modelo conversacional local <select className="input" value={resumeModel} disabled={busy} onChange={e=>{setResumeModel(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}><option value="">Escolha um modelo</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
      <textarea className="input" rows={3} maxLength={6000} value={resumePrompt} disabled={busy} placeholder="Continue sua conversa com uma nova pergunta" onChange={e=>{setResumePrompt(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}/>

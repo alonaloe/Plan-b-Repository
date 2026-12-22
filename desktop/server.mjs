@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.78";
+const VERSION = "2.1-desktop-alpha.79";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -428,7 +428,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const health=createHostHealth({dataDir:resolve(dataDir)});
   const localVoice=voiceEngine??createLocalVoice({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,transcribe:async(input,signal)=>{
+  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     if(!localVoice.status().ready)fail(409,"Motor de voz local não instalado no PC");
     aiRunning=true;
@@ -877,8 +877,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair"){
-          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
-          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false));
+          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed","alertsAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false,b.alertsAllowed??false));
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");

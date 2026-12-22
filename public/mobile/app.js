@@ -78,7 +78,35 @@ function archiveUI(){
  for(const b of $("pcArchiveResults").querySelectorAll("button"))b.disabled=locked;
  $("restorePcArchive").disabled=locked||!session?.chatModel||!historyState.enabled;
 }
-function state(){archiveUI();if(historyInstance!==(session?.instance??null)){const status=$("chatStatus").textContent;clearAnswer();message("chatStatus",status);refreshHistory();}message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting||voiceBusy;$("record").disabled=busy||requesting||voiceBusy;$("attachment").disabled=!!recorder||busy||requesting||voiceBusy;$("discard").disabled=!!recorder||busy||voiceBusy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy||voiceBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;$("forget").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;
+let alertBusy=false,alertOffset=0,alertNext=null,alertSession=null,alertGeneration=0;
+const alertNames={overdue:"Obrigação atrasada",dueSoon:"Obrigação próxima",pendingTransactions:"Movimento pendente",unpaidWork:"Trabalho a receber",vehiclesExpired:"Prazo de veículo vencido",vehiclesDueSoon:"Prazo de veículo próximo",expiredRates:"Taxa desatualizada"};
+function clearAlerts(){alertGeneration++;alertSession=null;alertOffset=0;alertNext=null;$("alertRows").replaceChildren();message("alertsStatus","");}
+function alertsUI(){
+ const allowed=!!session?.alertsAllowed,connected=connection==="connected";
+ $("pilotAlerts").hidden=!allowed;
+ if(!allowed||!connected||alertSession&&alertSession!==session)clearAlerts();
+ const locked=!allowed||!connected||alertBusy;
+ $("loadAlerts").disabled=locked;$("prevAlerts").disabled=locked||alertOffset===0;$("nextAlerts").disabled=locked||alertNext===null;
+}
+async function loadAlerts(offset){
+ if(alertBusy||!session?.alertsAllowed||connection!=="connected")return;
+ const current=session,generation=++alertGeneration;alertBusy=true;alertsUI();
+ try{
+  const r=await post("/alerts",{instance:current.instance,offset},current.token);
+  if(current!==session||generation!==alertGeneration||connection!=="connected")return;
+  if(r.instance!==current.instance||!Array.isArray(r.items)||r.items.length>25)throw Error("Resposta inválida");
+  alertSession=current;alertOffset=offset;alertNext=r.nextOffset;
+  $("alertRows").replaceChildren(...r.items.map(a=>{const li=document.createElement("li");li.textContent=(alertNames[a.condition]||"Pendência")+" · "+a.title+(a.when?" · "+a.when:"");return li;}));
+  message("alertsStatus",(r.total-r.snoozed)+" ativos · "+r.snoozed+" adiados no PC");
+ }catch(e){if(current===session&&generation===alertGeneration){clearAlerts();if(e.status===401){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}message("alertsStatus",e.message);}}
+ finally{alertBusy=false;state();}
+}
+$("loadAlerts").addEventListener("click",()=>void loadAlerts(0));
+$("prevAlerts").addEventListener("click",()=>void loadAlerts(Math.max(0,alertOffset-25)));
+$("nextAlerts").addEventListener("click",()=>{if(alertNext!==null)void loadAlerts(alertNext);});
+$("clearAlerts").addEventListener("click",()=>{clearAlerts();alertsUI();});
+window.addEventListener("pagehide",clearAlerts);
+function state(){archiveUI();alertsUI();if(historyInstance!==(session?.instance??null)){const status=$("chatStatus").textContent;clearAnswer();message("chatStatus",status);refreshHistory();}message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting||voiceBusy;$("record").disabled=busy||requesting||voiceBusy;$("attachment").disabled=!!recorder||busy||requesting||voiceBusy;$("discard").disabled=!!recorder||busy||voiceBusy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy||voiceBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;$("forget").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;
  const model=session?.chatModel;message("chatPermission",model?"Modelo autorizado no PC: "+model:"Vincule um aparelho com permissão de consulta no Desktop.");
  $("memoryPanel").hidden=!session?.memoryAllowed;$("memoryArchiveOption").hidden=!session?.archiveReadAllowed;$("memoryIncludeArchives").disabled=chatting||memoryBusy||voiceBusy;if(!session?.archiveReadAllowed)$("memoryIncludeArchives").checked=false;$("searchMemory").disabled=!session?.memoryAllowed||chatting||pairing||syncing||memoryBusy||voiceBusy||connection!=="connected";$("memoryQuery").disabled=chatting||memoryBusy||voiceBusy;
  $("clearMemory").hidden=!memoryItems.length;$("clearMemory").disabled=chatting||memoryBusy;

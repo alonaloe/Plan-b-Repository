@@ -789,3 +789,49 @@ test("Hub: vínculos por embeddings confirmados, idempotentes, persistentes e in
   assert.equal((await req("/api/conversationArchives/"+archived.id)).text,"Estudos de astronomia");assert.equal((await req("/api/cards/"+card.id)).body,"Nota alterada");assert.equal((await req("/api/cards/"+source.card.id)).body,"Origem alterada");
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Backup portátil da rede: remapeia cartões e arquivos, preserva evidências, exclui fontes não recuperáveis e rejeita corrupção atomicamente",async()=>{
+ const {randomUUID,createHash}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-portable-links-")),distDir=join(root,"dist");let run;
+ const ollama={embed:async(m,i)=>i.map(()=>[1,0])};
+ const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=data=>startDesktop({distDir,dataDir:join(root,data),port:0,mobilePort:0,ollama});run=await start("source");
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const capture=await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Origem portátil fictícia"},201);
+  const card=await req("/api/cards",{type:"nota",title:"Destino fictício",body:"Nota distinta"},201);
+  const archive=await req("/api/conversationArchives",{title:"Conversa fictícia",source:"teste",text:"Arquivo distinto"},201);
+  const item=(await req("/api/capture-hub/list",{state:"todos"})).items[0];
+  const found=await req("/api/capture-hub/related-memory",{id:item.id,digest:item.digest,model:"test:local",page:1,includeArchives:true,confirmed:true,localOnlyConfirmed:true});
+  for(const i of found.items)await req("/api/capture-hub/related-memory-link",{ticket:i.linkTicket,confirmed:true},201);
+  const backup=await req("/api/export");assert.equal(backup.memoryLinks.items.length,2);
+  const extra={terms:[],semantic:null,createdAt:new Date().toISOString(),digestA:"f".repeat(64),digestB:"e".repeat(64)};
+  const keys=["c:"+capture.card.id,"c:"+card.id].sort();
+  backup.memoryLinks.items.push({...extra,a:keys[0]+":v:100",b:keys[1]},{...extra,a:"a:999999",b:keys[0]});
+  backup.memoryLinks.items.push({...extra,a:"a:"+archive.id,b:"c:"+card.id});
+  await run.close();run=await start("destination");
+  await req("/api/cards",{type:"nota",title:"Pré-existente",body:"Não modificar"},201);
+  await req("/api/cards",{type:"nota",title:"Outro pré-existente",body:"Intacto"},201);
+  const invalid=structuredClone(backup);invalid.memoryLinks.items[0].digestA="bad";
+  const before=(await req("/api/cards")).length;await req("/api/import",invalid,400);assert.equal((await req("/api/cards")).length,before);assert.equal((await req("/api/memory-links/list")).total,0);
+  const receipt=await req("/api/import",backup);assert.deepEqual(receipt.memoryLinks,{imported:2,duplicates:0,skippedVoice:1,skippedMissing:1,skippedChanged:1});
+  const list=await req("/api/memory-links/list");assert.equal(list.total,2);assert.equal(list.capacity,2000);assert.deepEqual(list.lastImport,receipt.memoryLinks);
+  assert.ok(list.items.every(i=>i.status==="current"&&i.semantic.method==="embedding"&&i.semantic.score===1));
+  const target=list.items.flatMap(i=>[i.a,i.b]).find(i=>i.title==="Destino fictício");assert.notEqual(target.cardId,card.id);assert.equal((await req("/api/cards/"+target.cardId)).body,"Nota distinta");
+  assert.ok(list.items.some(i=>[i.a,i.b].some(s=>s.archiveId!=null&&s.title==="Conversa fictícia")));
+  assert.equal((await req("/api/cards")).find(c=>c.title==="Pré-existente").body,"Não modificar");
+  await req("/api/import",backup,409);
+  const again=await req("/api/export");assert.equal(again.memoryLinks.items.length,2);
+  await run.close();run=await start("destination");assert.equal((await req("/api/memory-links/list")).total,2);
+  // A larger valid backup exercises pagination and adjacency outside the previous limit.
+  const space={id:1,name:"Mapa portátil",kind:"pessoal",color:"#ffffff"};
+  const cards=Array.from({length:207},(_,i)=>({id:i+1,spaceId:1,type:"nota",title:i===1?"Nó antigo único":"Nó fictício "+i,body:"Dados "+i,data:{}}));
+  const rows=cards.slice(1).map(c=>{const pair=[cards[0],c].sort((a,b)=>("c:"+a.id).localeCompare("c:"+b.id));return {a:"c:"+pair[0].id,b:"c:"+pair[1].id,digestA:hash([pair[0].title,pair[0].body]),digestB:hash([pair[1].title,pair[1].body]),terms:["conexão"],semantic:null,createdAt:new Date().toISOString()};});
+  const bulk={formato:"plan-b-backup-v2",spaces:[space],cards,memoryLinks:{version:1,items:rows}};
+  const report=await req("/api/import",bulk);assert.equal(report.memoryLinks.imported,206);
+  const p1=await req("/api/memory-links/list?page=1"),p3=await req("/api/memory-links/list?page=3");assert.equal(p1.total,208);assert.equal(p1.items.length,100);assert.equal(p3.items.length,8);assert.ok(p3.items.some(i=>i.a.title==="Nó fictício 0"||i.b.title==="Nó fictício 0"));
+  const filters={query:"Nó antigo único"},rootRef=(await req("/api/personal-recall",filters)).items.find(i=>i.title==="Nó antigo único");
+  const graph=await req("/api/memory-links/neighborhood",{filters,ref:{cardId:rootRef.cardId,fileId:rootRef.fileId,digest:rootRef.digest},depth:1,includeArchives:false});assert.equal(graph.edges.length,1);
+  await req("/api/memory-links/list?page=21",undefined,400);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

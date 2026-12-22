@@ -166,3 +166,6 @@ Central Desktop exibe contadores privados da fila de voz, pendências de revisã
 
 ### Alpha 53 — Hub → rede de conhecimento
 - Confirmação de relações por embeddings no Hub, tickets temporários, validação de versões e persistência na rede existente. Originais preservados; relações consultáveis e removíveis. Ver HUB-LINKS-001.md.
+
+### Alpha 54 — Portabilidade da rede
+- Capacidade de 2.000 vínculos, lista paginada e consulta por adjacência. Backup JSON com IDs remapeados e hashes revalidados; relatório de vínculos de voz/alterados/ausentes não restaurados. Ver MEMORY-PORTABLE-001.md.

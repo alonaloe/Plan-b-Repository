@@ -8,7 +8,7 @@ import {createBackup,restoreBackup,makeManifest,verifyPackage,activeVersion,inst
 const prepare=(root,label)=>{
  mkdirSync(join(root,"dist"),{recursive:true});mkdirSync(join(root,"desktop"),{recursive:true});
  writeFileSync(join(root,"dist","index.html"),"<html><head></head><body>"+label+"</body></html>");
- for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
+ for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
  return makeManifest(root);
 };
 test("backup SQLite verificável inclui anexos, bloqueia servidor ativo e restaura com cópia de segurança",async()=>{
@@ -66,4 +66,44 @@ test("pacote verificado e atualização/rollback preservam dados, recusam arquiv
  assert.equal(readFileSync(join(root,"Dados","keep.txt"),"utf8"),"preservar");
  assert.equal(verifyPackage(root).id,a.id);
  }finally{if(app)await app.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("backup integral autenticado restaura anexo e memória em instalação nova; recusa adulteração e sobrescrita",async()=>{
+ const {createEncryptedBackup,verifyEncryptedBackup,restoreEncryptedBackup}=await import("../desktop/maintenance.mjs");
+ const root=mkdtempSync(join(tmpdir(),"pb-sealed-")),fresh=join(root,"fresh"),distDir=join(root,"dist"),pass="senha fictícia longa 2026";
+ let app;try{
+  prepare(root,"sealed");
+  app=await startDesktop({dataDir:join(root,"Dados"),distDir,port:0});
+  const req=async(path,b)=>{const r=await fetch(app.url+path,{method:b?"POST":"GET",headers:{origin:app.url,"content-type":"application/json"},body:b?JSON.stringify(b):undefined});assert.ok(r.ok,await r.clone().text());return r.json();};
+  const card=await req("/api/cards",{title:"Memória fictícia protegida",type:"nota",body:"sentinela texto secreto 98765"});
+  const archive=await req("/api/conversationArchives",{title:"Conversa fictícia",source:"local",text:"histórico protegido"});
+  const content="sentinela anexo secreto 1234".repeat(90000);
+  const result=await fetch(app.url+"/api/files?card="+card.id,{method:"POST",headers:{origin:app.url,"content-type":"text/plain","x-file-name":"a.txt"},body:content});assert.equal(result.status,201);const attachment=await result.json();
+  assert.throws(()=>createEncryptedBackup(root,pass),/banco está em uso/);
+  await app.close();app=null;
+  assert.throws(()=>createEncryptedBackup(root,"curta"),/12 caracteres/);
+  const sealed=createEncryptedBackup(root,pass), bytes=readFileSync(sealed.file);
+  assert.equal(sealed.inventory.attachments,1);assert.equal(sealed.inventory.conversations,1);
+  assert.equal(bytes.subarray(0,8).toString(),"PBDBENC1");
+  assert.equal(bytes.includes(Buffer.from("sentinela")),false);assert.equal(bytes.includes(Buffer.from("SQLite format")),false);
+  assert.equal(verifyEncryptedBackup(sealed.file,pass).valid,true);
+  const second=createEncryptedBackup(root,pass);assert.notDeepEqual(readFileSync(second.file),bytes);
+  assert.throws(()=>verifyEncryptedBackup(sealed.file,"uma senha errada longa"),/Senha incorreta/);
+  const corrupt=join(root,"tampered.pbbackup");let damaged=Buffer.from(bytes);damaged[50]^=1;writeFileSync(corrupt,damaged);
+  assert.throws(()=>restoreEncryptedBackup(fresh,corrupt,pass),/alterado/);assert.equal(existsSync(join(fresh,"Dados","plan-b.sqlite")),false);
+  writeFileSync(corrupt,bytes.subarray(0,-1));assert.throws(()=>verifyEncryptedBackup(corrupt,pass),/Tamanho/);
+  assert.equal(restoreEncryptedBackup(fresh,sealed.file,pass).restored.attachments,1);
+  assert.throws(()=>restoreEncryptedBackup(fresh,sealed.file,pass),/instalação nova/);
+  app=await startDesktop({dataDir:join(fresh,"Dados"),distDir,port:0});
+  assert.equal((await req("/api/cards/"+card.id)).title,"Memória fictícia protegida");
+  assert.equal((await req("/api/conversationArchives/"+archive.id)).text,"histórico protegido");
+  assert.equal(await (await fetch(app.url+"/api/files/"+attachment.id)).text(),content);
+ }finally{await app?.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test("manifesto Alpha 99 inclui motor documental e rejeita alteração no módulo",()=>{
+ const root=mkdtempSync(join(tmpdir(),"pb-engine-manifest-"));
+ try{const m=prepare(root,"engine");assert.ok(m.files["desktop/document-text.mjs"]);assert.equal(verifyPackage(root).id,m.id);
+ writeFileSync(join(root,"desktop","document-text.mjs"),"alterado");assert.throws(()=>verifyPackage(root),/Arquivo alterado/);}
+ finally{rmSync(root,{recursive:true,force:true});}
 });

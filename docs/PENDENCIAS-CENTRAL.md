@@ -37,3 +37,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 92: envio de documentos pelo telefone pareado quando o PC está acessível; fila offline persistente de documentos, teste físico e integração direta com fontes externas pendentes.
 
 - Alpha 93: fila offline de documentos independente com recibo confirmado, capacidade e vínculo; falta teste físico IndexedDB/PWA, envio programado e extração PDF/OCR.
+
+- Alpha 94: descrição/transcrição sugerida de PNG/JPEG por modelo visual Ollama local, revisão e gravação explícitas; faltam OCR determinístico, PDF e teste com modelo visual físico instalado.

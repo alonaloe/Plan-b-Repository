@@ -2232,3 +2232,45 @@ test("Fila de documentos: mantém pendência sem recibo exato, bloqueia outra in
  assert.deepEqual(await deliverDocuments({rows,session,send,remove}),{sent:1,blocked:1});assert.deepEqual(removed,[id]);assert.equal(requests.length,1);
  assert.equal(requests[0].b.requestId,id);assert.equal(requests[0].b.instance,"pc-a");
 });
+
+test("Visão de documento: modelo local, revisão sem gravação automática, concorrência e recibo de uso único",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-document-vision-")),distDir=join(root,"dist");let run;const calls=[];let mutate;
+ const ollama={chat:async(input)=>{calls.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Leitura fictícia não verificada",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,ollama});
+  const req=async(path,body,status=200,method=body===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const bytes=Buffer.from([137,80,78,71,13,10,26,10,1,2]),image=await req("/api/document-capture",{name:"imagem.png",category:"Outro",note:"Descrição original",base64:bytes.toString("base64"),confirmed:true},201);
+  const input={cardId:image.card.id,fileId:image.attachments[0].id,model:"ficticio-vision",confirmed:true,localOnlyConfirmed:true},path="/api/document-vision/";
+  await req(path+"analyze",{...input,localOnlyConfirmed:false},400);
+  await req(path+"analyze",{...input,fileId:9999},404);assert.equal(calls.length,0);
+  const first=await req(path+"analyze",input);assert.equal(calls[0].image,bytes.toString("base64"));assert.deepEqual(calls[0].references,[]);
+  assert.equal((await req("/api/cards/"+image.card.id)).body,"Descrição original");
+  await req(path+"save",{ticket:first.ticket,text:"Texto revisado",confirmed:false},400);
+  await req(path+"save",{ticket:first.ticket,text:"Texto revisado",confirmed:true});
+  const saved=await req("/api/cards/"+image.card.id);assert.match(saved.body,/Descrição original.*não verificada.*Texto revisado/s);
+  await req(path+"save",{ticket:first.ticket,text:"Outro",confirmed:true},409);
+  const second=await req(path+"analyze",input);
+  await req("/api/cards/"+image.card.id,{body:"Alterado pelo proprietário"},200,"PATCH");
+  await req(path+"save",{ticket:second.ticket,text:"Não deve sobrescrever",confirmed:true},409);
+  mutate=()=>req("/api/cards/"+image.card.id,{body:"Alterado durante inferência"},200,"PATCH");
+  await req(path+"analyze",input,409);
+  assert.equal((await req("/api/cards/"+image.card.id)).body,"Alterado durante inferência");
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Cliente visual Ollama: exige GGUF local com vision e envia imagem somente ao loopback",async()=>{
+ let caps=["completion"],remote=false,chatCalls=[];
+ const client=createOllamaClient(async(url,opts)=>{
+  assert.ok(url.startsWith("http://127.0.0.1:11434/"));
+  let data;
+  if(url.endsWith("/api/tags"))data={models:[{name:"ficticio:vision",size:100,details:{format:"gguf"}}]};
+  else if(url.endsWith("/api/show"))data={details:{format:"gguf"},capabilities:caps,...(remote?{remote_host:"cloud"}:{})};
+  else {chatCalls.push(JSON.parse(opts.body));data={done:true,message:{role:"assistant",content:"Descrição fictícia"}};}
+  return new Response(JSON.stringify(data),{status:200});
+ });
+ const input={model:"ficticio:vision",prompt:"Descrever imagem",image:"dGVzdGU=",references:[]};
+ await assert.rejects(()=>client.chat(input),e=>e.status===400);assert.equal(chatCalls.length,0);
+ caps=["completion","vision"];remote=true;await assert.rejects(()=>client.chat(input),e=>e.status===400);assert.equal(chatCalls.length,0);
+ remote=false;assert.equal((await client.chat(input)).text,"Descrição fictícia");
+ assert.deepEqual(chatCalls[0].messages[1].images,[input.image]);
+});

@@ -321,6 +321,34 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   </>}
  </section>;
 }
+function DocumentVision({cardId,fileId,onSaved}:{cardId:number;fileId:number;onSaved:()=>void}){
+ const [models,setModels]=useState<{name:string}[]>([]),[model,setModel]=useState(""),[ticket,setTicket]=useState(""),[draft,setDraft]=useState(""),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
+ const lock=useRef(false),op=useRef<AbortController|null>(null);
+ useEffect(()=>()=>op.current?.abort(),[]);
+ async function run(action:"models"|"analyze"|"save"){
+  if(lock.current)return;
+  if(action==="analyze"&&(!model||!window.confirm("Analisar esta imagem com o modelo instalado neste computador? Nenhum resultado será salvo sem sua revisão.")))return;
+  if(action==="save"&&(!ticket||!draft.trim()||!window.confirm("Adicionar o texto revisado à memória pesquisável deste documento, identificado como análise não verificada?")))return;
+  lock.current=true;setBusy(true);setStatus("");const c=new AbortController();op.current=c;
+  try{
+   if(action==="models"){const res=await api.get<{models:{name:string}[]}>("/api/local-ai/models");if(!c.signal.aborted){setModels(res.models);setModel(res.models[0]?.name??"");if(!res.models.length)setStatus("Nenhum modelo local instalado.");}}
+   else{
+    if(action==="analyze"){setTicket("");setDraft("");}
+    const r=await fetch("/api/document-vision/"+action,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify(action==="analyze"?{cardId,fileId,model,confirmed:true,localOnlyConfirmed:true}:{ticket,text:draft,confirmed:true})});
+    const result=await r.json();if(!r.ok)throw Error(result.error||"Operação visual indisponível");if(c.signal.aborted)return;
+    if(action==="analyze"){setTicket(result.ticket);setDraft(String(result.text).slice(0,4000).replace(/[\uD800-\uDBFF]$/,""));setStatus(result.truncated||String(result.text).length>4000?"Resposta parcial. Revise o trecho antes de salvar.":"Sugestão do modelo, não verificada. Revise e corrija antes de salvar.");}
+    else{setTicket("");setDraft("");setStatus("Texto revisado adicionado ao documento.");onSaved();}
+   }
+  }catch(e){if(!c.signal.aborted)setStatus(e instanceof Error?e.message:"Operação visual indisponível");}
+  finally{if(op.current===c){op.current=null;lock.current=false;if(!c.signal.aborted)setBusy(false);}}
+ }
+ return <div style={{display:"grid",gap:8,marginTop:8}}>
+  <button className="btn" disabled={busy} onClick={()=>void run("models")}>Carregar modelos para visão local</button>
+  {!!models.length&&<><label>Modelo local (deve suportar visão)<select className="input" value={model} disabled={busy} onChange={e=>{setModel(e.target.value);setTicket("");setDraft("");}}>{models.map(m=><option key={m.name}>{m.name}</option>)}</select></label><button className="btn" disabled={busy||!model} onClick={()=>void run("analyze")}>Analisar imagem</button></>}
+  {ticket&&<><label>Revise o texto sugerido<textarea className="input" rows={5} maxLength={4000} value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)}/></label><button className="btn btn-accent" disabled={busy||!draft.trim()} onClick={()=>void run("save")}>Guardar texto revisado</button></>}
+  {status&&<p role="status" className="small">{status}</p>}
+ </div>;
+}
 function DocumentCapture({onSaved}:{onSaved:()=>void}){
  const [file,setFile]=useState<File|null>(null),[category,setCategory]=useState("Outro"),[note,setNote]=useState(""),[busy,setBusy]=useState(false),[status,setStatus]=useState("");
  const lock=useRef(false),input=useRef<HTMLInputElement>(null);
@@ -390,6 +418,6 @@ export default function QuickCapture(){
  <VoicePanel onSentToHub={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}} focusVoice={nav.voice===true} audios={history.flatMap(({card,attachments})=>attachments.filter(a=>types.includes(a.mime)).map(a=>({id:a.id,title:card.title,name:a.name})))}/>
  <MobileBridge onImport={()=>{void refresh();bump();setHubRefresh(n=>n+1);}}/>
  <section className="panel" style={panel}><h2>Últimas capturas ({history.length})</h2>{!history.length&&<p className="small muted">Nenhuma captura registrada.</p>}
- {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a></div>)}<CaptureOrganizer card={card} files={attachments.filter(a=>types.includes(a.mime))} onCreated={()=>bump()}/></article>)}</section>
+ {history.map(({card,attachments})=><article key={card.id} className="panel" style={panel}><strong>{card.title}</strong><span className="small muted">{new Date(card.createdAt).toLocaleString("pt-BR")}</span>{card.body&&<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{card.body}</p>}{attachments.map(a=><div key={a.id}>{types.includes(a.mime)&&<audio controls preload="none" src={"/api/quick-capture/audio/"+a.id} style={{maxWidth:"100%"}}/>}<a href={"/api/files/"+a.id} download={a.name}>Baixar · {a.name}</a>{["image/png","image/jpeg"].includes(a.mime)&&card.data?.captureDocument&&<DocumentVision cardId={card.id} fileId={a.id} onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>}</div>)}<CaptureOrganizer card={card} files={attachments.filter(a=>types.includes(a.mime))} onCreated={()=>bump()}/></article>)}</section>
  </div>;
 }

@@ -268,3 +268,5 @@ Alpha 91: Captura rápida — Receber documento. PDF, PNG, JPEG, TXT ou MD até 
 Alpha 92: Ponte celular — Enviar documento ao PC. Somente dispositivo vinculado, instância exata, PC acessível. Arquivo original e descrição enviados para o Hub; confirmação mínima, sem leitura ou consulta de anexos. Não há fila offline para documentos; mantenha o original até confirmação.
 
 Alpha 93: Ponte celular — Guardar documentos pendentes na fila IndexedDB separada, inclusive sem PC acessível após pareamento. Envio manual ao PC vinculado e eliminação somente após recibo exato. Até 8 arquivos/30 MiB base64; mantenha originais.
+
+Alpha 94: Hub — análise visual de imagens PNG/JPEG recebidas, modelo Ollama local com capacidade vision, descrição/transcrição sugerida. Revise e confirme para incorporar à memória. Não é OCR garantido e não interpreta PDF.

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Activity,ArrowUpRight,Pause,Play,RefreshCw} from "lucide-react";
+import {Activity,ArrowUpRight,Database,Pause,Play,RefreshCw} from "lucide-react";
 import {useApp} from "../store";
 
 type QueueSummary={id:string;revision:number;model:string;createdAt:string;total:number;pending:number;done:number;error:number;stale:number;reviewable:number;retryable:number;outdated:number};
@@ -76,6 +76,49 @@ export default function CentralWork(){
     <button className="btn" disabled={running||voiceBusy} onClick={openHub}>Abrir fila no Hub <ArrowUpRight size={14}/></button>
    </div>
    <p className="small muted">A retomada é manual. Sair desta tela durante uma análise solicita sua interrupção; cada resultado já confirmado permanece no banco.</p>
+  </div>
+ </section>;
+}
+
+type BackupItem={id:string;createdAt:string|null;bytes:number|null;status:"unverified"|"unavailable"};
+type BackupCatalog={available:boolean;total:number;items:BackupItem[]};
+type BackupReceipt={id:string;valid:true;createdAt:string|null;bytes:number;sameInstance:boolean;inventory:{records:number;attachments:number;audio:number;attachmentBytes:number;conversations:number;voiceJobs:number;reviewedVoice:number;memoryLinks:number;profile:boolean}};
+const backupDate=(date:string|null)=>date?new Date(date).toLocaleString("pt-BR"):"data indisponível";
+export function CentralBackups(){
+ const [catalog,setCatalog]=useState<BackupCatalog|null>(null),[selected,setSelected]=useState(""),[receipt,setReceipt]=useState<BackupReceipt|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const op=useRef<AbortController|null>(null),mounted=useRef(false);
+ async function run(fn:(signal:AbortSignal)=>Promise<void>){
+  if(op.current)return;const c=new AbortController();op.current=c;setBusy(true);setError("");setReceipt(null);
+  try{await fn(c.signal);}catch(e){if(mounted.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"Backup indisponível");}
+  finally{if(op.current===c){op.current=null;if(mounted.current)setBusy(false);}}
+ }
+ function refresh(){return run(async signal=>{
+  setCatalog(null);setSelected("");
+  const value=await localRequest<BackupCatalog>("/api/backup-catalog",signal);
+  if(mounted.current&&!signal.aborted){setCatalog(value);setSelected(value.items.find(i=>i.status==="unverified")?.id??"");}
+ });}
+ useEffect(()=>{mounted.current=true;void refresh();return()=>{mounted.current=false;op.current?.abort();op.current=null;};},[]);
+ const item=catalog?.items.find(i=>i.id===selected);
+ function verify(){if(!item||item.status!=="unverified"||!window.confirm("Verificar este backup local? Não serão restaurados nem alterados dados."))return;
+  return run(async signal=>{const result=await localRequest<BackupReceipt>("/api/backup-catalog/verify",signal,{id:item.id,confirmed:true});if(mounted.current&&!signal.aborted)setReceipt(result);});
+ }
+ return <section className="panel" style={{marginBottom:16}}>
+  <header className="panel-head"><h3><Database size={17}/> Backups e recuperação</h3><button className="btn" disabled={busy} onClick={()=>void refresh()} aria-label="Atualizar lista de backups"><RefreshCw size={15}/></button></header>
+  <div className="pad" style={{display:"grid",gap:8}}>
+   {error&&<p role="alert">{error}</p>}
+   {busy&&<p role="status" className="small muted">Consultando ou verificando backup local…</p>}
+   {catalog&&!catalog.available&&<p className="small muted">Catálogo indisponível fora da instalação Desktop padrão. Use o Launcher.</p>}
+   {catalog?.available&&<><p className="small">{catalog.total} pasta(s) de backup encontrada(s). {catalog.total>20?"Exibindo as 20 mais recentes.":""}</p>
+    {catalog.items.length===0?<p className="muted">Nenhum backup nesta instalação. Feche o servidor e use a opção 4 do Launcher para criar um.</p>:<>
+     <label>Backup local<select className="input" value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);setReceipt(null);setError("");}}><option value="">Selecione</option>{catalog.items.map(b=><option key={b.id} value={b.id}>{backupDate(b.createdAt)} · {b.id.slice(-8)} · {b.status==="unavailable"?"Indisponível":"Não verificado"}</option>)}</select></label>
+     {item&&item.bytes!==null&&<p className="small muted">{(item.bytes/1048576).toFixed(1)} MiB · data declarada no manifesto, ainda não validada.</p>}
+     <button className="btn" disabled={busy||item?.status!=="unverified"} onClick={()=>void verify()}>Verificar integridade</button>
+    </>}
+   </>}
+   {receipt&&<div role="status"><strong>Integridade verificada nesta consulta</strong><p className="small">{receipt.sameInstance?"Mesma instalação":"Outra instalação — restaure somente em pasta nova."}</p>
+    <p className="small">{receipt.inventory.records} registros · {receipt.inventory.attachments} anexos · {receipt.inventory.audio} áudios · {receipt.inventory.voiceJobs} trabalhos de voz · {receipt.inventory.reviewedVoice} revisões · {receipt.inventory.conversations} conversas · {receipt.inventory.memoryLinks} vínculos · perfil {receipt.inventory.profile?"presente":"ausente"}</p>
+   </div>}
+   <p className="small muted">Verificação não substitui restauração nem garante autoria. Para criar ou restaurar, feche o Plan-B e use as opções 4 ou 5 do Launcher. Os backups SQLite não são criptografados.</p>
   </div>
  </section>;
 }

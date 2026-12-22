@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync,
 import { resolve, join, dirname, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { acquireDataLock } from "./lock.mjs";
+import {isMainThread,parentPort,workerData} from "node:worker_threads";
 
 // Bound memory use even for large voice/attachment-rich databases.
 const sha=path=>{
@@ -14,7 +15,7 @@ const stamp=()=>new Date().toISOString().replace(/[:.]/g,"-")+"-"+randomUUID().s
 const dataFile=root=>join(root,"Dados","plan-b.sqlite");
 const regular=p=>{const st=lstatSync(p);return st.isFile()&&!st.isSymbolicLink();};
 const validId=id=>typeof id==="string"&&/^[0-9a-f]{20,64}$/.test(id);
-const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
+const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
 
 function inspectDb(file){
   if(!regular(file))throw Error("Banco não é um arquivo regular");
@@ -86,6 +87,43 @@ export function verifyBackup(folder){
   const {source,manifest,info}=checkBackup(folder);
   return {valid:true,format:manifest.format,createdAt:manifest.createdAt,bytes:lstatSync(source).size,inventory:info.inventory};
 }
+// Catalog only the installation's generated backup folders; never expose absolute paths.
+const catalogId=id=>typeof id==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}$/.test(id);
+function catalogRoot(dataDir){
+  const dir=resolve(dataDir);
+  if(dir.split(sep).at(-1).toLowerCase()!=="dados")return null;
+  const root=join(dirname(dir),"Backups");
+  if(!existsSync(root))return root;
+  const st=lstatSync(root);
+  if(!st.isDirectory()||st.isSymbolicLink())throw Error("Pasta de backups inválida");
+  return root;
+}
+export function listBackupCatalog(dataDir){
+  const root=catalogRoot(dataDir);
+  if(!root)return {available:false,total:0,items:[]};
+  if(!existsSync(root))return {available:true,total:0,items:[]};
+  const ids=readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&!e.isSymbolicLink()&&catalogId(e.name)).map(e=>e.name).sort().reverse();
+  return {available:true,total:ids.length,items:ids.slice(0,20).map(id=>{
+    try{
+      const folder=join(root,id),m=join(folder,"backup.json"),db=join(folder,"plan-b.sqlite");
+      if(!regular(m)||!regular(db)||lstatSync(m).size>65536)throw Error();
+      const b=readJson(m),createdAt=new Date(b.createdAt);
+      if(b.format!==1||!Number.isFinite(createdAt.getTime())||typeof b.sha256!=="string"||!(/^[a-f0-9]{64}$/).test(b.sha256))throw Error();
+      return {id,createdAt:createdAt.toISOString(),bytes:lstatSync(db).size,status:"unverified"};
+    }catch{return {id,createdAt:null,bytes:null,status:"unavailable"};}
+  })};
+}
+export function verifyCatalogBackup(dataDir,id,instance){
+  if(!catalogId(id))throw Error("Identificador de backup inválido");
+  const root=catalogRoot(dataDir);if(!root)throw Error("Catálogo indisponível");
+  const folder=join(root,id);
+  const {source,manifest,info}=checkBackup(folder);
+  return {id,valid:true,createdAt:typeof manifest.createdAt==="string"&&Number.isFinite(Date.parse(manifest.createdAt))?new Date(manifest.createdAt).toISOString():null,bytes:lstatSync(source).size,inventory:info.inventory,sameInstance:info.instance===instance};
+}
+if(!isMainThread&&workerData?.task==="planb-backup-verify"){
+  try{parentPort.postMessage({ok:true,result:verifyCatalogBackup(workerData.dataDir,workerData.id,workerData.instance)});}
+  catch{parentPort.postMessage({ok:false});}
+}
 export function restoreBackup(root,folder){
   return locked(root,"restauração",()=>{
     const {source,manifest,info}=checkBackup(folder);
@@ -131,11 +169,11 @@ function walk(dir,prefix=""){
 export function makeManifest(root){
   const agentFiles=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agentFiles.length===1)throw Error("Pacote AutoControl incompleto");
-  const files=[...walk(join(root,"dist"),"dist/"),"desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs",...agentFiles,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs"].filter(p=>existsSync(join(root,p)))].sort();
+  const files=[...walk(join(root,"dist"),"dist/"),"desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs",...agentFiles,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs","desktop/maintenance.mjs"].filter(p=>existsSync(join(root,p)))].sort();
   if(files.some(p=>!allowedPath(p)))throw Error("Nome de arquivo inválido no pacote");
   const entries=Object.fromEntries(files.map(p=>[p,sha(join(root,p))]));
   const id=createHash("sha256").update(JSON.stringify(entries)).digest("hex");
-  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.56",files:entries};
+  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.57",files:entries};
   writeFileSync(join(root,"package-manifest.json"),JSON.stringify(manifest,null,2));return manifest;
 }
 export function verifyPackage(root){
@@ -144,10 +182,11 @@ export function verifyPackage(root){
   if(m.format!==1||m.schema!==1||!validId(m.id)||typeof m.version!=="string"||!m.files||Array.isArray(m.files))throw Error("Pacote incompatível");
   const list=Object.keys(m.files).sort();
   const required=["dist/index.html","desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs"];
+  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");
   if(list.length>5000||!required.every(p=>list.includes(p))||list.some(p=>!allowedPath(p)||!(/^[0-9a-f]{64}$/.test(m.files[p]))))throw Error("Manifesto inválido");
   const agents=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agents.length===1)throw Error("Pacote AutoControl incompleto");
-  const actual=[...walk(join(root,"dist"),"dist/"),...required.filter(p=>p.startsWith("desktop/")),...agents,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs"].filter(p=>existsSync(join(root,p)))].sort();
+  const actual=[...walk(join(root,"dist"),"dist/"),...required.filter(p=>p.startsWith("desktop/")),...agents,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs",...(list.includes("desktop/maintenance.mjs")&&!required.includes("desktop/maintenance.mjs")?["desktop/maintenance.mjs"]:[])].filter(p=>existsSync(join(root,p)))].sort();
   if(JSON.stringify(actual)!==JSON.stringify(list))throw Error("Arquivos inesperados ou ausentes no pacote");
   const entries=Object.fromEntries(list.map(p=>{
     const path=join(root,p);

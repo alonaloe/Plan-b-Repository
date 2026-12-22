@@ -175,3 +175,6 @@ Perfil opcional em backup local, validação de integridade e consentimento, pre
 
 ### Alpha 56 — Backup físico verificável
 Launcher opção 13 verifica snapshot sem restaurar, com inventário de registros, anexos, áudio, voz, conversas, perfil e rede. Teste ponta a ponta de restauração e cópia de segurança anterior; ver BACKUP-VERIFY-001.md.
+
+### Alpha 57 — Backups na Central de Comando
+Catálogo de snapshots da própria instalação, verificação em worker e resumo sem conteúdo pessoal. Operações de criação e restauração continuam no Launcher com servidor encerrado. Ver CENTRAL-BACKUP-001.md.

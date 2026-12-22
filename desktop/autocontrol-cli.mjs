@@ -47,9 +47,25 @@ try{
     }
     let target=null;
     while(!stopping&&agent.status().mode==="local-control"){
-     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 7. Selecionar janela alvo de teclado | 8. Focar janela alvo | 9. Limpar alvo | 0. Desativar controle");
+     console.log("\nControle ativo. Após cada comando de entrada, troque para a janela desejada. Aguarde 3 segundos. Segure F12 durante a contagem para cancelar. Ctrl+C encerra no console.\n1. Posição do mouse | 2. Mover | 3. Clicar | 4. Digitar texto | 5. Atalho | 6. Abrir programa | 7. Selecionar janela alvo de teclado | 8. Focar janela alvo | 9. Limpar alvo | 10. Sequência de teclado | 0. Desativar controle");
      const op=(await rl.question("Escolha: ")).trim();let a;
      if(op==="0"){await agent.disableControl();break;}
+     if(op==="10"){
+      if(!target){console.log("Selecione uma janela primeiro.");continue;}
+      const steps=[];
+      for(let i=0;i<10;i++){
+       const kind=(await rl.question("Passo "+(i+1)+": T = texto, K = teclas, Enter = terminar: ")).trim().toUpperCase();
+       if(!kind)break;
+       if(kind==="T")steps.push({kind:"type",text:await rl.question("Texto fictício (não digite senhas): ")});
+       else if(kind==="K")steps.push({kind:"key",keys:(await rl.question("Teclas separadas por +: ")).toUpperCase().split("+").map(s=>s.trim())});
+       else{console.log("Tipo inválido; sequência descartada.");steps.length=0;break;}
+      }
+      if(!steps.length)continue;
+      console.table(steps.map((s,i)=>({passo:i+1,acao:s.kind==="type"?"Digitar texto ("+s.text.length+" caracteres)":"Teclas "+s.keys.join("+")})));
+      if(await rl.question("Executar esta sequência na janela selecionada? Cada passo espera 3 segundos, F12 cancela. Digite EXECUTAR: ")!=="EXECUTAR")continue;
+      console.log("Mude para o alvo. Não troque de janela durante a sequência.");
+      const r=await agent.keyboardSequence({target,steps},true);if(!stopping)console.log(r.completed+"/"+r.total+" passos aceitos pelo Windows; confira o resultado.");continue;
+     }
      if(op==="7"){
       if(await rl.question("Listar janelas e títulos localmente? Digite LISTAR: ")!=="LISTAR")continue;
       const rows=await agent.inventory("targets",true);

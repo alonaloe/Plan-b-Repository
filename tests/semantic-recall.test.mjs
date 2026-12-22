@@ -2008,3 +2008,15 @@ test("Importação revisada: textos em lote, duplicatas, seleção, concorrênci
   assert.equal((await req(ar)).length,3);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("AutoControl sequência: validação prévia integral, identidade, falha e cancelamento sem passos posteriores",async()=>{
+ const {validateKeyboardSequence,executeKeyboardSequence}=await import("../desktop/autocontrol.mjs");
+ const target={pid:123,handle:"456",started:"638000000000000000"},raw={target,steps:[{kind:"type",text:"Texto fictício"},{kind:"key",keys:["ENTER"]},{kind:"type",text:"Outro"}]};
+ assert.equal(validateKeyboardSequence(raw).steps.length,3);
+ const calls=[];const execute=async a=>{calls.push(a);return {ok:true};};
+ await assert.rejects(()=>executeKeyboardSequence({...raw,steps:[...raw.steps,{kind:"open",path:"C:/test.exe"}]},{execute}));assert.equal(calls.length,0);
+ await assert.rejects(()=>executeKeyboardSequence({...raw,steps:[...raw.steps,{kind:"type",text:"ok",target}]},{execute}));assert.equal(calls.length,0);
+ assert.deepEqual(await executeKeyboardSequence(raw,{execute}),{completed:3,total:3});assert.ok(calls.every(a=>JSON.stringify(a.target)===JSON.stringify(target)));
+ calls.length=0;await assert.rejects(()=>executeKeyboardSequence(raw,{execute:async a=>{calls.push(a);if(calls.length===2)throw Error("falha fictícia");return {ok:true};}}),/passo 2/);assert.equal(calls.length,2);
+ const ctl=new AbortController();calls.length=0;await assert.rejects(()=>executeKeyboardSequence(raw,{signal:ctl.signal,execute:async a=>{calls.push(a);ctl.abort();return {ok:true};}}));assert.equal(calls.length,1);
+});

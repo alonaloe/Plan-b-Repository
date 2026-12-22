@@ -86,7 +86,7 @@ export function createAutoControl({auditDir}){
    signal.throwIfAborted();
    const result=await fn(signal);
    signal.throwIfAborted();if(revision!==token)throw Error("Autorização revogada");
-   await audit(operation,"completed",Array.isArray(result)?result.length:result.entries?.length);
+   await audit(operation,"completed",Array.isArray(result)?result.length:result.completed??result.entries?.length);
    signal.throwIfAborted();return result;
   }catch(e){await audit(operation,signal.aborted?"cancelled":"blocked_or_failed").catch(()=>{});throw e;}
   finally{controller=null;}
@@ -95,6 +95,11 @@ export function createAutoControl({auditDir}){
   status:()=>({authorized:!!root,active:!!controller,stopped,mode:controlEnabled?"local-control":"read-only"}),
   async enableControl(confirmed){ensureIdle();if(confirmed!==true||process.platform!=="win32")throw Error("Ativação local no Windows obrigatória");await audit("control_enable","completed");if(stopped)throw Error("Sessão encerrada");controlEnabled=true;},
   async desktopAction(raw){if(!controlEnabled)throw Error("Ative o controle local primeiro");const a=validateDesktopAction(raw);return run("control_"+a.kind,signal=>executeDesktopAction(raw,signal));},
+  async keyboardSequence(raw,confirmed){
+   if(!controlEnabled||confirmed!==true)throw Error("Ative e confirme a sequência local");
+   const sequence=validateKeyboardSequence(raw);
+   return run("control_sequence",signal=>executeKeyboardSequence(sequence,{signal,execute:executeDesktopAction}));
+  },
   async disableControl(){controlEnabled=false;controller?.abort();await audit("control_disable","completed");},
   async authorize(folder,confirmed){
    ensureIdle();if(confirmed!==true)throw Error("Confirmação local obrigatória");
@@ -146,7 +151,7 @@ export function createAutoControl({auditDir}){
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","targets","screen_capture"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -198,6 +203,35 @@ export function validateDesktopAction(raw){
  }
  if(raw.kind==="open"&&exact(["kind","path"])&&typeof raw.path==="string"&&/^[a-z]:[\\/]/i.test(raw.path)&&/\.exe$/i.test(raw.path)&&!/[\u0000-\u001f]/.test(raw.path))return {kind:"open",path:raw.path};
  throw Error("Ação ou parâmetros inválidos");
+}
+// A sequence has a single selected window, explicit local confirmation, no shell or mouse.
+export function validateKeyboardSequence(raw){
+ if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).sort().join(",")!=="steps,target"||!validWindowTarget(raw.target)||!Array.isArray(raw.steps)||raw.steps.length<1||raw.steps.length>10)throw Error("Sequência inválida");
+ let total=0;
+ const steps=raw.steps.map(step=>{
+  if(!step||typeof step!=="object"||Array.isArray(step)||!["type","key"].includes(step.kind)||Object.hasOwn(step,"target"))throw Error("Somente texto e teclas na sequência");
+  const a=validateDesktopAction({...step,target:raw.target});
+  if(a.kind==="type"){total+=a.text.length;if(total>8000)throw Error("Texto total excede o limite da sequência");return {kind:"type",text:a.text};}
+  return {kind:"key",keys:[...step.keys]};
+ });
+ return {target:{...raw.target},steps};
+}
+export async function executeKeyboardSequence(raw,{signal,execute=executeDesktopAction}={}){
+ const sequence=validateKeyboardSequence(raw);let completed=0;
+ // Validate *all* steps before any input. The platform executor revalidates the
+ // window and waits with F12 cancellation on every step.
+ for(const step of sequence.steps){
+  signal?.throwIfAborted();
+  try{
+   const r=await execute({...step,target:sequence.target},signal);
+   if(r?.ok!==true)throw Error("Entrada não confirmada");
+   completed++;
+  }catch{
+   if(signal?.aborted)throw signal.reason??Error("Sequência cancelada");
+   throw Error("Sequência interrompida no passo "+(completed+1)+"; "+completed+" passo(s) enviados. Não há desfazer automático.");
+  }
+ }
+ return {completed,total:sequence.steps.length};
 }
 export const desktopScript=String.raw`
 $ErrorActionPreference='Stop'

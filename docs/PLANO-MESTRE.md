@@ -298,3 +298,6 @@ Reconhecimento de texto em imagens e páginas PDF por Tesseract e Poppler, motor
 
 ### Alpha 97 — Preparação dos motores locais
 Launcher opção 14 cria pastas dos motores sob Dados, mostra disponibilidade e compartilha descoberta entre servidor normal e supervisionado, sem alterar variáveis. Ver DOCUMENT-ENGINE-SETUP-001.md.
+
+### Alpha 98 — Proveniência de documentos
+Vínculo de origem local escrito na mesma transação que o arquivo PDF/OCR confirmado, página, hash e original revalidados na consulta. Ver DOCUMENT-PROVENANCE-001.md.

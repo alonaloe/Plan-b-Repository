@@ -2327,7 +2327,8 @@ test("OCR de documento: imagem, página PDF, revisão, origem, deduplicação e 
   assert.equal((await req(route+"status")).pdfAvailable,true);
   await req(route+"preview",{...input,language:"../../invalid"},400);await req(route+"preview",{...input,confirmed:false},400);assert.equal(calls.length,0);
   const p=await req(route+"preview",input);assert.equal(calls[0].page,2);assert.equal(calls[0].mime,"application/pdf");assert.equal((await req("/api/conversationArchives")).length,0);
-  await req(route+"save",{ticket:p.ticket,text:"Texto revisado de astronomia",confirmed:true},201);
+  const saved=await req(route+"save",{ticket:p.ticket,text:"Texto revisado de astronomia",confirmed:true},201);
+  const origin=(await req("/api/conversationArchives/"+saved.id)).documentOrigin;assert.equal(origin.method,"ocr");assert.equal(origin.page,2);assert.equal(origin.fileId,input.fileId);
   await req(route+"save",{ticket:p.ticket,text:"Outro",confirmed:true},409);
   const again=await req(route+"preview",input);assert.equal((await req(route+"save",{ticket:again.ticket,text:"Texto revisado de astronomia",confirmed:true})).duplicate,true);
   const img=await req(route+"preview",{cardId:image.card.id,fileId:image.attachments[0].id,page:null,language:"por",confirmed:true});
@@ -2358,4 +2359,24 @@ test("Preparação local de motores: pastas compartilhadas, descoberta e preced�
   // Readiness is a filesystem check, not execution or proof of trust.
   const report=documentEngineSetup(root);assert.equal(typeof report.pdf.available,"boolean");assert.equal(typeof report.ocr.pdfAvailable,"boolean");
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("Proveniência de arquivo PDF/OCR: vínculo confirmado, original verificável, remoção e persistência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-doc-origin-")),distDir=join(root,"dist");let run;
+ const pdfTextEngine={status:()=>({available:true}),extract:async()=>[{page:1,text:"Texto fictício com proveniência"}]};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,pdfTextEngine});run=await start();
+  const req=async(path,body,status=200,method=body===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const doc=await req("/api/document-capture",{name:"origem.pdf",category:"Outro",note:"",base64:samplePdfForOcr().toString("base64"),confirmed:true},201);
+  const plain=await req("/api/conversationArchives",{title:"Sem origem",source:"PDF local · texto extraído",text:"PDF SHA-256: "+doc.card.data.captureDocument.fileDigest+"\nTexto inventado"},201);
+  assert.equal((await req("/api/conversationArchives/"+plain.id)).documentOrigin,undefined);
+  const p=await req("/api/document-pdf/preview",{cardId:doc.card.id,fileId:doc.attachments[0].id,first:1,last:1,confirmed:true});
+  await req("/api/document-pdf/save",{ticket:p.ticket,selected:[1],confirmed:true},201);
+  const row=(await req("/api/conversationArchives?q=proveni")).find(x=>x.title.includes("origem.pdf"));assert.ok(row);
+  const path="/api/conversationArchives/"+row.id,detail=await req(path);
+  assert.deepEqual(detail.documentOrigin,{method:"pdf-text",page:1,state:"available",cardId:doc.card.id,spaceId:doc.card.spaceId,fileId:doc.attachments[0].id,name:"origem.pdf",mime:"application/pdf"});
+  await run.close();run=await start();assert.equal((await req(path)).documentOrigin.state,"available");
+  await req("/api/files/"+doc.attachments[0].id,undefined,200,"DELETE");
+  const missing=await req(path);assert.deepEqual(missing.documentOrigin,{method:"pdf-text",page:1,state:"missing"});assert.match(missing.text,/proveniência/);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });

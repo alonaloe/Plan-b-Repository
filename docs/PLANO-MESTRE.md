@@ -241,3 +241,6 @@ Central exibe sete condições atuais, ordenadas e paginadas. Adiamento explíci
 
 ### Alpha 78 — Inclusão e revogação em lote
 Seleção de até 20 arquivos originais por página, confirmação explícita, validação do digest e estado da inclusão em transação única. Nenhuma cópia adicional. Ver ARCHIVE-INDEX-BATCH-001.md.
+
+### Alpha 79 — Pendências do Autopilot no telefone
+Leitura paginada na ponte privada autenticada, permissão explícita independente, sem digest nem corpo do registro, sem cache dos resultados. Revogação no PC. Ver MOBILE-PILOT-001.md.

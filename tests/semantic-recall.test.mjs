@@ -1906,3 +1906,29 @@ test("Inclusão em lote de arquivos: escolha concorrente, alteração, atomicida
   assert.equal(remove.changed,3);assert.equal((await req(hist)).length,0);assert.deepEqual(await req(ar),originals);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Ponte móvel: alertas com permissão separada, leitura mínima, paginação e revogação",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-mobile-alerts-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(base,path,b,status=200,token=null,method="POST")=>{
+   const r=await fetch(base+path,{method,headers:{origin:base,"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const desktop=(p,b,status=200)=>req(run.url,p,b,status),bridge="/api/mobile-bridge";
+  await desktop("/api/cards",{title:"Título fictício",body:"Texto privado não exibido",type:"tarefa",spaceId:1,dueAt:new Date(Date.now()-60000).toISOString()},201);
+  const start=await desktop(bridge+"/start",{confirmed:true,origin:""}),base=start.localUrl;
+  const pair=async(allow)=>{const p=await desktop(bridge+"/pair",{confirmed:true,alertsAllowed:allow});return req(base,"/pair",{code:p.code,name:"Telefone teste"},201);};
+  const a=await pair(false);assert.equal(a.alertsAllowed,undefined);
+  await req(base,"/alerts",{instance:a.instance,offset:0},403,a.token);
+  const d=await pair(true);assert.equal(d.alertsAllowed,true);
+  await req(base,"/alerts",{instance:d.instance,offset:0},401);
+  await req(base,"/alerts",{instance:"wrong",offset:0},400,d.token);
+  await req(base,"/alerts",{instance:d.instance,offset:0,showSnoozed:true},400,d.token);
+  const result=await req(base,"/alerts",{instance:d.instance,offset:0},200,d.token);
+  assert.equal(result.total,1);assert.equal(result.items[0].title,"Título fictício");assert.equal(result.items[0].digest,undefined);assert.equal(JSON.stringify(result).includes("Texto privado"),false);
+  await req(base,"/api/autopilot/review",{instance:d.instance,confirmed:true},404,d.token);
+  await desktop(bridge+"/revoke",{confirmed:true,id:d.deviceId});
+  await req(base,"/alerts",{instance:d.instance,offset:0},401,d.token);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

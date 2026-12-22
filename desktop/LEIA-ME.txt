@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 75 (HUB-HISTORY-BATCH-001)
+PLAN-B DESKTOP 2.1 — ALPHA 76 (ARCHIVE-INDEX-OPTIN-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -232,3 +232,5 @@ Alpha 73: na Central, consulte Capacidade da memória semântica e escolha 4.096
 Alpha 74: abra uma captura textual no Hub e escolha Incorporar texto à memória histórica. A cópia inclui referência histórica do cartão, título, origem declarada, data e texto original. Não altera o cartão nem copia o áudio. Fica disponível na indexação e pesquisa histórica do Núcleo; escolha o modelo local e autorize a indexação na Central. Excluir o cartão original não exclui a cópia independente; apague-a também no arquivo de conversas se desejar remover ambas. Cópia não verifica fatos e o identificador local é histórico, não um vínculo vivo após importação em outra instalação.
 
 Alpha 75: no Hub, abra Incorporar capturas à memória em lote. Marque até 20 textos da página (até 2 MiB ao todo), revise quantas cópias são novas e quantas existem e confirme. Se uma fonte ou existência de cópia mudar após a prévia, o lote inteiro é rejeitado e precisa de nova revisão. Os cartões e áudios não são alterados; cada cópia textual é independente. Autorize a indexação na Central separadamente.
+
+Alpha 76: na Central, abra Arquivos importados na memória histórica. Carregue a lista, abra o original se quiser revisar e confirme Incluir no índice histórico. Não há segunda cópia. A escolha persiste no SQLite, não é autorização de execução automática. Para retirar, pause a indexação e confirme; remove os vetores históricos e preserva o arquivo e o cache de pesquisa geral. Modificação/exclusão do arquivo revoga a escolha. Backups SQLite preservam a escolha; exportações JSON portáteis não transferem consentimento.

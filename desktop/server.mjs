@@ -6,7 +6,7 @@ import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./ca
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
-import {saveCapture,previewCaptureBatch,importCaptureBatch} from "./quick-capture.mjs";
+import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} from "./quick-capture.mjs";
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture } from "./autocontrol.mjs";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.90";
+const VERSION = "2.1-desktop-alpha.91";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -1018,6 +1018,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");
+      }
+      if(kind==="document-capture"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de documento inválida");
+        const r=saveDocumentCapture(s,await jsonBody(req));return json(res,r,r.duplicate?200:201);
       }
       if(kind==="quick-capture"){
         if(parts.length===4&&parts[2]==="audio"&&method==="GET"&&!q.size&&/^\d+$/.test(parts[3])){

@@ -31,3 +31,5 @@ Revisão Alpha 89, 22/12/2026. Esta lista complementa PLANO-MESTRE.md. Não repr
 Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/repositório. Não alterar main ou publicar Netlify sem solicitação.
 
 - Alpha 90: arquivo portátil protegido disponível; falta proteção em repouso do banco e de backups completos, teste manual em Windows e procedimento de guarda da senha.
+
+- Alpha 91: Hub recebe documentos originais com descrição e trecho de texto UTF-8; permanecem PDF/OCR, envio direto pelo celular, análise de segurança de anexos e importação automática de fontes externas.

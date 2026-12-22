@@ -321,6 +321,31 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   </>}
  </section>;
 }
+function DocumentCapture({onSaved}:{onSaved:()=>void}){
+ const [file,setFile]=useState<File|null>(null),[category,setCategory]=useState("Outro"),[note,setNote]=useState(""),[busy,setBusy]=useState(false),[status,setStatus]=useState("");
+ const lock=useRef(false),input=useRef<HTMLInputElement>(null);
+ async function save(){
+  if(lock.current||!file)return;
+  if(file.size<1||file.size>max){setStatus("Escolha um arquivo não vazio de até 5 MiB.");return;}
+  if(!window.confirm("Guardar o arquivo original e as observações no Plan-B local? Nenhum arquivo será executado ou enviado à nuvem."))return;
+  lock.current=true;setBusy(true);setStatus("");
+  try{
+   const r=await api.post<Captured>("/api/document-capture",{name:file.name,category,note,base64:await toBase64(file),confirmed:true});
+   setStatus(r.duplicate?"Este arquivo já existe no Hub. A captura original e o texto foram preservados.":"Documento guardado no Hub. Consulte Últimas capturas para baixar o original.");
+   setFile(null);setNote("");if(input.current)input.current.value="";onSaved();
+  }catch(e){setStatus(e instanceof Error?e.message:"Não foi possível salvar o documento.");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ return <section className="panel" style={panel}>
+  <h2><Paperclip size={17}/> Receber documento</h2>
+  <p className="small muted">PDF, PNG, JPEG, TXT ou MD até 5 MiB. TXT/MD em UTF-8 geram um trecho pesquisável; PDF e imagens ficam anexados, sem OCR. Escreva uma descrição para a triagem.</p>
+  <label>Arquivo<input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.md" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]??null);setStatus("");}}/></label>
+  <label>Categoria<select className="input" value={category} disabled={busy} onChange={e=>setCategory(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
+  <label>Descrição ou texto transcrito<textarea className="input" rows={3} maxLength={1800} value={note} disabled={busy} onChange={e=>setNote(e.target.value)}/></label>
+  <button className="btn btn-accent" disabled={busy||!file} onClick={()=>void save()}>{busy?"Salvando…":"Guardar documento no Hub"}</button>
+  {status&&<p role="status">{status}</p>}
+ </section>;
+}
 export default function QuickCapture(){
  const {bump,nav}=useApp(),[category,setCategory]=useState("Outro"),[text,setText]=useState(""),[audio,setAudio]=useState<Blob|null>(null),[url,setUrl]=useState(""),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[requesting,setRequesting]=useState(false),[seconds,setSeconds]=useState(0),[message,setMessage]=useState(""),[history,setHistory]=useState<Captured[]>([]),[hubRefresh,setHubRefresh]=useState(0);
  const recordingRef=useRef<MediaRecorder|null>(null),streamRef=useRef<MediaStream|null>(null),timerRef=useRef<number|undefined>(undefined),active=useRef(true),captureId=useRef(crypto.randomUUID()),lock=useRef(false);
@@ -358,6 +383,7 @@ export default function QuickCapture(){
  <p className="small muted">Até 3 minutos de gravação e 5 MiB por áudio. O áudio original é armazenado localmente. A transcrição opcional usa o motor local abaixo. Salve antes de fechar esta tela. Backup integral do Launcher inclui áudio; exportação JSON não.</p>
  {message&&<p role="status">{message}</p>}
  </section>
+ <DocumentCapture onSaved={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>
  <BatchImport onImported={()=>{void refresh().catch(()=>{});bump();setHubRefresh(n=>n+1);}}/>
  <CaptureHub focusQueue={nav.triage===true} refreshKey={hubRefresh} onReviewed={()=>{void refresh().catch(()=>{});bump();}}/>
  <PersonalRecall/>

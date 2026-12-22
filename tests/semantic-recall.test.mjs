@@ -2157,3 +2157,37 @@ test("Portátil protegido: senha, adulteração, prévia e importação transaci
   await req(b,path+"import",{envelope,passphrase,digest:preview.digest,confirmed:true,restoreProfile:false},409);
  }finally{await a?.close();await b?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Hub de documentos: originais locais, texto pesquisável, duplicação, validação e persistência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-documents-")),distDir=join(root,"dist");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0});run=await start();
+  const req=async(path,body,status=200,method=body===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const route="/api/document-capture",make=(name,bytes,note="")=>({name,base64:Buffer.from(bytes).toString("base64"),category:"Outro",note,confirmed:true});
+  const valid=make("ideia.md","Detalhe fictício sobre astronomia", "Resumo local");
+  await req(route,{...valid,confirmed:false},400);
+  await req(route,make("../ideia.md","texto"),400);
+  await req(route,make("executavel.exe","MZ"),400);
+  await req(route,make("falso.pdf","texto"),400);
+  await req(route,make("binario.txt",Buffer.from([255,0,1])),400);
+  await req(route,{...valid,base64:"****"},400);
+  assert.equal((await req("/api/quick-capture")).length,0);
+  const first=await req(route,valid,201);
+  assert.match(first.card.body,/Resumo local.*astronomia/s);assert.equal(first.attachments.length,1);
+  const repeated=await req(route,{...valid,note:"Não deve sobrescrever"});
+  assert.equal(repeated.card.id,first.card.id);assert.equal(repeated.duplicate,true);assert.match(repeated.card.body,/Resumo local/);
+  const pdf=await req(route,make("documento.pdf","%PDF-1.4\nConteudo ficticio"),201);
+  assert.equal(pdf.card.body,"");assert.equal(pdf.card.data.captureDocument.extraction,null);
+  const long=await req(route,make("longo.txt","x".repeat(7000)),201);
+  assert.equal(long.card.data.captureDocument.truncated,true);assert.match(long.card.body,/Trecho inicial/);
+  const png=await req(route,make("figura.png",Buffer.from([137,80,78,71,13,10,26,10,1,2]),"Descrição de imagem"),201);
+  assert.equal(png.card.body,"Descrição de imagem");
+  const hub=await req("/api/quick-capture");assert.equal(hub.length,4);
+  const response=await fetch(run.url+"/api/files/"+first.attachments[0].id);assert.equal(response.status,200);assert.match(response.headers.get("content-disposition"),/attachment/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from("Detalhe fictício sobre astronomia"));
+  const recall=await req("/api/personal-recall",{query:"astronomia"});assert.ok(recall.total>0);
+  await run.close();run=await start();assert.equal((await req(route,valid)).card.id,first.card.id);
+  await req("/api/files/"+first.attachments[0].id,undefined,200,"DELETE");
+  const restored=await req(route,valid,201);assert.notEqual(restored.card.id,first.card.id);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -2076,3 +2076,24 @@ test("Agenda ICS offline: UTC/dia inteiro, recorrência e fuso ignorados, prévi
   await req("/api/calendar-file/preview",{raw:"malformed",spaceId},400);assert.equal((await req("/api/cards")).length,2);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Acesso proprietário opcional: API protegida, cookies, reinício, limite de tentativas e desativação",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-owner-access-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html><head></head></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});run=await start();
+  let cookie="";
+  const req=async(path,b,status=200,useCookie=true,origin=run.url)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin,"content-type":"application/json",...(useCookie&&cookie?{cookie}:{})},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());const c=r.headers.get("set-cookie");if(c){assert.match(c,/HttpOnly/);assert.match(c,/SameSite=Strict/);cookie=c.split(";")[0];}return r.json();};
+  const p="/api/owner-access",creds={username:"owner-test",password:"passphrase-ficticia-123"};assert.deepEqual(await req(p+"/status"),{enabled:false,unlocked:true});
+  await req("/api/cards",{title:"Nota fictícia",type:"nota",spaceId:1},201);
+  await req(p+"/setup",{...creds,password:"short",confirmed:true},400);await req(p+"/setup",{...creds,confirmed:true});
+  assert.ok(cookie.startsWith("pb_owner="));await req("/api/cards",undefined,401,false);assert.equal((await req("/api/cards")).length,1);
+  assert.equal((await req("/api/ping",undefined,200,false)).instance,undefined);
+  await req("/api/owner-access/unlock",creds,403,false,"https://wrong.invalid");
+  await req(p+"/lock",{confirmed:true});assert.deepEqual(await req(p+"/status"),{enabled:true,unlocked:false});
+  await req(p+"/setup",{...creds,confirmed:true},409,false);await req(p+"/unlock",creds);const oldCookie=cookie;
+  await run.close();run=await start();cookie=oldCookie;await req("/api/cards",undefined,401);assert.deepEqual(await req(p+"/status"),{enabled:true,unlocked:false});
+  for(let i=0;i<5;i++)await req(p+"/unlock",{...creds,password:"wrong-pw-123456"},401,false);
+  await req(p+"/unlock",creds,429,false);await run.close();run=await start();cookie="";await req(p+"/unlock",creds);
+  await req(p+"/disable",{...creds,confirmed:true});assert.deepEqual(await req(p+"/status"),{enabled:false,unlocked:true});assert.equal((await req("/api/cards",undefined,200,false)).length,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

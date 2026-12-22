@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen } from "lucide-react";
 import { api, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
@@ -211,7 +211,7 @@ let localCtx: { go: (n: Nav) => void; openNucleo: (p?: string) => void } = { go:
 const useAppLocal = () => localCtx;
 
 /* ---------- Shell ---------- */
-export default function App() {
+export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
   const [booted, setBooted] = useState(false);
   const [nav, setNav] = useState<Nav>(() => parseHash(location.hash));
   const [pulse, setPulse] = useState(0);
@@ -354,14 +354,14 @@ export default function App() {
               </div>
             ))}
           </nav>
-          <div className="rail-foot"><NetBadge /><span className="muted xs mono">{net.online ? MODEL_LABEL[settings.model] : "local"}</span></div>
+          <div className="rail-foot">{ownerButton}<NetBadge /><span className="muted xs mono">{net.online ? MODEL_LABEL[settings.model] : "local"}</span></div>
         </aside>
 
         <main className="main" ref={mainRef}>
           <div className="topbar-mobile">
             <button className="brand" onClick={() => go({ module: "central" })}><div className="logo-mark">B</div><strong className="display">{current.label}</strong></button>
             <div className="spacer" />
-            <NetBadge compact />
+            {ownerButton}<NetBadge compact />
             <button className="icon-btn" onClick={() => setPalette(true)} aria-label="Buscar"><Search size={19} /></button>
           </div>
           {nav.module !== "nucleo" && <div className="page" key={nav.module}>{page}</div>}
@@ -407,7 +407,37 @@ export default function App() {
   );
 }
 
-export function Root() {
-  return <ToastProvider><App /></ToastProvider>;
+type OwnerStatus={enabled:boolean;unlocked:boolean};
+function DesktopOwnerGate(){
+ const [status,setStatus]=useState<OwnerStatus|null>(null),[manage,setManage]=useState(false),[username,setUsername]=useState(""),[password,setPassword]=useState(""),[repeat,setRepeat]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const actionRef=useRef(false),generation=useRef(0);
+ useEffect(()=>{
+  let live=true;const ctl=new AbortController();
+  async function poll(){if(actionRef.current)return;const g=generation.current;try{const r=await fetch("/api/owner-access/status",{cache:"no-store",credentials:"same-origin",signal:ctl.signal});if(!r.ok)throw Error("Acesso indisponível");const v:OwnerStatus=await r.json();if(live&&!actionRef.current&&g===generation.current)setStatus(v);}
+   catch{if(live&&!actionRef.current&&g===generation.current)setStatus(null);}}
+  void poll();const timer=window.setInterval(poll,2000);return()=>{live=false;ctl.abort();window.clearInterval(timer);};
+ },[]);
+ async function act(action:"setup"|"unlock"|"lock"|"disable"){
+  if(actionRef.current)return;
+  if(action==="setup"&&password!==repeat){setError("As senhas não coincidem.");return;}
+  if((action==="setup"||action==="disable"||action==="lock")&&!window.confirm(action==="setup"?"Ativar senha local? Sem a senha você não conseguirá abrir a interface. Faça backup antes.":action==="disable"?"Desativar proteção de acesso local?":"Bloquear a interface e desligar a ponte e conectores online?"))return;
+  actionRef.current=true;generation.current++;setBusy(true);setError("");
+  try{const body=action==="lock"?{confirmed:true}:action==="unlock"?{username,password}:{username,password,confirmed:true};const r=await fetch("/api/owner-access/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const v=await r.json();if(!r.ok)throw Error(v.error||"Operação recusada");setStatus(v);setManage(false);}
+  catch(e){setError(e instanceof Error?e.message:"Operação indisponível");}
+  finally{setPassword("");setRepeat("");actionRef.current=false;setBusy(false);}
+ }
+ const panel=(locked:boolean)=><section className="panel" style={{width:"min(440px, 95vw)",padding:24,display:"grid",gap:12}}><div className="logo-mark">B</div><h2>{locked?"Desbloquear Plan-B":"Acesso local do proprietário"}</h2><p className="small muted">Proteção opcional da interface e API local. Não criptografa arquivos SQLite, backups ou o Windows. Sessão termina ao reiniciar o servidor; não há recuperação automática de senha. Mantenha sua senha em local seguro.</p>
+  {!locked&&status?.enabled&&<button className="btn" disabled={busy} onClick={()=>void act("lock")}>Bloquear agora</button>}
+  <form style={{display:"grid",gap:8}} onSubmit={e=>{e.preventDefault();void act(locked?"unlock":status?.enabled?"disable":"setup");}}>
+   <label>Usuário<input className="input" autoComplete="username" value={username} required maxLength={64} disabled={busy} onChange={e=>setUsername(e.target.value)}/></label>
+   <label>Senha<input className="input" type="password" autoComplete={locked||status?.enabled?"current-password":"new-password"} value={password} required minLength={12} maxLength={128} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label>
+   {!locked&&!status?.enabled&&<label>Confirmar senha<input className="input" type="password" autoComplete="new-password" value={repeat} required disabled={busy} onChange={e=>setRepeat(e.target.value)}/></label>}
+   <button className="btn btn-accent" disabled={busy} type="submit">{locked?"Entrar":status?.enabled?"Desativar proteção":"Ativar proteção"}</button>
+  </form>{error&&<p role="alert">{error}</p>}{!locked&&<button className="btn" disabled={busy} onClick={()=>{setManage(false);setPassword("");setRepeat("");setError("");}}>Fechar</button>}</section>;
+ if(!status)return <main style={{minHeight:"100vh",display:"grid",placeItems:"center"}}><p role="status">Verificando o acesso local…</p></main>;
+ if(status.enabled&&!status.unlocked)return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:12}}>{panel(true)}</main>;
+ return <><App ownerButton={<button className="chip" onClick={()=>{setManage(true);setError("");}}>{status.enabled?"Acesso protegido":"Acesso local"}</button>}/>{manage&&<div role="dialog" aria-modal="true" aria-label="Acesso local" style={{position:"fixed",inset:0,zIndex:9999,display:"grid",placeItems:"center",background:"rgba(0,0,0,.65)",padding:12}}>{panel(false)}</div>}</>;
 }
-
+export function Root() {
+  return <ToastProvider>{isDesktop?<DesktopOwnerGate/>:<App/>}</ToastProvider>;
+}

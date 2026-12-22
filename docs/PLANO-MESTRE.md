@@ -268,3 +268,6 @@ Locais cadastrados com coordenadas, distância geodésica, seleção ordenada ou
 
 ### Alpha 87 — Importação de agenda offline
 Arquivo ICS, subconjunto UTC/dia inteiro, prévia sem gravação, UID deduplicado, conflito e seleção atômica. Não altera agenda externa. Ver CALENDAR-FILE-001.md.
+
+### Alpha 88 — Proteção opcional do proprietário no Desktop
+Senha com hash scrypt e salt, sessão efêmera, API bloqueada sem sessão e portão de interface, bloqueio/reinício, desativação mediante senha. Desligada por padrão. Não é login web nem criptografia. Ver OWNER-ACCESS-001.md.

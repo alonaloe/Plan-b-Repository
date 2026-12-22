@@ -18,10 +18,10 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { resolve, sep, extname, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.87";
+const VERSION = "2.1-desktop-alpha.88";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -442,11 +442,48 @@ async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse
 function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
 function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
 
+// Optional local HTTP owner gate; the SQLite file and backups remain unencrypted.
+function createOwnerAccess(store,clock=Date.now){
+ const key="desktopOwnerAccess",cookie="pb_owner",life=12*60*60*1000;let session=null,failures=[];
+ const config=()=>store.meta(key);
+ const enabled=()=>config()!=null;
+ const digest=x=>createHash("sha256").update(x).digest("hex");
+ function credentials(b){return plain(b)&&typeof b.username==="string"&&b.username.length>=1&&b.username.length<=64&&b.username.trim()===b.username&&typeof b.password==="string"&&b.password.length>=12&&b.password.length<=128&&Buffer.byteLength(b.password)<=256;}
+ function check(b){
+  const c=config();if(!credentials(b)||!c||typeof c.salt!=="string"||!/^[a-f0-9]{32}$/.test(c.salt)||typeof c.hash!=="string"||!/^[a-f0-9]{128}$/.test(c.hash))return false;
+  const computed=scryptSync(b.password,Buffer.from(c.salt,"hex"),64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+  return timingSafeEqual(computed,Buffer.from(c.hash,"hex"))&&b.username===c.username;
+ }
+ function hasSession(req){
+  if(!enabled())return true;
+  if(!session||session.until<=clock()){session=null;return false;}
+  const token=String(req.headers.cookie??"").split(";").map(v=>v.trim()).find(v=>v.startsWith(cookie+"="))?.slice(cookie.length+1);
+  return typeof token==="string"&&/^[a-f0-9]{64}$/.test(token)&&timingSafeEqual(Buffer.from(digest(token),"hex"),Buffer.from(session.hash,"hex"));
+ }
+ function grant(){const token=randomBytes(32).toString("hex");session={hash:digest(token),until:clock()+life};return cookie+"="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+life/1000;}
+ const revoke=()=>{session=null;return cookie+"=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";};
+ function status(req){return {enabled:enabled(),unlocked:hasSession(req)};}
+ function setup(b){
+  if(enabled())fail(409,"Proteção já configurada");
+  if(!credentials(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Usuário e senha de 12–128 caracteres; confirme a ativação");
+  const salt=randomBytes(16).toString("hex"),hash=scryptSync(b.password,Buffer.from(salt,"hex"),64,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString("hex");
+  store.setMeta(key,{username:b.username,salt,hash});failures=[];return grant();
+ }
+ function verify(b){
+  const at=clock();failures=failures.filter(t=>at-t<60000);
+  if(failures.length>=5)fail(429,"Muitas tentativas. Aguarde um minuto.");
+  if(!check(b)){failures.push(at);fail(401,"Credenciais inválidas");}failures=[];
+ }
+ function unlock(b){if(!enabled())fail(409,"Proteção local não configurada");if(!plain(b)||Object.keys(b).sort().join(",")!=="password,username")fail(400,"Credenciais inválidas");verify(b);return grant();}
+ function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
+ return {enabled,hasSession,status,setup,unlock,disable,revoke};
+}
 export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
   try{s=createStore(resolve(dataDir));memoryLinks=createMemoryLinks(s);}catch(e){s?.db.close();releaseLock();throw e;}
+  const ownerAccess=createOwnerAccess(s);
   const auditDir=join(resolve(dataDir),"AutoControl");
   const autoControl=createAutoControl({auditDir});
   let origin;
@@ -650,6 +687,26 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
+      if(kind==="owner-access"){
+        if(parts.length!==3||q.size)fail(404,"Rota inválida");
+        const action=parts[2];
+        if(action==="status"&&method==="GET")return json(res,ownerAccess.status(req));
+        if(method!=="POST")fail(405,"Operação inválida");
+        const b=await jsonBody(req);let cookie;
+        if(action==="setup")cookie=ownerAccess.setup(b);
+        else if(action==="unlock")cookie=ownerAccess.unlock(b);
+        else{
+          if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
+          if(action==="disable")cookie=ownerAccess.disable(b);
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();networkMode="offline";google.clear();alpaca.clear();await mobile.stop();}
+          else fail(400,"Operação inválida");
+        }
+        return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
+      }
+      if(ownerAccess.enabled()&&!ownerAccess.hasSession(req)){
+        if(path==="/api/ping"&&method==="GET"&&!q.size)return json(res,{ok:true,mode:"local",version:VERSION});
+        fail(401,"Acesso local bloqueado");
+      }
       if(kind==="ai-setup"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente diagnóstico de preparação local");
         return json(res,await inspectAiSetup({dataDir:resolve(dataDir),ollama}));

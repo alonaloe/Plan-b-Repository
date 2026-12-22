@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 87 (CALENDAR-FILE-001)
+PLAN-B DESKTOP 2.1 — ALPHA 88 (OWNER-ACCESS-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -256,3 +256,5 @@ Alpha 85: Central, Mamon — consolidação por moeda. Escolha o período, consu
 Alpha 86: Central, Mapa — planejamento local de paradas e Veículos — comparação de registros. Escolha locais com coordenadas e ordem/retorno; a distância é geodésica, não rodoviária. Compare veículos/anúncios, odômetro e valores registrados, custos associados separados por moeda e categoria.
 
 Alpha 87: Central, Agenda — importar arquivo ICS offline. Selecione mapa, arquivo de até 2 MiB e eventos novos. Horários UTC e dia inteiro com fim explícito; recorrências, fuso não resolvido e eventos inválidos são omitidos. Não altera a agenda externa.
+
+Alpha 88: botão Acesso local na interface Desktop. Opcional e DESATIVADO de início. Defina usuário e senha de 12–128 caracteres; mantenha backup e senha guardada. Bloquear encerra a sessão e desliga ponte/conectores externos, dados locais permanecem; novo reinício exige login. NÃO criptografa SQLite, arquivos, backups, configurações do navegador ou o Windows; não há recuperação automática. Não publicar dados reais.

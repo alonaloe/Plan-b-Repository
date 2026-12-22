@@ -274,3 +274,6 @@ Senha com hash scrypt e salt, sessão efêmera, API bloqueada sem sessão e port
 
 ### Alpha 89 — Autopilot e obrigações recorrentes
 Rotinas locais confirmadas, 1/7/14/30 dias, geração atômica de tarefas, retomada limitada após desligamento, pausa e remoção que preservam histórico. Alertas de dia inteiro. Ver PILOT-RECURRING-001.md.
+
+### Alpha 90 — Arquivo portátil protegido
+Exportação JSON dos registros com AES-256-GCM, chave derivada por scrypt com salt aleatório, prévia autenticada e importação confirmada. Perfil opcional. Ver PORTABLE-ENCRYPTED-001.md.

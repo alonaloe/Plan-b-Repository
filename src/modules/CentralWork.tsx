@@ -545,3 +545,46 @@ export function CentralBackups(){
   </div>
  </section>;
 }
+
+type EncryptedPreview={digest:string;version:string;cards:number;conversations:number;profile:boolean};
+export function CentralEncryptedPortable(){
+ const [pass,setPass]=useState(""),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState<EncryptedPreview|null>(null),[includeProfile,setIncludeProfile]=useState(false),[restoreProfile,setRestoreProfile]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null);
+ useEffect(()=>()=>op.current?.abort(),[]);
+ async function run(action:"export"|"preview"|"import"){
+  if(op.current||pass.length<12)return;
+  if(action==="export"&&!window.confirm("Crie uma senha exclusiva. Sem ela, o arquivo não poderá ser recuperado. Exportar registros?"))return;
+  if(action==="import"&&(!preview||!window.confirm("Importar registros na instalação atual? Os ajustes do arquivo também serão importados. Para conferir sem misturar dados, use uma instalação nova.")))return;
+  const c=new AbortController();op.current=c;setBusy(true);setNotice("");
+  try{
+   if(action==="export"){
+    const envelope=await localRequest<unknown>("/api/portable-encrypted/export",c.signal,{passphrase:pass,includeProfile,confirmed:true});
+    if(c.signal.aborted)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(envelope)],{type:"application/json"}));
+    try{const a=document.createElement("a");a.href=url;a.download="plan-b-portatil-protegido.json";a.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    setNotice("Arquivo protegido preparado. Guarde a senha separadamente.");
+   }else{
+    if(!file||file.size>12*1024*1024)throw Error("Selecione um arquivo protegido de até 12 MiB");
+    const envelope:unknown=JSON.parse(await file.text());if(c.signal.aborted)return;
+    if(action==="preview"){setPreview(null);setRestoreProfile(false);const p=await localRequest<EncryptedPreview>("/api/portable-encrypted/preview",c.signal,{passphrase:pass,envelope});if(!c.signal.aborted){setPreview(p);setNotice("Senha e integridade verificadas; nenhuma gravação. A validação dos registros ocorrerá na importação.");}}
+    else{await localRequest("/api/portable-encrypted/import",c.signal,{passphrase:pass,envelope,digest:preview?.digest,restoreProfile,confirmed:true});if(!c.signal.aborted){setNotice("Importação concluída. Atualize as áreas afetadas.");setFile(null);setPreview(null);setRestoreProfile(false);}}
+   }
+  }catch(e){if(!c.signal.aborted)setNotice(e instanceof Error?e.message:"Operação indisponível");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted){setBusy(false);setPass("");}}}
+ }
+ return <section className="panel">
+  <header className="panel-head"><h3><Database size={17}/> Arquivo portátil protegido</h3></header>
+  <div className="panel-body" style={{display:"grid",gap:10}}>
+   <p className="small muted">Registros JSON até 8 MiB, protegidos por senha. Não inclui anexos, áudio bruto ou todos os metadados locais; não substitui o backup SQLite. Sem recuperação da senha.</p>
+   <label>Senha exclusiva (mínimo 12 caracteres)<input className="input" type="password" autoComplete="off" value={pass} disabled={busy} maxLength={256} onChange={e=>setPass(e.target.value)}/></label>
+   <label><input type="checkbox" checked={includeProfile} disabled={busy} onChange={e=>setIncludeProfile(e.target.checked)}/> Incluir perfil pessoal na exportação</label>
+   <button className="btn" disabled={busy||pass.length<12} onClick={()=>void run("export")}>Exportar arquivo protegido</button>
+   <label>Arquivo para restaurar<input className="input" type="file" accept=".json,application/json" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]??null);setPreview(null);setRestoreProfile(false);}}/></label>
+   <button className="btn" disabled={busy||!file||pass.length<12} onClick={()=>void run("preview")}>Verificar senha e integridade</button>
+   {preview&&<><p className="small">Versão {preview.version} · {preview.cards} cartões · {preview.conversations} conversas · perfil {preview.profile?"presente":"ausente"}. Digite novamente a senha para importar.</p>
+    {preview.profile&&<label><input type="checkbox" checked={restoreProfile} disabled={busy} onChange={e=>setRestoreProfile(e.target.checked)}/> Restaurar perfil (substitui o perfil atual)</label>}
+    <button className="btn" disabled={busy||pass.length<12} onClick={()=>void run("import")}>Confirmar importação</button></>}
+   {notice&&<p role="status" className="small">{notice}</p>}
+  </div>
+ </section>;
+}

@@ -29,3 +29,5 @@ Revisão Alpha 89, 22/12/2026. Esta lista complementa PLANO-MESTRE.md. Não repr
 4. Automação Windows, voz e sincronização confiável.
 5. Conectores Google e demais IAs, inteligência de mapa, veículos e financeiro/Mamon.
 Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/repositório. Não alterar main ou publicar Netlify sem solicitação.
+
+- Alpha 90: arquivo portátil protegido disponível; falta proteção em repouso do banco e de backups completos, teste manual em Windows e procedimento de guarda da senha.

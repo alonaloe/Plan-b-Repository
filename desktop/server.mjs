@@ -18,10 +18,10 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { resolve, sep, extname, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual } from "node:crypto";
+import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.89";
+const VERSION = "2.1-desktop-alpha.90";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -38,7 +38,7 @@ const schema = {
   rows: { panelId:0,data:{} },
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
-  improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"jose" },
+  improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"owner" },
   financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0},
   financeAccounts: {name:"",provider:"",kind:"ativo",currency:"USD",balanceCents:0,asOf:"",notes:""},
   rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
@@ -49,7 +49,7 @@ const schema = {
   apps: { name:"",description:"",icon:"layout-grid",html:"",state:{},versions:[] },
   logs: { level:"info",source:"sistema",message:"",detail:"" }
 };
-const defaults = { userName:"José",assistantName:"Núcleo",accent:"#e0a458",style:"equilibrado",voiceRate:1.04,hiddenModules:[],model:"maximo",webSearch:false,autoEvolve:false };
+const defaults = { userName:"Proprietário",assistantName:"Núcleo",accent:"#e0a458",style:"equilibrado",voiceRate:1.04,hiddenModules:[],model:"maximo",webSearch:false,autoEvolve:false };
 const exportNames = {work:"workLogs",rows:"panelRows"};
 const mime = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".ico":"image/x-icon",".woff2":"font/woff2"};
 
@@ -435,6 +435,33 @@ function createStore(dataDir) {
   return {db,list,get,requireRecord,add,save,remove,transaction,meta,setMeta,settings,spaces,panels,files,overview,exportData,importData,createNucleoRecord,undoNucleoRecord,importConversation,searchConversations,contextSearch,resolveContext};
 }
 
+// Versioned authenticated portable envelope. Fixed KDF parameters prevent attacker-supplied work factors.
+const PORTABLE_LIMIT=8*1024*1024, PORTABLE_FORMAT="plan-b-encrypted-portable-v1";
+function portableKey(passphrase,salt){
+  if(typeof passphrase!=="string"||passphrase.length<12||Buffer.byteLength(passphrase)>1024)fail(400,"Use uma senha de 12 a 1024 caracteres/bytes");
+  return scryptSync(passphrase,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+}
+function sealPortable(data,passphrase){
+  const raw=Buffer.from(JSON.stringify(data));if(raw.length>PORTABLE_LIMIT)fail(413,"Registros excedem 8 MiB; use backup local");
+  const salt=randomBytes(16),iv=randomBytes(12),key=portableKey(passphrase,salt);
+  try{const cipher=createCipheriv("aes-256-gcm",key,iv);cipher.setAAD(Buffer.from(PORTABLE_FORMAT));
+    const ciphertext=Buffer.concat([cipher.update(raw),cipher.final()]);
+    return {format:PORTABLE_FORMAT,salt:salt.toString("base64"),iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),ciphertext:ciphertext.toString("base64")};
+  }finally{key.fill(0);raw.fill(0);}
+}
+function openPortable(envelope,passphrase){
+  if(!plain(envelope)||envelope.format!==PORTABLE_FORMAT||Object.keys(envelope).length!==5)fail(400,"Formato de arquivo protegido inválido");
+  const decode=(key,max,exact)=>{const value=envelope[key];if(typeof value!=="string"||value.length>Math.ceil(max/3)*4||!value)fail(400,"Arquivo protegido inválido");
+    const bytes=Buffer.from(value,"base64");if(bytes.toString("base64")!==value||bytes.length>max||exact&&bytes.length!==max)fail(400,"Arquivo protegido inválido");return bytes;};
+  const salt=decode("salt",16,true),iv=decode("iv",12,true),tag=decode("tag",16,true),ciphertext=decode("ciphertext",PORTABLE_LIMIT,false);
+  const key=portableKey(passphrase,salt);let raw,data;
+  try{const cipher=createDecipheriv("aes-256-gcm",key,iv);cipher.setAAD(Buffer.from(PORTABLE_FORMAT));cipher.setAuthTag(tag);
+    raw=Buffer.concat([cipher.update(ciphertext),cipher.final()]);data=JSON.parse(raw.toString("utf8"));
+  }catch{fail(400,"Senha incorreta ou arquivo adulterado");}finally{key.fill(0);raw?.fill(0);}
+  if(!plain(data)||data.formato!=="plan-b-backup-v2")fail(400,"Conteúdo portátil inválido");
+  const digest=createHash("sha256").update(salt).update(iv).update(tag).update(ciphertext).digest("hex");
+  return {data,digest};
+}
 async function readBody(req,max=12*1024*1024){
   const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>max)fail(413,"Arquivo ou pedido muito grande");chunks.push(c);}return Buffer.concat(chunks);
 }
@@ -1361,6 +1388,19 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="overview"&&method==="GET")return json(res,s.overview());
       if(kind==="settings"){if(method==="GET")return json(res,s.settings());if(method==="PATCH"){const b=await jsonBody(req);s.setMeta("settings",{...s.settings(),...Object.fromEntries(Object.keys(defaults).filter(k=>Object.hasOwn(b,k)).map(k=>[k,b[k]]))});return json(res,s.settings());}}
       if(kind==="usage")return json(res,method==="GET"?[]:{ok:true});
+      if(kind==="portable-encrypted"){
+        if(method!=="POST"||parts.length!==3||q.size)fail(400,"Operação portátil inválida");
+        const b=await jsonBody(req);if(!plain(b))fail(400,"Pedido inválido");
+        if(parts[2]==="export"){
+          if(b.confirmed!==true||typeof b.includeProfile!=="boolean")fail(400,"Confirme a exportação");
+          return json(res,sealPortable({...s.exportData(),memoryLinks:memoryLinks.exportPortable(),...(b.includeProfile?{personalProfile:portableProfile(s)}:{})},b.passphrase));
+        }
+        if(!["preview","import"].includes(parts[2]))fail(404,"Operação inválida");
+        const {data,digest}=openPortable(b.envelope,b.passphrase);
+        if(parts[2]==="preview")return json(res,{digest,version:data.versao,cards:Array.isArray(data.cards)?data.cards.length:0,conversations:Array.isArray(data.conversationArchives)?data.conversationArchives.length:0,profile:Object.hasOwn(data,"personalProfile")});
+        if(b.confirmed!==true||b.digest!==digest||typeof b.restoreProfile!=="boolean")fail(409,"Confirme a prévia deste arquivo");
+        return json(res,s.importData(data,memoryLinks.importPortable,b.restoreProfile));
+      }
       if(kind==="export"&&method==="GET"){
         if(parts.length!==2||q.size>1||q.size===1&&q.get("includeProfile")!=="1")fail(400,"Opção de exportação inválida");
         const personalProfile=q.has("includeProfile")?portableProfile(s):undefined;

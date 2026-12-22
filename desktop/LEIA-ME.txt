@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 82 (PHYSICAL-ACCEPTANCE-001)
+PLAN-B DESKTOP 2.1 — ALPHA 83 (ARCHIVE-IMPORT-REVIEW-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -246,3 +246,5 @@ Alpha 80: em Pendências do Autopilot, abra Configurar prioridades, carregue e s
 Alpha 81: AutoControl.cmd, opção 7 do menu principal, ATIVAR; no menu de controle selecione 7 para escolher janela alvo do teclado. Opção 8 tenta focar a janela e confirma o resultado; opção 9 limpa alvo. Para digitação/atalho com alvo, alterne durante a contagem e o Windows verifica identidade e foco imediatamente antes do envio. O mouse ainda usa coordenadas globais. Teste primeiro no Bloco de Notas com texto fictício.
 
 Alpha 82: na Central de Comando, abra Validação no seu computador e telefone, Carregar roteiro. Execute os testes com dados fictícios. Marque Funcionou somente depois de confirmar fisicamente no aparelho real, ou Falhou. Exporte JSON para enviar os resultados sem conversas, notas, chaves ou identificação do dispositivo. Resultados registrados por versão são independentes dos testes automáticos.
+
+Alpha 83: na Central, Importar documentos e históricos privados. Escolha TXT/MD (até 100 e 8 MiB por lote, 1 MiB por arquivo) ou JSON de conversas (até 100 conversas), informe a origem, revise duplicatas, selecione e confirme. Depois, decida se quer incluir os originais na memória histórica. Nenhum modelo é chamado na importação.

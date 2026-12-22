@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.91";
+const VERSION = "2.1-desktop-alpha.92";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);

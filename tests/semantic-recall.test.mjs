@@ -2191,3 +2191,24 @@ test("Hub de documentos: originais locais, texto pesquisável, duplicação, val
   const restored=await req(route,valid,201);assert.notEqual(restored.card.id,first.card.id);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Ponte móvel recebe documentos com vínculo e instância, sem fornecer dados dos anexos",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-phone-docs-")),distDir=join(root,"dist");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0});
+  const req=async(base,path,b,status=200,token=null,method="POST")=>{const r=await fetch(base+path,{method,headers:{origin:base,"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const pc=(path,b,status=200,method="POST")=>req(run.url,path,b,status,null,method),bridge="/api/mobile-bridge";
+  const start=await pc(bridge+"/start",{confirmed:true,origin:""}),base=start.localUrl;
+  const p=await pc(bridge+"/pair",{confirmed:true});const d=await req(base,"/pair",{code:p.code,name:"Telefone fictício"},201);
+  const document={name:"estudos.txt",category:"Ideia",note:"Descrição fictícia",base64:Buffer.from("Texto de estudos fictício").toString("base64"),confirmed:true};
+  const body={instance:d.instance,document};
+  await req(base,"/document",body,401);await req(base,"/document",{...body,instance:"wrong"},400,d.token);
+  await req(base,"/document",{...body,document:{...document,confirmed:false}},400,d.token);
+  assert.deepEqual(await req(base,"/document",body,200,d.token),{instance:d.instance,saved:true});
+  assert.deepEqual(await req(base,"/document",body,200,d.token),{instance:d.instance,saved:true});
+  const list=await pc("/api/quick-capture",undefined,200,"GET");assert.equal(list.length,1);assert.equal(list[0].attachments.length,1);assert.match(list[0].card.body,/Texto de estudos/);
+  await req(base,"/api/files/"+list[0].attachments[0].id,undefined,404,d.token,"GET");
+  await pc(bridge+"/revoke",{confirmed:true,id:d.deviceId});await req(base,"/document",body,401,d.token);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

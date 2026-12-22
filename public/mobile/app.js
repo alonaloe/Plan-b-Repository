@@ -2,6 +2,7 @@ import {readHistory,setHistoryEnabled,saveTurn,clearAllHistories,clearHistory,hi
 import {localVoices,createLocalSpeech} from "./speech.js";
 import {openQueue,queueList,enqueue,updateQueue,deliverPending,retryDelay,verifyConnection} from "./queue.js";
 const $=id=>document.getElementById(id),max=5*1024*1024,types=["audio/webm","audio/ogg","audio/mp4","audio/wav"];
+let documentBusy=false;
 let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false,chatting=false,chatAbort=null,lastAnswer=null,memoryBusy=false,memoryQuery="",memoryArchiveSearch=false,memoryItems=[],selectedMemory=new Set(),voiceBusy=false,voiceAbort=null;
 try{session=JSON.parse(localStorage.getItem("pb-mobile-session")||"null");if(!session?.token||!session?.instance)session=null;}catch{session=null;}
 let archiveItems=[],archiveDetail=null;
@@ -106,7 +107,7 @@ $("prevAlerts").addEventListener("click",()=>void loadAlerts(Math.max(0,alertOff
 $("nextAlerts").addEventListener("click",()=>{if(alertNext!==null)void loadAlerts(alertNext);});
 $("clearAlerts").addEventListener("click",()=>{clearAlerts();alertsUI();});
 window.addEventListener("pagehide",clearAlerts);
-function state(){archiveUI();alertsUI();if(historyInstance!==(session?.instance??null)){const status=$("chatStatus").textContent;clearAnswer();message("chatStatus",status);refreshHistory();}message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting||voiceBusy;$("record").disabled=busy||requesting||voiceBusy;$("attachment").disabled=!!recorder||busy||requesting||voiceBusy;$("discard").disabled=!!recorder||busy||voiceBusy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy||voiceBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;$("forget").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;
+function state(){archiveUI();alertsUI();documentUI();if(historyInstance!==(session?.instance??null)){const status=$("chatStatus").textContent;clearAnswer();message("chatStatus",status);refreshHistory();}message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting||voiceBusy;$("record").disabled=busy||requesting||voiceBusy;$("attachment").disabled=!!recorder||busy||requesting||voiceBusy;$("discard").disabled=!!recorder||busy||voiceBusy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy||voiceBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;$("forget").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;
  const model=session?.chatModel;message("chatPermission",model?"Modelo autorizado no PC: "+model:"Vincule um aparelho com permissão de consulta no Desktop.");
  $("memoryPanel").hidden=!session?.memoryAllowed;$("memoryArchiveOption").hidden=!session?.archiveReadAllowed;$("memoryIncludeArchives").disabled=chatting||memoryBusy||voiceBusy;if(!session?.archiveReadAllowed)$("memoryIncludeArchives").checked=false;$("searchMemory").disabled=!session?.memoryAllowed||chatting||pairing||syncing||memoryBusy||voiceBusy||connection!=="connected";$("memoryQuery").disabled=chatting||memoryBusy||voiceBusy;
  $("clearMemory").hidden=!memoryItems.length;$("clearMemory").disabled=chatting||memoryBusy;
@@ -127,6 +128,28 @@ async function post(path,payload,key,timeout=35000,signal){
 async function render(){if(!db)return;const rows=await queueList(db);message("pending",String(rows.filter(r=>r.state==="pending").length));message("sent",String(rows.filter(r=>r.state==="sent").length));$("history").replaceChildren(...rows.slice(0,15).map(r=>{const item=document.createElement("li");item.textContent=(r.state==="sent"?"✓ Confirmada":"⏳ Pendente")+" · "+r.category+" · "+new Date(r.createdAt).toLocaleString("pt-BR");return item;}));state();}
 function cancelRetry(){clearTimeout(retryTimer);retryTimer=null;}
 function scheduleRetry(delay){cancelRetry();if(session&&!document.hidden)retryTimer=setTimeout(()=>void sync(),delay);}
+function documentUI(){
+ const locked=documentBusy||!session||connection!=="connected";
+ $("sendDocument").disabled=locked||!$("documentFile").files?.length;
+ $("documentFile").disabled=documentBusy;$("documentNote").disabled=documentBusy;
+}
+$("documentFile").addEventListener("change",()=>{message("documentStatus","");documentUI();});
+$("sendDocument").addEventListener("click",async()=>{
+ if(documentBusy||!session||connection!=="connected")return;
+ const file=$("documentFile").files?.[0];if(!file||file.size<1||file.size>5*1024*1024){message("documentStatus","Arquivo inválido ou superior a 5 MiB.");return;}
+ if(!confirm("Enviar este documento original e a descrição somente ao computador vinculado?"))return;
+ const current=session;documentBusy=true;documentUI();message("documentStatus","Enviando ao PC…");
+ try{
+  const document={name:file.name,category:$("category").value,note:$("documentNote").value,base64:await base64(file),confirmed:true};
+  if(session!==current)throw Error("Vínculo mudou; selecione o computador novamente.");
+  const r=await post("/document",{instance:current.instance,document},current.token);
+  if(session!==current||r?.instance!==current.instance||r.saved!==true)throw Error("Confirmação do PC inválida. Mantenha o original.");
+  $("documentFile").value="";$("documentNote").value="";message("documentStatus","Documento confirmado no PC. Consulte o Hub no Desktop.");
+ }catch(e){
+  if(e.status===401&&session===current){session=null;connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}
+  message("documentStatus",(e.message||"Envio não confirmado")+". Mantenha o original e tente novamente.");
+ }finally{documentBusy=false;state();}
+});
 async function sync(){if(!db||!session||syncing||pairing||chatting||memoryBusy||voiceBusy)return;cancelRetry();syncing=true;state();const current=session;
  try{await verifyConnection(current,(p,k)=>post("/check",p,k));connection="connected";state();const r=await deliverPending({rows:await queueList(db),session:current,send:(p,k)=>post("/capture",p,k),update:r=>updateQueue(db,r)});
  if(current.chatModel&&historyState.syncEnabled){try{const n=await syncHistory({storage:localStorage,session:current,send:(p,k)=>post("/archive-chat",p,k)});refreshHistory();if(n)message("historyStatus",n+" diálogo(s) confirmados no PC. Você pode consultar na Memória central.");}catch(e){if(e.status===401)throw e;refreshHistory();message("historyStatus","Envio incompleto; diálogos mantidos no aparelho: "+e.message);}}

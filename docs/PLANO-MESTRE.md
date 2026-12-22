@@ -280,3 +280,6 @@ Exportação JSON dos registros com AES-256-GCM, chave derivada por scrypt com s
 
 ### Alpha 91 — Recepção de documentos no Hub
 Recebe um arquivo PDF, PNG, JPEG, TXT ou MD por captura local, conserva os bytes originais, permite descrição, extrai trecho UTF-8 somente de TXT/MD, rejeita duplicata pelo conteúdo ainda presente. Sem OCR/extração PDF nem acesso automático a dispositivos. Ver DOCUMENT-HUB-001.md.
+
+### Alpha 92 — Documentos do telefone para o Hub
+Dispositivo pareado envia PDF, PNG, JPEG, TXT ou MD ao PC acessível, com confirmação por instância e recibo mínimo. Sem consulta a anexos, fila offline de documentos ainda pendente. Ver MOBILE-DOCUMENT-001.md.

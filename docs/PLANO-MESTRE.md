@@ -277,3 +277,6 @@ Rotinas locais confirmadas, 1/7/14/30 dias, geração atômica de tarefas, retom
 
 ### Alpha 90 — Arquivo portátil protegido
 Exportação JSON dos registros com AES-256-GCM, chave derivada por scrypt com salt aleatório, prévia autenticada e importação confirmada. Perfil opcional. Ver PORTABLE-ENCRYPTED-001.md.
+
+### Alpha 91 — Recepção de documentos no Hub
+Recebe um arquivo PDF, PNG, JPEG, TXT ou MD por captura local, conserva os bytes originais, permite descrição, extrai trecho UTF-8 somente de TXT/MD, rejeita duplicata pelo conteúdo ainda presente. Sem OCR/extração PDF nem acesso automático a dispositivos. Ver DOCUMENT-HUB-001.md.

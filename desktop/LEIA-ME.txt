@@ -262,3 +262,5 @@ Alpha 88: botão Acesso local na interface Desktop. Opcional e DESATIVADO de in�
 Alpha 89: Central, Autopilot — obrigações recorrentes. Escolha mapa, título, início, intervalo de 1/7/14/30 dias. Confirme criação. Rotina ativa no monitor programado cria tarefas locais ao meio-dia, recupera até 30 datas por execução, ou gere manualmente. Pause/remova sem apagar obrigações anteriores. Alertas de agenda de dia inteiro agora usam as datas originais.
 
 Alpha 90: Central — exportação portátil de registros com senha (AES-256-GCM, scrypt). Verifique senha e integridade antes de importar. Não é backup completo nem criptografia do banco SQLite.
+
+Alpha 91: Captura rápida — Receber documento. PDF, PNG, JPEG, TXT ou MD até 5 MiB. Arquivo original armazenado localmente, duplicatas reconhecidas por SHA-256, descrição e trecho UTF-8 pesquisáveis; PDF/imagens não têm OCR. Backup integral do Launcher preserva anexos.

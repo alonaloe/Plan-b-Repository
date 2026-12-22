@@ -68,3 +68,37 @@ export function importCaptureBatch(store,b){
   return {imported:receipts.filter(r=>!r.duplicate).length,duplicates:receipts.filter(r=>r.duplicate).length,receipts};
  });
 }
+
+// Documents are stored as inert originals. Only valid UTF-8 text is extracted;
+// PDF and image signatures identify file types, not safety or complete validity.
+const documentFormats={pdf:"application/pdf",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",txt:"text/plain",md:"text/markdown"};
+export function saveDocumentCapture(store,b){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="base64,category,confirmed,name,note"||b.confirmed!==true||!categories.includes(b.category)||typeof b.name!=="string"||!b.name.trim()||b.name.length>200||/[\\/\x00-\x1f\x7f]/.test(b.name)||typeof b.note!=="string"||b.note.length>1800||!b.note.isWellFormed()||typeof b.base64!=="string"||b.base64.length>Math.ceil(5*1024*1024/3)*4)fail(400,"Documento inválido; confirme e selecione um arquivo de até 5 MiB");
+ const extension=b.name.toLowerCase().split(".").at(-1),mime=Object.hasOwn(documentFormats,extension)?documentFormats[extension]:null;
+ if(!mime)fail(400,"Use PDF, PNG, JPG, TXT ou MD");
+ const bytes=Buffer.from(b.base64,"base64");
+ if(!bytes.length||bytes.length>5*1024*1024||bytes.toString("base64")!==b.base64)fail(400,"Arquivo vazio, inválido ou maior que 5 MiB");
+ let extracted="",truncated=false;
+ if(extension==="pdf"){if(bytes.length<8||!bytes.subarray(0,5).equals(Buffer.from("%PDF-")))fail(400,"Assinatura PDF inválida");}
+ else if(extension==="png"){if(bytes.length<8||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))fail(400,"Assinatura PNG inválida");}
+ else if(mime==="image/jpeg"){if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255)fail(400,"Assinatura JPEG inválida");}
+ else{
+  try{extracted=new TextDecoder("utf-8",{fatal:true}).decode(bytes).trim();}catch{fail(400,"Texto deve estar em UTF-8");}
+  if(extracted.includes("\0"))fail(400,"Texto contém dados binários");
+  if(extracted.length>6000){extracted=extracted.slice(0,6000).replace(/[\uD800-\uDBFF]$/,"");truncated=true;}
+ }
+ const fileDigest=createHash("sha256").update(bytes).digest("hex");
+ const body=[b.note.trim(),extracted?(truncated?"Trecho inicial do documento (original completo anexado):\n":"Texto do documento:\n")+extracted:""].filter(Boolean).join("\n\n");
+ return store.transaction(()=>{
+  for(const card of store.list("cards")){
+   if(card.data?.captureDocument?.fileDigest!==fileDigest)continue;
+   // Do not claim a duplicate if the original attachment was removed or changed.
+   const rows=store.db.prepare("SELECT content FROM files WHERE card_id=? AND length(content)=?").all(card.id,bytes.length);
+   if(rows.some(f=>createHash("sha256").update(f.content).digest("hex")===fileDigest))return {card,attachments:store.files(card.id),duplicate:true};
+  }
+  const c=normalizeCapture({captureId:randomUUID(),category:b.category,text:body||b.name});
+  const card=store.add("cards",{type:"nota",title:b.name.trim().slice(0,100),body,status:"aberta",data:{quickCapture:{id:c.captureId,digest:c.digest,category:c.category,hasAudio:false},captureImport:{origin:"Documento local",format:"document"},captureDocument:{fileDigest,name:b.name.trim(),mime,extraction:extracted?"utf8":null,truncated}}});
+  store.db.prepare("INSERT INTO files(card_id,name,mime,content,created_at) VALUES(?,?,?,?,?)").run(card.id,b.name.trim(),mime,bytes,new Date().toISOString());
+  return {card,attachments:store.files(card.id),duplicate:false};
+ });
+}

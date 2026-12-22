@@ -237,6 +237,9 @@ export default function Sistema() {
   const [mem, setMem] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [includeProfile, setIncludeProfile] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [backupReceipt, setBackupReceipt] = useState("");
   const [, force] = useState(0);
   const net = useNet();
   const [preparing, setPreparing] = useState(false);
@@ -264,14 +267,23 @@ export default function Sistema() {
     await api.del(`/api/memories/${m.id}`);
   }
   async function importBackup(file: File) {
-    if (!confirm("Importar este backup? Os registros serão ADICIONADOS aos atuais (nada é apagado).")) return;
+    if (importing || !confirm("Importar este backup? Os registros serão ADICIONADOS aos atuais (nada é apagado).")) return;
+    setImporting(true); setBackupReceipt("");
     try {
+      if (isDesktop && file.size > 12 * 1024 * 1024) throw Error("Backup JSON acima de 12 MiB. Use o backup físico local.");
       const json = JSON.parse(await file.text());
-      const r = await api.post<{ spaces: number; cards: number }>("/api/import", json);
-      toast(`Backup importado: ${r.spaces} mapas e ${r.cards} cartões`);
+      const hasProfile = json && Object.prototype.hasOwnProperty.call(json, "personalProfile");
+      if (hasProfile && !isDesktop) throw Error("Backup com perfil pessoal: restaure somente no Plan-B Desktop local.");
+      const restoreProfile = hasProfile && confirm("Este backup contém preferências pessoais. Restaurar o perfil apenas se ainda não houver um perfil salvo neste computador? Cancelar importa somente os registros.");
+      const r = await api.post<{ spaces: number; cards: number; personalProfile?: "restored"|"unchanged"|"conflict"|"skipped" }>(restoreProfile ? "/api/import?restoreProfile=1" : "/api/import", json);
+      const profileNotes = {restored:"Perfil restaurado no computador.",unchanged:"Perfil idêntico já existente.",conflict:"Perfil atual preservado; revise o perfil do backup separadamente em Memória pessoal.",skipped:"Perfil não importado."};
+      const receipt = `Backup importado: ${r.spaces} mapas e ${r.cards} cartões${r.personalProfile ? ". "+profileNotes[r.personalProfile] : ""}`;
+      setBackupReceipt(receipt); toast(receipt);
       bump(); reloadSpaces();
     } catch (e) { toast((e as Error).message, "erro"); }
+    finally { setImporting(false); }
   }
+
   async function clearLogs() {
     if (!confirm("Limpar todo o diário de diagnósticos?")) return;
     await api.del("/api/logs");
@@ -372,12 +384,14 @@ export default function Sistema() {
             <Field label="Moeda">
               <div className="seg">{[["BRL", "Real (R$)"], ["USD", "Dólar (US$)"]].map(([k, l]) => <button key={k} className={currency === k ? "on" : ""} onClick={() => setCurrency(k)}>{l}</button>)}</div>
             </Field>
+            {isDesktop && <label><input type="checkbox" checked={includeProfile} onChange={e=>setIncludeProfile(e.target.checked)} /> Incluir perfil pessoal no backup privado (não criptografado)</label>}
             <Field label={isDesktop ? "Backup de registros" : "Backup completo"} hint={isDesktop ? "Exporta os registros. Anexos ficam no arquivo SQLite local; para backup integral, encerre o servidor e copie a pasta Dados." : "Inclui mapas, cartões, conexões, finanças, horas, cifras, acordes, painéis, apps, memórias, lições, melhorias e configurações. Os arquivos anexados continuam guardados na nuvem."}>
               <div className="row-2">
-                <a className="btn btn-ghost btn-sm" href="/api/export"><Download size={14} /> Baixar backup</a>
-                <button className="btn btn-ghost btn-sm" onClick={() => fileRef.current?.click()}><Upload size={14} /> Restaurar backup</button>
-                <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && importBackup(e.target.files[0])} />
+                <a className="btn btn-ghost btn-sm" href={isDesktop && includeProfile ? "/api/export?includeProfile=1" : "/api/export"}><Download size={14} /> Baixar backup</a>
+                <button className="btn btn-ghost btn-sm" disabled={importing} onClick={() => fileRef.current?.click()}><Upload size={14} /> Restaurar backup</button>
+                <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => {const f=e.target.files?.[0];e.target.value="";if(f)void importBackup(f);}} />
               </div>
+              {backupReceipt && <p className="small muted" role="status">{backupReceipt}</p>}
             </Field>
           </div>
         </section>

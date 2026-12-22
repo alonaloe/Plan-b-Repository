@@ -208,3 +208,6 @@ Preparação sem pergunta das consultas escolhidas, lotes de até duas páginas 
 
 ### Alpha 67 — Fila persistente de indexação histórica
 Até 32 páginas de 1–3 consultas escolhidas; cursor, revisão e identidade do modelo persistentes, execução manual por lotes, pausa/retomada e descarte na Central. Ver HISTORY-INDEX-QUEUE-001.md.
+
+### Alpha 68 — Indexação em segundo plano
+A fila selecionada e autorizada roda no servidor local sem depender da tela, com pressão de recursos, prioridade de voz, pausa e falha que desabilita novos lotes. Após reinício, cursor preservado e nova autorização exigida. Ver HISTORY-INDEX-BACKGROUND-001.md.

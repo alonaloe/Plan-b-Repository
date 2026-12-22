@@ -329,3 +329,15 @@ ou aceleradas por GPU podem retornar imagem vazia/incompleta ou falhar.
 Confira antes de OCR, recorte ou arquivo. Nenhuma imagem é persistida
 automaticamente; títulos da lista não são arquivados. Não é captura de
 todas as janelas secundárias nem controle remoto.
+
+ALPHA 103 — IDENTIFICAR ELEMENTOS DA JANELA
+Na Central: Listar janelas, escolher uma janela e Identificar elementos.
+Alterne para a janela em 3 segundos; F12 cancela. O Windows UI Automation
+fornece controles visíveis, tipos, rótulos disponíveis, estado habilitado
+e regiões relativas à janela. Filtre por nome/tipo ou descarte a lista.
+Sem invocar elementos, ler padrões de valor/texto ou armazenar resultados.
+Campos de senha identificados são ignorados com suas subárvores; nomes
+de campos Edit/Document/Text não são lidos. Rótulos de outros controles
+podem conter informação pessoal ou ser imprecisos: revise a resposta.
+A lista é limitada e pode ser parcial; aplicativos sem acessibilidade
+podem retornar pouca informação. Posições são descritivas, não alvos de clique.

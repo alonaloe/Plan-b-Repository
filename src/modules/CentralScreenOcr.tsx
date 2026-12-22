@@ -4,8 +4,10 @@ import {ScanText} from "lucide-react";
 import {useApp} from "../store";
 
 type Capture={width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string;captureKind?:"window"};
-type Status={captureAvailable:boolean;windowCaptureAvailable:boolean;ocrAvailable:boolean;languages:string[]};
+type Status={captureAvailable:boolean;windowCaptureAvailable:boolean;windowElementsAvailable:boolean;ocrAvailable:boolean;languages:string[]};
 type WindowChoice={ticket:string;name:string;title:string};
+type WindowElement={role:string;name:string;enabled:boolean;depth:number;bounds:{x:number;y:number;width:number;height:number}};
+type ElementSnapshot={items:WindowElement[];scanned:number;truncated:boolean;at:string};
 type Preview={ticket:string;text:string;language:string;region?:ScreenRegion};
 async function request<T>(action:string,signal:AbortSignal,body?:unknown):Promise<T>{
  const r=await fetch("/api/autocontrol/"+action,{method:body===undefined?"GET":"POST",credentials:"same-origin",headers:body===undefined?undefined:{"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal});
@@ -15,6 +17,7 @@ export default function CentralScreenOcr(){
  const {bump}=useApp(),[status,setStatus]=useState<Status|null>(null),[image,setImage]=useState<Capture|null>(null),[preview,setPreview]=useState<Preview|null>(null),[text,setText]=useState(""),[title,setTitle]=useState(""),[language,setLanguage]=useState("por+eng"),[busy,setBusy]=useState(""),[note,setNote]=useState("");
  const op=useRef<AbortController|null>(null),live=useRef(false),imgRef=useRef<HTMLImageElement|null>(null),drag=useRef<{id:number;start:Point}|null>(null);
  const [windows,setWindows]=useState<WindowChoice[]>([]),[selectedWindow,setSelectedWindow]=useState(""),[windowExpiry,setWindowExpiry]=useState("");
+ const [elements,setElements]=useState<ElementSnapshot|null>(null),[elementFilter,setElementFilter]=useState("");
  const [region,setRegion]=useState<ScreenRegion|null>(null),[selecting,setSelecting]=useState(false);
  function invalidatePreview(){void discard(preview);setPreview(null);setText("");setTitle("");}
  function chooseRegion(r:ScreenRegion|null){invalidatePreview();setRegion(r);}
@@ -43,14 +46,21 @@ export default function CentralScreenOcr(){
  }
  async function listWindows(){
   if(!window.confirm("Listar nomes e títulos de janelas locais? Eles podem conter informações pessoais. Não serão arquivados."))return;
-  setWindows([]);setSelectedWindow("");setWindowExpiry("");
+  setWindows([]);setSelectedWindow("");setWindowExpiry("");setElements(null);setElementFilter("");
   await run("Consultando janelas…",async c=>{const r=await request<{items:WindowChoice[];expiresAt:string}>("window-list",c.signal,{confirmed:true});if(live.current&&!c.signal.aborted){setWindows(r.items);setSelectedWindow(r.items[0]?.ticket||"");setWindowExpiry(r.expiresAt);setNote(r.items.length?"Selecione a janela. A lista vale por dois minutos.":"Nenhuma janela principal disponível.");}});
+ }
+ async function inspectChosenWindow(){
+  const chosen=windows.find(w=>w.ticket===selectedWindow);if(!chosen)return;
+  if(Date.parse(windowExpiry)<=Date.now()){setWindows([]);setSelectedWindow("");setWindowExpiry("");setNote("Lista expirada; consulte novamente.");return;}
+  if(!window.confirm("Identificar controles acessíveis desta janela? Nomes de botões e rótulos podem conter dados pessoais. Troque para a janela em 3 segundos; F12 cancela. Não serão executadas ações nem gravados os resultados."))return;
+  setElements(null);setElementFilter("");setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
+  await run("Identificando elementos…",async c=>{const r=await request<ElementSnapshot>("window-elements",c.signal,{ticket:chosen.ticket,confirmed:true});if(live.current&&!c.signal.aborted){setElements(r);setNote(r.items.length?"Leitura de elementos concluída. Os resultados são descritivos e podem mudar.":"Nenhum elemento acessível visível encontrado.");}});
  }
  async function captureChosenWindow(){
   const chosen=windows.find(w=>w.ticket===selectedWindow);if(!chosen)return;
   if(Date.parse(windowExpiry)<=Date.now()){setWindows([]);setSelectedWindow("");setWindowExpiry("");setNote("Lista expirada; consulte novamente.");return;}
   if(!window.confirm("Capturar somente a janela selecionada? Troque para ela durante os 3 segundos. F12 cancela. Feche senhas e informações privadas."))return;
-  clear();setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
+  clear();setElements(null);setElementFilter("");setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
   await run("Capturando janela…",async c=>{const r=await request<Capture>("capture-window",c.signal,{ticket:chosen.ticket,confirmed:true});if(live.current&&!c.signal.aborted){setImage(r);setNote("Confira a imagem da janela; alguns aplicativos podem retornar imagem vazia ou incompleta.");}});
  }
  async function extract(){
@@ -76,8 +86,14 @@ export default function CentralScreenOcr(){
    </div>
    {windows.length>0&&<div style={{display:"grid",gap:8}}>
     <label>Janela <select className="input" style={{maxWidth:"100%"}} disabled={!!busy} value={selectedWindow} onChange={e=>setSelectedWindow(e.target.value)}><option value="">Escolha uma janela</option>{windows.map(w=><option key={w.ticket} value={w.ticket}>{w.name} — {w.title||"Sem título"}</option>)}</select></label>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn btn-accent" disabled={!!busy||!selectedWindow} onClick={()=>void captureChosenWindow()}>Capturar janela escolhida</button><button className="btn" disabled={!!busy} onClick={()=>{setWindows([]);setSelectedWindow("");setWindowExpiry("");}}>Limpar lista</button></div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn btn-accent" disabled={!!busy||!selectedWindow} onClick={()=>void captureChosenWindow()}>Capturar janela escolhida</button><button className="btn" disabled={!!busy||!selectedWindow||!status?.windowElementsAvailable} onClick={()=>void inspectChosenWindow()}>Identificar elementos</button><button className="btn" disabled={!!busy} onClick={()=>{setWindows([]);setSelectedWindow("");setWindowExpiry("");setElements(null);setElementFilter("");}}>Limpar lista</button></div>
     <p className="small muted">Mantenha a janela em primeiro plano após confirmar. A captura pode falhar em aplicativos incompatíveis; não há substituição por captura de monitor.</p>
+   </div>}
+   {elements&&<div style={{display:"grid",gap:8,border:"1px solid var(--line, #46534e)",padding:10,borderRadius:6}}>
+    <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>Elementos da interface · somente leitura</strong><button className="btn" disabled={!!busy} onClick={()=>{setElements(null);setElementFilter("");}}>Descartar elementos</button></div>
+    <p className="small muted">{elements.items.length} controles visíveis identificados · {elements.scanned} examinados{elements.truncated?" · lista parcial":""}. Posições relativas à janela, não são coordenadas para clicar. Campos editáveis não exibem seus valores.</p>
+    <input className="input" placeholder="Filtrar nome ou tipo" aria-label="Filtrar elementos" value={elementFilter} onChange={e=>setElementFilter(e.target.value)}/>
+    <div style={{maxHeight:300,overflow:"auto"}}>{elements.items.filter(x=>(x.role+" "+x.name).toLocaleLowerCase().includes(elementFilter.toLocaleLowerCase())).map((x,i)=><div key={i} style={{padding:"7px 0",borderBottom:"1px solid var(--line, #46534e)"}}><strong>{x.name||"Sem rótulo"}</strong> <span className="small muted">{x.role} · {x.enabled?"habilitado":"desabilitado"}</span><div className="small muted">x {x.bounds.x}, y {x.bounds.y} · {x.bounds.width} × {x.bounds.height} px</div></div>)}</div>
    </div>}
    {image&&<>
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>

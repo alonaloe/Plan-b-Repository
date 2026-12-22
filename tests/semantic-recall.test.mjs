@@ -2581,3 +2581,42 @@ test("AutoControl botões: ação local requer ativação e confirmação, regis
   }else await assert.rejects(()=>agent.enableControl(true),/Windows/);
  }finally{await agent.stop();await rm(dir,{recursive:true,force:true});}
 });
+
+test("AutoControl visual: escala independente e arredondamento mantêm a região dentro da captura",async()=>{
+ const {elementRegion}=await import("../src/modules/screen-region.ts");
+ assert.deepEqual(elementRegion({x:101,y:101,width:100,height:50},3840,2160,1920,1080),{x:50,y:50,width:51,height:26,sourceWidth:1920,sourceHeight:1080});
+ assert.deepEqual(elementRegion({x:3839,y:2159,width:1,height:1},3840,2160,1920,1080),{x:1919,y:1079,width:1,height:1,sourceWidth:1920,sourceHeight:1080});
+ assert.equal(elementRegion({x:-1,y:0,width:1,height:1},100,100,50,50),null);
+ assert.equal(elementRegion({x:99,y:99,width:2,height:2},100,100,50,50),null);
+ assert.equal(elementRegion({x:1,y:1,width:2,height:2},100,100,200,50),null);
+});
+
+test("AutoControl visual: janela e elementos unidos, recibo único, geometria validada, sem persistência",async()=>{
+ const {validateWindowVisual,readWindowVisual}=await import("../desktop/autocontrol.mjs");
+ const dir=await mkdtemp(join(tmpdir(),"pb-visual-")),distDir=join(dir,"dist");let run,invalid=false;const calls=[];
+ const target={pid:123,handle:"456",started:"638000000000000000"},png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+bmr8AAAAASUVORK5CYII=";
+ const image={png,width:1,height:1,screenWidth:100,screenHeight:100,x:0,y:0},rootBounds={width:100,height:100};
+ const button={role:"Button",name:"Texto fictício",enabled:true,password:false,depth:1,bounds:{x:10,y:11,width:20,height:20}};
+ const sample={image,rootBounds,elements:{items:[button,{...button,password:true,name:"segredo omitido"}],scanned:2,truncated:false}};
+ assert.equal(validateWindowVisual(sample).elements.items.length,1);
+ assert.throws(()=>validateWindowVisual({...sample,rootBounds:{width:99,height:100}}),/Geometria/);
+ assert.throws(()=>validateWindowVisual({...sample,image:{...image,x:1}}),/Geometria/);
+ assert.throws(()=>validateWindowVisual({...sample,elements:{...sample.elements,items:[{...button,bounds:{x:90,y:0,width:20,height:1}}]}}),/Geometria/);
+ await assert.rejects(()=>readWindowVisual({...target,pid:0}),/Janela inválida/);
+ if(process.platform!=="win32")await assert.rejects(()=>readWindowVisual(target),/somente no Windows/);
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(dir,"data"),port:0,mobilePort:0,windowCaptureEngine:{available:true,inventory:async()=>[{...target,name:"Teste",title:"Janela fictícia"}],visual:async(t,signal)=>{signal.throwIfAborted();calls.push(t);return invalid?{...sample,rootBounds:{width:101,height:100}}:sample;}}});
+  const req=async(path,b,status=200,origin=run.url)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const api="/api/autocontrol/";assert.equal((await req(api+"screen-ocr-status")).windowVisualAvailable,true);
+  const list=await req(api+"window-list",{confirmed:true}),ticket=list.items[0].ticket;
+  await req(api+"window-visual",{ticket,confirmed:false},400);
+  await req(api+"window-visual",{ticket,confirmed:true},403,"https://external.invalid");
+  assert.equal(calls.length,0);
+  const visual=await req(api+"window-visual",{ticket,confirmed:true});assert.deepEqual(calls,[target]);assert.equal(visual.image.at,visual.elements.at);assert.equal(visual.image.captureKind,"window");assert.equal(visual.elements.items.length,1);assert.equal(visual.image.png,png);
+  await req(api+"window-visual",{ticket,confirmed:true},409);await req(api+"capture-window",{ticket,confirmed:true},409);
+  invalid=true;const next=await req(api+"window-list",{confirmed:true});await req(api+"window-visual",{ticket:next.items[0].ticket,confirmed:true},503);
+  assert.equal((await req("/api/conversationArchives")).length,0);
+  const audit=await (await import("node:fs/promises")).readFile(join(dir,"data","AutoControl","atividades.jsonl"),"utf8");assert.match(audit,/window_visual/);assert.doesNotMatch(audit,/Texto fictício|segredo omitido|iVBOR/);
+ }finally{await run?.close();await rm(dir,{recursive:true,force:true});}
+});

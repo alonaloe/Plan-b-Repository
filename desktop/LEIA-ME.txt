@@ -352,3 +352,15 @@ cancela antes da invocação. Não há clique alternativo nem ação HTTP.
 Teste primeiro com uma operação reversível em janela de demonstração.
 Windows aceitar InvokePattern não garante que o efeito ocorreu; confira
 o aplicativo antes de repetir. Árvores parciais não permitem invocação.
+
+ALPHA 105 — IMAGEM + ELEMENTOS
+Na Central, Listar janelas, escolher uma janela e Imagem + elementos.
+Alterne em 3 segundos; F12 cancela. Uma única leitura nativa obtém a
+árvore de controles e captura PrintWindow, verificando a equivalência
+das geometrias e o foco antes/depois. Na lista, escolha Destacar região:
+a posição relativa é convertida para pixels da imagem reduzida. Revise
+a região e, opcionalmente, execute OCR local e arquive só texto revisado.
+A captura e a árvore são sequenciais, não atômicas; uma interface
+dinâmica pode mudar. O OCR pode ler dados visíveis; feche senhas e
+informações privadas. Não há clique, persistência automática ou fallback
+para captura de tela inteira.

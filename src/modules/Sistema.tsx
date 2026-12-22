@@ -284,6 +284,11 @@ export default function Sistema() {
     finally { setImporting(false); }
   }
 
+  async function clearLogs() {
+    if (!confirm("Limpar todo o diário de diagnósticos?")) return;
+    await api.del("/api/logs");
+    reloadLogs(); reloadStatus();
+  }
   function exportReport() {
     const text = [`Plan-B ${status?.version} · relatório de diagnóstico · ${new Date().toLocaleString("pt-BR")}`, navigator.userAgent, "",
       ...(logs ?? []).map((l) => `[${new Date(l.createdAt).toLocaleString("pt-BR")}] ${l.level.toUpperCase()} ${l.source}: ${l.message}${l.detail ? "\n" + l.detail : ""}`)].join("\n");

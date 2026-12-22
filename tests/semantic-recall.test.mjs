@@ -2458,3 +2458,46 @@ test("AutoControl região OCR: metadados validados, recorte isolado e origem ind
   assert.equal((await req("/api/personal-recall",{query:"regional",includeArchives:true})).total,1);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("AutoControl janela: lista confirmada, identidade em recibo efêmero, captura exclusiva e uso único",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-window-capture-")),distDir=join(root,"dist");let run;const calls=[];
+ const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+bmr8AAAAASUVORK5CYII=";
+ const target={pid:123,handle:"456",started:"638000000000000000"};
+ let failCapture=false;const engine={available:true,inventory:async(kind)=>{assert.equal(kind,"targets");return [{...target,name:"Fictício",title:"Janela teste"},{...target,handle:"invalid",name:"Invalida",title:""}];},capture:async(t,signal)=>{calls.push(t);signal.throwIfAborted();if(failCapture)throw Error("Unsupported window");return {png,width:1,height:1,screenWidth:1,screenHeight:1,x:0,y:0};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,windowCaptureEngine:engine});
+  const req=async(path,b,status=200,origin=run.url)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const api="/api/autocontrol/";
+  assert.equal((await req(api+"screen-ocr-status")).windowCaptureAvailable,true);
+  await req(api+"window-list",{confirmed:false},400);await req(api+"window-list",{confirmed:true},403,"https://external.invalid");
+  const first=await req(api+"window-list",{confirmed:true});assert.equal(first.items.length,1);assert.deepEqual(Object.keys(first.items[0]).sort(),["name","ticket","title"]);
+  const second=await req(api+"window-list",{confirmed:true});
+  await req(api+"capture-window",{ticket:first.items[0].ticket,confirmed:true},409);
+  await req(api+"capture-window",{ticket:second.items[0].ticket,confirmed:false},400);
+  await req(api+"capture-window",{ticket:second.items[0].ticket,confirmed:true,target},400);
+  assert.equal(calls.length,0);
+  const result=await req(api+"capture-window",{ticket:second.items[0].ticket,confirmed:true});assert.equal(result.captureKind,"window");assert.equal(result.png,png);assert.deepEqual(calls,[target]);
+  await req(api+"capture-window",{ticket:second.items[0].ticket,confirmed:true},409);
+  const third=await req(api+"window-list",{confirmed:true});failCapture=true;
+  await req(api+"capture-window",{ticket:third.items[0].ticket,confirmed:true},503);
+  await req(api+"capture-window",{ticket:third.items[0].ticket,confirmed:true},409);
+  assert.equal(calls.length,2);
+  assert.equal((await req("/api/conversationArchives")).length,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+test("AutoControl janela: API rejeita identidade nativa inválida e ausência de Windows",async()=>{
+ const {captureWindow}=await import("../desktop/autocontrol.mjs");
+ await assert.rejects(()=>captureWindow({pid:1,handle:"0",started:"1"}),/Janela inválida/);
+ if(process.platform!=="win32")await assert.rejects(()=>captureWindow({pid:1,handle:"1",started:"1"}),/somente no Windows/);
+});
+test("AutoControl janela: PowerShell Windows analisa script e compila declarações Win32 sem capturar",async t=>{
+ if(process.platform!=="win32"){t.skip("PowerShell Windows não disponível");return;}
+ const {readFile}=await import("node:fs/promises"),{spawnSync}=await import("node:child_process");
+ const source=await readFile(new URL("../desktop/autocontrol.mjs",import.meta.url),"utf8");
+ const script=source.split("const windowScreenshotScript=String.raw`")[1].split("`;" )[0];
+ const prefix=script.split("[void][PBWindowCapture]::SetProcessDPIAware()")[0];assert.ok(prefix.includes("public static extern bool PrintWindow"));
+ const check="$ErrorActionPreference='Stop'; $tokens=$null;$errors=$null;[void][System.Management.Automation.Language.Parser]::ParseInput($env:PB_TEST_SCRIPT,[ref]$tokens,[ref]$errors);if($errors.Count){throw ($errors | Out-String)}; & ([ScriptBlock]::Create($env:PB_TEST_PREFIX)); if(-not ('PBWindowCapture' -as [type])){throw 'type missing'}";
+ const r=spawnSync(join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe"),["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(check,"utf16le").toString("base64")],{env:{...process.env,PB_TEST_SCRIPT:script,PB_TEST_PREFIX:prefix},encoding:"utf8",timeout:30000});
+ assert.equal(r.status,0,r.stderr||String(r.error));
+});

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.99";
+const VERSION = "2.1-desktop-alpha.100";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -533,6 +533,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
     return {...base,state:"available",cardId:card.id,spaceId:card.spaceId,fileId:file.id,name:file.name,mime:file.mime};
   }
 
+  const screenOcrTickets=new Map();
   const documentOcrTickets=new Map();
   function pruneOcrTickets(){const now=Date.now();for(const [id,t] of documentOcrTickets)if(t.until<=now)documentOcrTickets.delete(id);while(documentOcrTickets.size>=16)documentOcrTickets.delete(documentOcrTickets.keys().next().value);}
 
@@ -769,7 +770,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         else{
           if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
           if(action==="disable")cookie=ownerAccess.disable(b);
-          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();networkMode="offline";google.clear();alpaca.clear();await mobile.stop();}
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();screenOcrTickets.clear();networkMode="offline";google.clear();alpaca.clear();await mobile.stop();}
           else fail(400,"Operação inválida");
         }
         return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
@@ -1512,6 +1513,40 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="autocontrol"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="status"&&method==="GET")return json(res,await autoControlSummary(auditDir));
+        if(parts[2]==="screen-ocr-status"&&method==="GET")return json(res,{captureAvailable:process.platform==="win32",ocrAvailable:documentOcrEngine.status().available,languages:OCR_LANGUAGES});
+        if(parts[2]==="screen-ocr"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,image,language,localOnlyConfirmed"||b.confirmed!==true||b.localOnlyConfirmed!==true||!OCR_LANGUAGES.includes(b.language))fail(400,"Confirme o OCR exclusivamente local");
+          let image;try{image=validateScreenCapture(b.image);}catch{fail(400,"Imagem de tela inválida");}
+          const bytes=Buffer.from(image.png,"base64");
+          if(!bytes.length||bytes.length>5*1024*1024)fail(413,"Captura excede 5 MiB; tente outra tela");
+          if(bytes.toString("base64")!==image.png)fail(400,"Codificação de imagem inválida");
+          if(!documentOcrEngine.status().available)fail(503,"Prepare o motor Tesseract pelo Launcher, opção 14");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe operação de processamento local");
+          aiRunning=true;const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const text=await documentOcrEngine.extract({bytes,mime:"image/png",page:null,language:b.language,signal:controller.signal});
+            if(controller.signal.aborted||res.destroyed)return;
+            if(ownerAccess.enabled()&&!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+            if(typeof text!=="string"||!text.isWellFormed()||Buffer.byteLength(text)>128*1024)fail(503,"Resultado OCR inválido");
+            const time=Date.now();for(const [id,t] of screenOcrTickets)if(t.until<=time)screenOcrTickets.delete(id);
+            while(screenOcrTickets.size>=16)screenOcrTickets.delete(screenOcrTickets.keys().next().value);
+            const ticket=randomUUID();
+            screenOcrTickets.set(ticket,{language:b.language,hash:createHash("sha256").update(bytes).digest("hex"),until:time+10*60000});
+            return json(res,{ticket,text,language:b.language});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
+        if(parts[2]==="screen-ocr-save"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,text,ticket,title"||b.confirmed!==true||typeof b.ticket!=="string"||typeof b.title!=="string"||!b.title.trim()||b.title.length>200||!b.title.isWellFormed()||typeof b.text!=="string"||!b.text.trim()||!b.text.isWellFormed()||Buffer.byteLength(b.text)>128*1024)fail(400,"Confirme título e texto revisado");
+          const t=screenOcrTickets.get(b.ticket);if(!t||t.until<=Date.now())fail(409,"Prévia vencida; extraia novamente");
+          const r=s.transaction(()=>s.importConversation({title:b.title.trim(),source:"AutoControl · OCR revisado",text:"Imagem de tela SHA-256: "+t.hash+" (imagem não armazenada)\nOCR local "+t.language+" · texto revisado pelo proprietário, não verificado:\n"+b.text.trim()}));
+          screenOcrTickets.delete(b.ticket);return json(res,{id:r.id,duplicate:r.duplicate},r.duplicate?200:201);
+        }
+        if(parts[2]==="screen-ocr-discard"&&method==="POST"){
+          const b=await jsonBody(req);if(!plain(b)||Object.keys(b).sort().join(",")!=="ticket"||typeof b.ticket!=="string")fail(400,"Prévia inválida");
+          screenOcrTickets.delete(b.ticket);return json(res,{ok:true});
+        }
         if(parts[2]==="capture"&&method==="POST"){
           let b;try{b=JSON.parse((await readBody(req,1024)).toString());}catch(e){if(e.status)throw e;fail(400,"JSON inválido");}
           if(!plain(b)||Object.keys(b).length!==1||b.confirmed!==true)fail(400,"Confirmação explícita obrigatória");

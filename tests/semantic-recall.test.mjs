@@ -2380,3 +2380,47 @@ test("Proveniência de arquivo PDF/OCR: vínculo confirmado, original verificáv
   const missing=await req(path);assert.deepEqual(missing.documentOrigin,{method:"pdf-text",page:1,state:"missing"});assert.match(missing.text,/proveniência/);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("AutoControl OCR: prévia local, confirmação, descarte, revisão e memória sem imagem",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-screen-ocr-")),distDir=join(root,"dist");let run,release;
+ const calls=[],engine={status:()=>({available:true}),extract:async o=>{calls.push(o);if(release)await release;return "Texto fictício reconhecido";}};
+ const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+bmr8AAAAASUVORK5CYII=";
+ const image={png,width:1,height:1,screenWidth:1,screenHeight:1,x:0,y:0};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,documentOcrEngine:engine});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST",origin=run.url)=>{const r=await fetch(run.url+path,{method,headers:{origin,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const api="/api/autocontrol/",input={image,language:"eng",confirmed:true,localOnlyConfirmed:true};
+  assert.equal((await req(api+"screen-ocr-status")).ocrAvailable,true);
+  await req(api+"screen-ocr",{...input,confirmed:false},400);
+  await req(api+"screen-ocr",{...input,localOnlyConfirmed:false},400);
+  await req(api+"screen-ocr",{...input,language:"invalid"},400);
+  await req(api+"screen-ocr",{...input,image:{...image,width:2}},400);
+  await req(api+"screen-ocr",input,403,"POST","https://external.invalid");
+  assert.equal(calls.length,0);
+  const p=await req(api+"screen-ocr",input);assert.equal(p.text,"Texto fictício reconhecido");assert.deepEqual(calls.at(-1).bytes,Buffer.from(png,"base64"));assert.equal(calls.at(-1).mime,"image/png");
+  assert.equal((await req("/api/conversationArchives")).length,0);
+  await req(api+"screen-ocr-save",{ticket:p.ticket,title:"Teste",text:"Texto revisado",confirmed:false},400);
+  const saved=await req(api+"screen-ocr-save",{ticket:p.ticket,title:"Tela fictícia",text:"Conhecimento revisado sobre meteorologia",confirmed:true},201);
+  const record=await req("/api/conversationArchives/"+saved.id);
+  assert.match(record.text,/imagem não armazenada/);assert.match(record.text,/meteorologia/);assert.equal(record.text.includes(png),false);
+  assert.equal((await req("/api/personal-recall",{query:"meteorologia",includeArchives:true})).total,1);
+  await req(api+"screen-ocr-save",{ticket:p.ticket,title:"Teste",text:"Outro",confirmed:true},409);
+  const d=await req(api+"screen-ocr",input);await req(api+"screen-ocr-discard",{ticket:d.ticket});await req(api+"screen-ocr-save",{ticket:d.ticket,title:"Teste",text:"Outro",confirmed:true},409);
+  let finish;release=new Promise(r=>finish=r);const pending=req(api+"screen-ocr",input);while(calls.length<3)await new Promise(r=>setTimeout(r,5));await req(api+"screen-ocr",input,409);finish();await pending;release=null;
+  assert.equal((await req("/api/conversationArchives")).length,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+test("AutoControl OCR real reconhece PNG rasterizado, sem captura física",async t=>{
+ const {createDocumentOcrEngine}=await import("../desktop/document-text.mjs"),engine=createDocumentOcrEngine();
+ if(!engine.status().pdfAvailable){t.skip("Tesseract/Poppler não instalados");return;}
+ const {spawnSync}=await import("node:child_process"),r=spawnSync(process.env.PLAN_B_PDFTOPPM||"/usr/bin/pdftoppm",["-f","3","-l","3","-singlefile","-scale-to","1920","-png","-"],{input:samplePdfForOcr(),maxBuffer:5*1024*1024});
+ assert.equal(r.status,0,String(r.stderr));
+ const bytes=r.stdout, width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
+ const root=await mkdtemp(join(tmpdir(),"pb-screen-ocr-real-")),distDir=join(root,"dist");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,documentOcrEngine:engine});
+  const response=await fetch(run.url+"/api/autocontrol/screen-ocr",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({confirmed:true,localOnlyConfirmed:true,language:"eng",image:{png:bytes.toString("base64"),width,height,screenWidth:width,screenHeight:height,x:0,y:0}})});
+  assert.equal(response.status,200,await response.clone().text());assert.match((await response.json()).text,/Third page/i);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

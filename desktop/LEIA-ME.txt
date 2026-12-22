@@ -295,3 +295,15 @@ Para migrar da Alpha 98 ou anterior, extraia Alpha 99 em pasta nova e
 restaure um backup SQLite verificado anterior (opção 5) antes de abrir.
 O Launcher antigo não reconhece o novo manifesto; não sobrescreva sua
 instalação. A partir da Alpha 99 o motor de documentos entra no manifesto.
+
+ALPHA 100 — AUTOCONTROL: LEITURA VISUAL DA TELA
+Abra a Central do Desktop, painel AutoControl · leitura visual da tela.
+Capture o monitor principal uma vez, confirme (3 segundos para preparar
+a janela, F12 cancela durante a contagem). Confira a imagem antes de
+reconhecer. O Tesseract local (opção 14 do Launcher) precisa estar
+instalado com os idiomas desejados. Escolha português, inglês ou ambos.
+Revise título e texto antes de arquivar na memória. A imagem não é
+armazenada pelo Plan-B, nem transmitida a serviços externos. A captura
+é reduzida a até 1920 px no maior lado; OCR aceita até 5 MiB. Textos
+podem conter erros; evite capturar senhas e dados de terceiros.
+Não é OCR contínuo, monitoramento em segundo plano ou execução automática.

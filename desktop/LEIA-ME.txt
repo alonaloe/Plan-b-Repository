@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 85 (MAMON-REPORT-001)
+PLAN-B DESKTOP 2.1 — ALPHA 86 (GEO-VEH-PLAN-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -252,3 +252,5 @@ Alpha 83: na Central, Importar documentos e históricos privados. Escolha TXT/MD
 Alpha 84: AutoControl, menu de controle, selecione janela alvo e escolha 10. Prepare até dez passos de texto/teclas, revise, confirme EXECUTAR. Cada passo revalida o foco da mesma janela e espera 3 segundos; F12 cancela. Falha interrompe passos posteriores, sem desfazer os anteriores. Teste no Bloco de Notas com dados fictícios.
 
 Alpha 85: Central, Mamon — consolidação por moeda. Escolha o período, consulte saldos registrados separados dos extratos do período e exporte JSON privado. Não soma moedas ou dados manuais aos extratos.
+
+Alpha 86: Central, Mapa — planejamento local de paradas e Veículos — comparação de registros. Escolha locais com coordenadas e ordem/retorno; a distância é geodésica, não rodoviária. Compare veículos/anúncios, odômetro e valores registrados, custos associados separados por moeda e categoria.

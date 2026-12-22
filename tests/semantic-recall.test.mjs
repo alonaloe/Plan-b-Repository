@@ -2038,3 +2038,22 @@ test("Mamon consolida saldos e extratos por moeda, sem duplicar lançamentos man
   assert.deepEqual(await req("/api/mamon-report",input),report);assert.equal((await req("/api/mamon-statement/list",{accountId:a.id})).total,3);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Planejamento de locais e veículos offline: ordem, distâncias, moedas, ausência de mutação",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-planning-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/geoPlaces",{name:"A",latitude:0,longitude:0},201),b=await req("/api/geoPlaces",{name:"B",latitude:0,longitude:3},201),c=await req("/api/geoPlaces",{name:"C",latitude:0,longitude:1},201),d=await req("/api/geoPlaces",{name:"Sem coordenada"},201);
+  const order={ids:[a.id,b.id,c.id],optimize:false,returnToStart:false},straight=await req("/api/geo-plan",order);
+  assert.deepEqual(straight.stops.map(x=>x.id),order.ids);assert.ok(Math.abs(straight.totalKm-555.975)<.01);
+  const nearest=await req("/api/geo-plan",{...order,optimize:true});assert.deepEqual(nearest.stops.map(x=>x.id),[a.id,c.id,b.id]);assert.ok(nearest.totalKm<straight.totalKm);
+  const loop=await req("/api/geo-plan",{...order,optimize:true,returnToStart:true});assert.equal(loop.stops.at(-1).id,a.id);assert.ok(Math.abs(loop.totalKm-667.17)<.02);
+  await req("/api/geo-plan",{...order,ids:[a.id,d.id]},400);await req("/api/geo-plan",{...order,ids:[a.id,a.id]},400);
+  const v=await req("/api/vehicleRecords",{kind:"veiculo",title:"Veículo teste",odometer:100,unit:"mi",amountCents:100000,currency:"USD"},201),w=await req("/api/vehicleRecords",{kind:"anuncio",title:"Anúncio teste",odometer:200,unit:"km",amountCents:200000,currency:"BRL"},201);
+  const s=await req("/api/vehicleRecords",{kind:"seguro",title:"Cotação teste",vehicleId:v.id,amountCents:1000,currency:"USD",status:"pendente"},201);
+  await req("/api/vehicleRecords",{kind:"manutencao",title:"Manutenção teste",vehicleId:v.id,amountCents:2000,currency:"BRL",status:"concluido"},201);
+  const comparison=await req("/api/vehicle-compare",{ids:[v.id,w.id]});assert.equal(comparison.items[0].odometerKm,161);assert.equal(comparison.items[1].odometerKm,200);assert.equal(comparison.items[0].knownCosts.length,2);assert.equal(comparison.items[1].currency,"BRL");
+  await req("/api/vehicle-compare",{ids:[s.id,w.id]},400);assert.equal((await req("/api/vehicleRecords")).length,4);assert.equal((await req("/api/geoPlaces")).length,4);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

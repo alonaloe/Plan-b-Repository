@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.61";
+const VERSION = "2.1-desktop-alpha.62";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -792,6 +792,9 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(parts[2]==="semantic-history-links"&&method==="POST"){
           return json(res,memoryLinks.historyLinks(await jsonBody(req)));
+        }
+        if(parts[2]==="semantic-history-paths"&&method==="POST"){
+          return json(res,memoryLinks.historyPaths(await jsonBody(req)));
         }
         if(parts[2]==="semantic-continue"&&method==="POST"){
           const b=await jsonBody(req);

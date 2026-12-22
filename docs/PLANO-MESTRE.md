@@ -190,3 +190,6 @@ Busca por similaridade de embeddings local a partir de consultas escolhidas, com
 
 ### Alpha 61 — Relações permanentes entre consultas
 Confirmação de sugestões semânticas entre duas consultas arquivadas na rede já existente, recuperação de relações diretas sem IA, integração ao backup e revisão das fontes. Ver HISTORY-LINKS-001.md.
+
+### Alpha 62 — Caminhos da rede de memória
+Explorar até três níveis de vínculos atuais entre consultas, com menor caminho a partir de até três origens, distinção entre relações diretas e indiretas, revisão individual e ausência de inferência ou escrita. Ver HISTORY-PATHS-001.md.

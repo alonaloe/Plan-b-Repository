@@ -1180,3 +1180,55 @@ test("Vínculos entre consultas: sugestão autenticada, confirmação, rede pers
   assert.equal((await req(ar+"/"+rb.id)).text,"Texto relacionado");assert.equal(embeds,before);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Caminhos de histórico offline: menor percurso, múltiplas raízes, ciclos, origens, limite e fontes removidas",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-paths-")),distDir=join(root,"dist");let run,embeds=0;
+ const ollama={embed:async(m,i)=>{embeds++;return i.map(()=>[1,0]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=data=>startDesktop({distDir,dataDir:join(root,data),port:0,mobilePort:0,ollama});run=await start("source");
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history";
+  const add=(title,source="Núcleo local · busca semântica")=>req(ar,{title,text:"Texto fictício "+title,source},201);
+  const refs=[];
+  for(const title of ["A","B","C","D","E","F"])refs.push(await add(title));
+  const external=await add("Outro serviço","ChatGPT");
+  const children=[];for(let i=0;i<32;i++)children.push(await add("Capacidade "+i));
+  const ref=async id=>{const {digest}=await req(prefix,{id});return {id,digest};};
+  // Populate the existing, validated portable graph, including an external archive and a cycle.
+  const backup=await req("/api/export"),{createHash}=await import("node:crypto");
+  const digestOf=id=>{const a=backup.conversationArchives.find(v=>v.id===id);return createHash("sha256").update(JSON.stringify([a.title,a.source,a.text])).digest("hex");};
+  const pair=(left,right)=>{
+   let a="a:"+left,b="a:"+right,da=digestOf(left),db=digestOf(right);
+   if(a>b){[a,b]=[b,a];[da,db]=[db,da];}
+   return {a,b,digestA:da,digestB:db,terms:["ficticio","teste"],createdAt:new Date().toISOString(),semantic:null};
+  };
+  const [a,b,c,d,e,f]=refs.map(v=>v.id);
+  backup.memoryLinks.items.push(...[[a,b],[b,c],[c,d],[b,e],[e,c],[a,external.id],[external.id,d]].map(([x,y])=>pair(x,y)),...children.map(x=>pair(f,x.id)));
+  await run.close();run=await start("destination");
+  await req("/api/cards",{type:"nota",title:"Remapeamento",body:"Outro ID"},201);
+  assert.equal((await req("/api/import",backup)).memoryLinks.imported,39);
+  const history=await req(prefix),ids=Object.fromEntries(history.map(v=>[v.title,v.id]));
+  const A=await ref(ids.A),D=await ref(ids.D),F=await ref(ids.F);
+  const paths=(historyRefs,depth,status=200)=>req(prefix+"-paths",{historyRefs,depth},status);
+  await paths([A],4,400);await paths([],2,400);await paths([A,A],2,400);await paths([{...A,digest:"f".repeat(64)}],2,409);
+  const one=await paths([A],1);assert.deepEqual(one.items.map(v=>v.title),["B"]);
+  const two=await paths([A],2);assert.deepEqual(two.items.map(v=>v.title).sort(),["B","C","E"]);
+  const three=await paths([A],3),end=three.items.find(v=>v.title==="D");
+  assert.equal(three.items.length,4);assert.equal(end.distance,3);assert.deepEqual(end.path.map(v=>v.title),["A","B","C","D"]);assert.equal(end.linkIds.length,3);
+  assert.ok(!three.items.some(v=>v.title==="Outro serviço"||v.title==="A"));assert.equal(three.unavailable,0);
+  const multi=await paths([A,D],3);assert.equal(multi.items.length,3);assert.equal(multi.items.find(v=>v.title==="C").distance,1);assert.equal(multi.items.find(v=>v.title==="C").relatedTo,D.id);
+  const full=await paths([F],1);assert.equal(full.items.length,30);assert.equal(full.truncated,true);
+  for(const item of full.items)assert.equal(item.distance,1);
+  assert.equal(embeds,0);assert.equal((await req("/api/memory-links/list")).total,39);
+  await run.close();run=await start("destination");
+  assert.deepEqual(await paths([A],3),three);
+  await req(ar+"/"+ids.B,undefined,200,"DELETE");
+  const broken=await paths([A],3);assert.equal(broken.items.length,0);assert.equal(broken.unavailable,1);
+  assert.equal((await req(ar+"/"+ids.D)).text,"Texto fictício D");
+  assert.equal(embeds,0);assert.equal((await req("/api/memory-links/list")).total,39);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

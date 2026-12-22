@@ -177,6 +177,47 @@ export function createMemoryLinks(store){
   }
   return {items,unavailable:unavailable.size,truncated};
  }
+ // Multi-source breadth-first traversal. Report the shortest recorded path, not a new relation.
+ function historyPaths(body){
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).sort().join(",")!=="depth,historyRefs"||![1,2,3].includes(body.depth))fail(400,"Selecione consultas e profundidade de 1 a 3");
+  const roots=resolveSemanticHistories(store,body.historyRefs),limit=30;
+  const nodes=new Map(),queue=[],items=[],unavailable=new Set(),cache=new Map(),excluded=new Set();
+  const adjacent=db.prepare("SELECT * FROM memory_links WHERE a=? OR b=? ORDER BY id DESC");
+  const get=k=>{
+   if(!cache.has(k)){
+    const n=source(store,k);
+    if(n&&store.get("conversationArchives",n.archiveId)?.source!=="Núcleo local · busca semântica")excluded.add(k);
+    cache.set(k,excluded.has(k)?null:n);
+   }
+   return cache.get(k);
+  };
+  for(const root of roots){
+   const k="a:"+root.id,n=get(k);
+   if(!n||n.digest!==root.digest)fail(409,"Consulta alterada; revise novamente");
+   nodes.set(k,{relatedTo:root.id,path:[{id:n.archiveId,title:n.title}],linkIds:[]});queue.push(k);
+  }
+  let truncated=false;
+  for(let pos=0;pos<queue.length;pos++){
+   const k=queue[pos],current=nodes.get(k);
+   if(current.linkIds.length>=body.depth)continue;
+   for(const row of adjacent.all(k,k)){
+    const other=row.a===k?row.b:row.a;
+    if(!other.startsWith("a:"))continue;
+    const a=get(row.a),b=get(row.b);
+    if(!a||!b||a.digest!==row.digest_a||b.digest!==row.digest_b){
+     // Do not count a known external origin as a broken semantic-history link.
+     if(excluded.has(row.a)||excluded.has(row.b))continue;
+     unavailable.add(row.id);continue;
+    }
+    if(nodes.has(other))continue;
+    if(items.length>=limit){truncated=true;continue;}
+    const n=other===a.key?a:b,linkIds=[...current.linkIds,row.id],path=[...current.path,{id:n.archiveId,title:n.title}];
+    const item={id:n.archiveId,title:n.title,digest:n.digest,relatedTo:current.relatedTo,distance:linkIds.length,path,linkIds};
+    nodes.set(other,item);queue.push(other);items.push(item);
+   }
+  }
+  return {depth:body.depth,items,unavailable:unavailable.size,truncated};
+ }
  function list(page=1){
   if(!Number.isSafeInteger(page)||page<1||page>Math.ceil(linkLimit/pageSize))fail(400,"Página de vínculos inválida");
   const total=db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n;
@@ -254,5 +295,5 @@ export function createMemoryLinks(store){
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,historyPreview,acceptHistory,historyLinks,list,remove,neighborhood,exportPortable,importPortable};
+ return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,historyPreview,acceptHistory,historyLinks,historyPaths,list,remove,neighborhood,exportPortable,importPortable};
 }

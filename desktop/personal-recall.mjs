@@ -115,6 +115,11 @@ export function createSemanticCache(db){
  db.exec(`CREATE TABLE IF NOT EXISTS semantic_cache (
   key TEXT PRIMARY KEY, record_id INTEGER NOT NULL, file_id INTEGER, vector BLOB NOT NULL, touched INTEGER NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS semantic_history_index (
+  key TEXT PRIMARY KEY, model TEXT NOT NULL, identity TEXT NOT NULL, digest TEXT NOT NULL, window_index INTEGER NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS semantic_history_model ON semantic_history_index(model,identity);
+ CREATE TRIGGER IF NOT EXISTS semantic_history_cache_delete AFTER DELETE ON semantic_cache BEGIN DELETE FROM semantic_history_index WHERE key=OLD.key; END;
  CREATE INDEX IF NOT EXISTS semantic_cache_record ON semantic_cache(record_id);
  CREATE INDEX IF NOT EXISTS semantic_cache_file ON semantic_cache(file_id);
  CREATE TRIGGER IF NOT EXISTS semantic_record_update AFTER UPDATE ON records BEGIN DELETE FROM semantic_cache WHERE record_id=OLD.id; END;
@@ -124,6 +129,8 @@ export function createSemanticCache(db){
  CREATE TRIGGER IF NOT EXISTS semantic_file_delete AFTER DELETE ON files BEGIN DELETE FROM semantic_cache WHERE file_id=OLD.id; END;`);
  const get=db.prepare("SELECT vector FROM semantic_cache WHERE key=?");
  const put=db.prepare("INSERT INTO semantic_cache(key,record_id,file_id,vector,touched) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET vector=excluded.vector,touched=excluded.touched");
+ const putHistory=db.prepare("INSERT INTO semantic_history_index(key,model,identity,digest,window_index) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET model=excluded.model,identity=excluded.identity,digest=excluded.digest,window_index=excluded.window_index");
+ const listHistory=db.prepare("SELECT i.key,c.record_id AS id,i.digest,i.window_index AS idx FROM semantic_history_index i JOIN semantic_cache c ON c.key=i.key WHERE i.model=? AND i.identity=? AND c.file_id IS NULL ORDER BY c.record_id,i.window_index,i.key LIMIT 4096");
  const stat=()=>db.prepare("SELECT count(*) AS count,coalesce(sum(length(vector)),0) AS bytes FROM semantic_cache").get();
  return {
   read(key,dimensions){const blob=get.get(key)?.vector;if(!blob)return null;
@@ -132,10 +139,12 @@ export function createSemanticCache(db){
    const b=Buffer.from(blob),v=Array.from({length:dimensions},(_,i)=>b.readFloatLE(i*4));
    if(v.some(x=>!Number.isFinite(x)))return null;
    const magnitude=Math.hypot(...v);return magnitude>1e-12&&Number.isFinite(magnitude)?v.map(x=>x/magnitude):null;},
+  historyRows(model,identity){return listHistory.all(model,identity);},
   write(entries){
    db.exec("BEGIN IMMEDIATE");
-   try{for(const {key,recordId,fileId,vector} of entries){
+   try{for(const {key,recordId,fileId,vector,history} of entries){
     const b=Buffer.alloc(vector.length*4);vector.forEach((x,i)=>b.writeFloatLE(x,i*4));put.run(key,recordId,fileId,b,Date.now());
+    if(history)putHistory.run(key,history.model,history.identity,history.digest,history.index);
    }
    db.prepare("DELETE FROM semantic_cache WHERE key IN (SELECT key FROM semantic_cache ORDER BY touched DESC,key LIMIT -1 OFFSET ?)").run(cacheLimit);
    db.exec("COMMIT");}catch(e){db.exec("ROLLBACK");throw e;}
@@ -287,6 +296,7 @@ export function resolveSemanticHistories(store,refs){
 // Search within explicitly selected historical records, not just their initial preview.
 const historyWidth=600,historyStride=500,historyPageSize=12;
 const historyCount=length=>Math.max(1,1+Math.ceil((length-historyWidth)/historyStride));
+const historyCacheKey=(model,identity,p)=>hash(JSON.stringify(["history-window-v2",model,identity,p.id,p.digest,p.index,p.start,p.end]));
 function historyWindow(raw,index){
  let start=index*historyStride,end=Math.min(raw.length,start+historyWidth);
  if(start>0&&/[\uDC00-\uDFFF]/.test(raw[start]))start--;
@@ -345,9 +355,9 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,pr
  const vectors=[query],entries=[],misses=[];
  let reused=0;
  for(const [i,p] of candidates.entries()){
-  const key=cache?hash(JSON.stringify(["history-window-v2",b.model,identity,p.id,p.digest,p.index,p.start,p.end])):null;
+  const key=cache?historyCacheKey(b.model,identity,p):null;
   const vector=key?cacheOptions.cache.read(key,dimensions):null;
-  if(vector){dimensions??=vector.length;vectors[i+1]=vector;entries.push({key,recordId:p.id,fileId:null,vector});reused++;}
+  if(vector){dimensions??=vector.length;vectors[i+1]=vector;entries.push({key,recordId:p.id,fileId:null,vector,history:{model:b.model,identity,digest:p.digest,index:p.index}});reused++;}
   else misses.push({i,p,key});
  }
  for(let i=0;i<misses.length;i+=6){
@@ -359,7 +369,7 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,pr
    dimensions??=vector.length;
    if(vector.length!==dimensions)fail(503,"Modelo retornou vetor inconsistente");
    vectors[m.i+1]=vector;
-   if(cache)entries.push({key:m.key,recordId:m.p.id,fileId:null,vector});
+   if(cache)entries.push({key:m.key,recordId:m.p.id,fileId:null,vector,history:{model:b.model,identity,digest:m.p.digest,index:m.p.index}});
   }
  }
  if(signal?.aborted)throw signal.reason;
@@ -370,6 +380,43 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,pr
  if(prepare)return {...coverage,reused,computed:misses.length};
  const items=candidates.map((p,i)=>({...p,score:Math.max(-1,Math.min(1,vectors[0].reduce((sum,x,k)=>sum+x*vectors[i+1][k],0)))})).sort((a,b)=>b.score-a.score||a.id-b.id||a.index-b.index).slice(0,8);
  return {...coverage,items,reused,computed:misses.length};
+}
+
+// Search only registered, still-present historical vectors for the verified local model.
+export async function searchIndexedHistory(store,b,embed,signal,cacheOptions){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="confirmed,localOnlyConfirmed,model,query"||b.confirmed!==true||b.localOnlyConfirmed!==true||typeof b.query!=="string"||!b.query.trim()||b.query.length>500)fail(400,"Confirme a busca no índice histórico local");
+ if(!cacheOptions?.cache||typeof cacheOptions.identity!=="function")fail(503,"Índice local indisponível");
+ const identity=await cacheOptions.identity(b.model,signal);
+ if(typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(503,"Identidade do modelo inválida");
+ const rows=cacheOptions.cache.historyRows(b.model,identity);
+ const indexed=rows.length;
+ if(!indexed)return {indexed,scanned:0,sourceCount:0,skipped:0,items:[]};
+ const out=await embed(b.model,[b.query.trim()],signal,identity);
+ const v=out?.[0];
+ if(!Array.isArray(out)||out.length!==1||!Array.isArray(v)||v.length<2||v.length>4096||v.some(x=>typeof x!=="number"||!Number.isFinite(x)))fail(503,"Vetor inválido do modelo local");
+ const mag=Math.hypot(...v);if(!Number.isFinite(mag)||mag<=1e-12)fail(503,"Vetor sem magnitude válida");
+ const query=v.map(x=>x/mag),best=[],sources=new Set(),seen=new Set();
+ let currentId=null,record=null,digest=null,scanned=0;
+ for(const [i,row] of rows.entries()){
+  if(i%64===0){await new Promise(resolve=>setImmediate(resolve));if(signal?.aborted)throw signal.reason;}
+  if(row.id!==currentId){
+   currentId=row.id;record=store.get("conversationArchives",row.id);
+   digest=record?.source===semanticArchiveSource&&typeof record.text==="string"?hash(JSON.stringify([record.title,record.source,record.text])):null;
+  }
+  if(!digest||digest!==row.digest||!Number.isSafeInteger(row.idx)||row.idx<0||row.idx>=historyCount(record.text.length))continue;
+  const p={id:row.id,title:record.title,digest,index:row.idx,...historyWindow(record.text,row.idx),sourceLength:record.text.length};
+  if(!p.text.trim()||historyCacheKey(b.model,identity,p)!==row.key||seen.has(p.id+":"+p.index))continue;
+  const vector=cacheOptions.cache.read(row.key,query.length);if(!vector)continue;
+  seen.add(p.id+":"+p.index);sources.add(p.id);scanned++;
+  const score=Math.max(-1,Math.min(1,query.reduce((sum,x,k)=>sum+x*vector[k],0)));
+  best.push({...p,score});best.sort((a,b)=>b.score-a.score||a.id-b.id||a.index-b.index);if(best.length>12)best.pop();
+ }
+ if(await cacheOptions.identity(b.model,signal)!==identity)fail(409,"Modelo alterado durante a pesquisa");
+ if(signal?.aborted)throw signal.reason;
+ const fresh=cacheOptions.cache.historyRows(b.model,identity);
+ if(JSON.stringify(fresh)!==JSON.stringify(rows))fail(409,"Índice alterado durante a pesquisa; tente novamente");
+ const verified=new Set();for(const p of best){if(!verified.has(p.id)){resolveSemanticHistory(store,{id:p.id,digest:p.digest});verified.add(p.id);}}
+ return {indexed,scanned,sourceCount:sources.size,skipped:indexed-scanned,items:best};
 }
 
 // Durable cursor for owner-selected historical indexing. No text, query, or vector in queue metadata.

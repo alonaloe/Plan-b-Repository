@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 68 (HISTORY-INDEX-BACKGROUND-001)
+PLAN-B DESKTOP 2.1 — ALPHA 69 (HISTORY-INDEX-GLOBAL-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -218,3 +218,5 @@ Alpha 66: Em Buscar trechos profundos, selecione as consultas, modelo local, pá
 Alpha 67: em Preparar índice local de trechos, defina quantidade de páginas (1–32), marque autorização e cache e use Salvar fila de preparação. Na Central de Comando, Trabalhos do Núcleo, use Retomar indexação ou Pausar indexação. O cursor confirmado sobrevive ao reinício. Descartar fila não apaga vetores. O avanço depende da tela ativa, modelo e fontes intactos.
 
 Alpha 68: na Central, Retomar indexação autoriza o processamento em segundo plano no servidor local, mesmo se mudar de tela. Pausar interrompe o lote em andamento e desabilita novos. A fila aguarda pressão de recursos e transcrição. Ao fechar o servidor ou suspender o PC, não há processamento; após reinício, autorize novamente para retomar o cursor salvo.
+
+Alpha 69: em Memória semântica, escolha o modelo de embeddings local e use "Pesquisar índice histórico". Busca os trechos já registrados de todas as consultas, sem reenviar os textos ao Ollama. Até 12 resultados; selecione até quatro para uma nova consulta. Para vetores criados nas Alphas 65–68, repita a preparação das páginas: os vetores válidos são reutilizados e registrados. A pesquisa não cobre fontes ainda não indexadas.

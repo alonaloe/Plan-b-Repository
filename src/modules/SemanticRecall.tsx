@@ -15,6 +15,7 @@ type HistoryPaths={depth:number;items:{id:number;title:string;digest:string;rela
 type RelatedHistory={page:number;total:number;scanned:number;hasMore:boolean;items:RelatedItem[]};
 type HistoricalPassage={id:number;digest:string;index:number;title:string;text:string;start:number;end:number;sourceLength:number;score:number};
 type HistoryIndexResult={reused:number;computed:number;page:number;pageEnd:number;maxPage:number;scanned:number;nextPage:number|null;hasMore:boolean};
+type GlobalHistoryResult={indexed:number;scanned:number;sourceCount:number;skipped:number;items:HistoricalPassage[]};
 type PassageResult={reused:number;computed:number;page:number;maxPage:number;scanned:number;hasMore:boolean;items:HistoricalPassage[]};
 type Answer={path?:{linkIds:number[];sequence:string[]};histories?:{id:number;reference:string;title:string;truncated:boolean;start?:number;end?:number;sourceLength?:number}[];profileApplied?:boolean;history?:{id:number;title:string;truncated:boolean};archiveTicket:string|null;model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
 const depthKey="plan-b:semantic-depth";
@@ -33,9 +34,11 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [queuePages,setQueuePages]=useState(8),[queueNotice,setQueueNotice]=useState("");
  const [historyIndex,setHistoryIndex]=useState<HistoryIndexResult|null>(null),[indexPages,setIndexPages]=useState(1);
  const [historyCache,setHistoryCache]=useState(false);
+ const [globalQuery,setGlobalQuery]=useState(""),[globalConsent,setGlobalConsent]=useState(false),[globalResults,setGlobalResults]=useState<GlobalHistoryResult|null>(null);
  const [historyQuery,setHistoryQuery]=useState(""),[historyPage,setHistoryPage]=useState(1),[historyConsent,setHistoryConsent]=useState(false),[historyResults,setHistoryResults]=useState<PassageResult|null>(null),[historySelected,setHistorySelected]=useState<HistoricalPassage[]>([]);
  function resetPassages(){setQueueNotice("");setHistoryIndex(null);setHistoryResults(null);setHistorySelected([]);setHistoryConsent(false);setResumeConfirm(false);setResumeAnswer(null);}
 
+ useEffect(()=>{setGlobalResults(null);setGlobalConsent(false);},[model]);
  useEffect(()=>{setRelated(null);setRelatedPage(1);setRelatedConsent(false);setHistoryLinks(null);setHistoryPaths(null);setPathReview(null);setResumeConfirm(false);setLinkReview(null);setLinkMessage("");resetPassages();setHistoryPage(1);},[historyPreviews,model]);
  const [cache,setCache]=useState(false),[cacheStatus,setCacheStatus]=useState<{count:number;bytes:number}|null>(null);
  const [depth,setDepth]=useState<Depth>(preferredDepth),[page,setPage]=useState(1),[passagePage,setPassagePage]=useState(1),[sourcePages,setSourcePages]=useState(1),[passagePages,setPassagePages]=useState(1);
@@ -78,9 +81,19 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
   }catch(e){setError(e instanceof Error?e.message:"Histórico indisponível");}
   finally{guard.current=false;setBusy(false);}
  }
+ async function findGlobalHistory(){
+  if(guard.current||!model||!globalConsent||!globalQuery.trim())return;
+  guard.current=true;setBusy(true);setError("");setGlobalResults(null);setGlobalConsent(false);setHistoryResults(null);setHistorySelected([]);setPathReview(null);setResumeConfirm(false);setResumeAnswer(null);
+  const c=new AbortController();controller.current=c;
+  try{
+   const r=await fetch("/api/local-ai/semantic-history-global",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model,query:globalQuery,confirmed:true,localOnlyConfirmed:true})});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Pesquisa indisponível");if(!c.signal.aborted)setGlobalResults(data);
+  }catch(e){setError(c.signal.aborted?"Pesquisa cancelada.":e instanceof Error?e.message:"Pesquisa indisponível");}
+  finally{controller.current=null;guard.current=false;setBusy(false);}
+ }
  async function findHistoryPassages(){
   if(guard.current||!model||!historyConsent||!historyQuery.trim()||!historyPreviews.length)return;
-  guard.current=true;setBusy(true);setError("");setHistoryResults(null);setHistorySelected([]);setPathReview(null);setHistoryConsent(false);setResumeConfirm(false);setResumeAnswer(null);
+  guard.current=true;setBusy(true);setError("");setGlobalResults(null);setHistoryResults(null);setHistorySelected([]);setPathReview(null);setHistoryConsent(false);setResumeConfirm(false);setResumeAnswer(null);
   const c=new AbortController();controller.current=c;
   try{
    const r=await fetch("/api/local-ai/semantic-history-passages",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model,query:historyQuery,historyRefs:historyPreviews.map(({id,digest})=>({id,digest})),page:historyPage,confirmed:true,localOnlyConfirmed:true,cache:historyCache})});
@@ -162,7 +175,7 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
   }catch(e){setError(e instanceof Error?e.message:"Vínculo não salvo");}finally{guard.current=false;setBusy(false);}
  }
  async function continueHistory(){
-  if(guard.current||!historyPreviews.length||!resumeModel||!resumePrompt.trim()||!resumeConfirm)return;
+  if(guard.current||(!historyPreviews.length&&!historySelected.length)||!resumeModel||!resumePrompt.trim()||!resumeConfirm)return;
   guard.current=true;setBusy(true);setError("");setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);setResumeProfileDigest(null);
   const c=new AbortController();controller.current=c;
   try{
@@ -198,7 +211,7 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  async function manageCache(clear:boolean){
   if(guard.current||clear&&!window.confirm("Limpar todos os vetores derivados locais? Os registros originais serão preservados."))return;
   guard.current=true;setBusy(true);setError("");
-  try{const r=await fetch("/api/semantic-cache",{method:clear?"POST":"GET",headers:{"content-type":"application/json"},credentials:"same-origin",...(clear?{body:JSON.stringify({confirmed:true})}:{})});const data=await r.json();if(!r.ok)throw Error(data.error||"Cache indisponível");setCacheStatus(data);if(clear){setResult(null);setHistoryIndex(null);}}
+  try{const r=await fetch("/api/semantic-cache",{method:clear?"POST":"GET",headers:{"content-type":"application/json"},credentials:"same-origin",...(clear?{body:JSON.stringify({confirmed:true})}:{})});const data=await r.json();if(!r.ok)throw Error(data.error||"Cache indisponível");setCacheStatus(data);if(clear){setResult(null);setGlobalResults(null);setHistoryIndex(null);}}
   catch(e){setError(e instanceof Error?e.message:"Cache indisponível");}finally{guard.current=false;setBusy(false);}
  }
  return <details className="panel" style={{padding:12,minWidth:0}}>
@@ -211,6 +224,14 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
    <section className="panel" style={{padding:12,display:"grid",gap:8}}>
     <strong>Retomar consultas arquivadas do Núcleo</strong>
     <p className="small muted">Escolha até três consultas anteriores, revise as prévias e continue sem nova busca por embeddings. As prévias exibidas, sua pergunta e, se autorizado, o perfil pessoal serão enviados ao modelo local.</p>
+    <section className="panel" style={{padding:8,display:"grid",gap:8}}>
+     <strong>Pesquisar todos os trechos históricos indexados</strong>
+     <p className="small muted">Compara somente os vetores já registrados no cache compartilhado para o modelo selecionado, sem analisar novamente os textos no Ollama. Não é busca em todos os arquivos. Para índices anteriores à Alpha 69, repita a preparação para registrá-los sem recalcular vetores válidos.</p>
+     <input className="input" value={globalQuery} maxLength={500} disabled={busy} placeholder="O que você quer recuperar de toda a memória indexada?" onChange={e=>{setGlobalQuery(e.target.value);setGlobalResults(null);setGlobalConsent(false);setHistorySelected([]);setResumeConfirm(false);setResumeAnswer(null);}}/>
+     <label><input type="checkbox" checked={globalConsent} disabled={busy||!model} onChange={e=>setGlobalConsent(e.target.checked)}/> Autorizo a pesquisa no índice local e o envio da pergunta ao modelo de embeddings local.</label>
+     <button className="btn" disabled={busy||!model||!globalConsent||!globalQuery.trim()} onClick={()=>void findGlobalHistory()}>Pesquisar índice histórico</button>
+     {globalResults&&<><p role="status" className="small">{globalResults.scanned} trechos válidos de {globalResults.sourceCount} arquivos · {globalResults.indexed} entradas registradas · {globalResults.skipped} ignoradas. {globalResults.items.length===0?"Nenhum trecho disponível para este modelo.":"Até 12 resultados com maior similaridade."}</p>{globalResults.items.map(p=>{const checked=historySelected.some(v=>v.id===p.id&&v.index===p.index);return <article className="panel" key={p.id+":"+p.index} style={{padding:8}}><strong>{p.title}</strong><p className="small muted">Posições {p.start}–{p.end} de {p.sourceLength} · similaridade {p.score.toFixed(3)}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{p.text}</div><label><input type="checkbox" checked={checked} disabled={busy||!checked&&historySelected.length>=4} onChange={e=>toggleHistoryPassage(p,e.target.checked)}/> Usar trecho na resposta</label></article>})}</>}
+    </section>
     <button className="btn" disabled={busy} onClick={()=>void historyAction()}>Carregar consultas recentes</button>
     {historyList&&<>{historyList.length===0?<p>Nenhuma consulta semântica arquivada.</p>:<select aria-label="Adicionar consulta anterior" className="input" value="" disabled={busy||historyPreviews.length>=3} onChange={e=>{if(e.target.value)void historyAction(Number(e.target.value));}}><option value="">Adicionar consulta ({historyPreviews.length}/3)</option>{historyList.filter(h=>!historyPreviews.some(p=>p.id===h.id)).map(h=><option key={h.id} value={h.id}>{h.title} (#{h.id})</option>)}</select>}</>}
     {historyPreviews.length>0&&<>{historyPreviews.map((p,i)=><article className="panel" key={p.id} style={{padding:8,display:"grid",gap:6}}><strong>[H{i+1}] {p.title}</strong><div style={{maxHeight:240,overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{p.text}</div>{p.truncated&&<p className="small muted">Prévia parcial de até 8.000 caracteres. Abra o arquivo completo para conferir.</p>}<RecallSource archiveId={p.id} cardId={null} spaceId={null}/><button className="btn" disabled={busy} onClick={()=>{setHistoryPreviews(prev=>prev.filter(v=>v.id!==p.id));setResumeProfileDigest(null);setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);}}>Remover consulta</button></article>)}
@@ -257,6 +278,9 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
       {pathReview&&<article className="panel" style={{padding:8,display:"grid",gap:6}}><strong>Caminho selecionado como contexto (substitui a seleção individual nesta consulta)</strong><p className="small muted">Até 4.000 caracteres por fonte. Revise cada prévia. Vínculos não comprovam fatos.</p>{pathReview.previews.map((p,i)=><article key={p.id} className="panel" style={{padding:8}}><strong>[H{i+1}] {p.title}</strong>{i>0&&<p className="small muted">Vínculo #{pathReview.linkIds[i-1]}</p>}<div style={{maxHeight:200,overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{p.text}</div>{p.truncated&&<p className="small muted">Prévia parcial</p>}</article>)}<button className="btn" disabled={busy} onClick={()=>{setPathReview(null);setResumeConfirm(false);setResumeAnswer(null);}}>Voltar à seleção individual</button></article>}
       </div>
      </section>
+    </>}
+    {(historyPreviews.length>0||historySelected.length>0)&&<>
+     {historySelected.length>0&&<div className="panel" style={{padding:8}}><strong>Trechos selecionados ({historySelected.length}/4)</strong>{historySelected.map(p=><div key={p.id+":"+p.index} className="small">{p.title} · posições {p.start}–{p.end}</div>)}<button className="btn" disabled={busy} onClick={()=>{setHistorySelected([]);setResumeConfirm(false);setResumeAnswer(null);}}>Limpar seleção de trechos</button></div>}
      <label>Modelo conversacional local <select className="input" value={resumeModel} disabled={busy} onChange={e=>{setResumeModel(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}><option value="">Escolha um modelo</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
      <textarea className="input" rows={3} maxLength={6000} value={resumePrompt} disabled={busy} placeholder="Continue sua conversa com uma nova pergunta" onChange={e=>{setResumePrompt(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}/>
      <ProfileConsent digest={resumeProfileDigest} onChange={d=>{setResumeProfileDigest(d);setResumeConfirm(false);setResumeAnswer(null);}} disabled={busy}/>

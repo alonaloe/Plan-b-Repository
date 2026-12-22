@@ -2542,3 +2542,42 @@ test("AutoControl elementos: PowerShell Windows analisa script e carrega UI Auto
  const r=spawnSync(join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe"),["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(check,"utf16le").toString("base64")],{env:{...process.env,PB_TEST_SCRIPT:script,PB_TEST_PREFIX:prefix},encoding:"utf8",timeout:30000});
  assert.equal(r.status,0,r.stderr||String(r.error));
 });
+
+test("AutoControl botões: seleção exata, recusa nomes ambíguos, lista parcial, senhas e controles desabilitados",async()=>{
+ const {selectWindowButton,validateElementSelector,invokeWindowElement}=await import("../desktop/autocontrol.mjs");
+ const bounds={x:10,y:20,width:80,height:25},button={role:"Button",name:"Salvar fictício",depth:2,bounds,password:false,enabled:true};
+ const snapshot=(items,truncated=false)=>({items,scanned:items.length,truncated});
+ const expected={role:"Button",name:button.name,depth:2,bounds};
+ assert.deepEqual(selectWindowButton(snapshot([button]),0),expected);
+ assert.throws(()=>selectWindowButton(snapshot([button],true),0),/parcial/);
+ assert.throws(()=>selectWindowButton(snapshot([button,{...button,bounds:{...bounds,x:100}}]),0),/ambíguo/);
+ assert.throws(()=>selectWindowButton(snapshot([{...button,enabled:false}]),0),/indisponível/);
+ assert.throws(()=>selectWindowButton(snapshot([{...button,password:true}]),0),/indisponível/);
+ assert.throws(()=>selectWindowButton(snapshot([{...button,role:"Edit"}]),0),/indisponível/);
+ for(const bad of [{...expected,name:""},{...expected,name:"a\nb"},{...expected,depth:11},{...expected,bounds:{...bounds,x:-1}},{...expected,script:"ignored"}]){
+  assert.throws(()=>validateElementSelector(bad),/inválido/);
+ }
+ await assert.rejects(()=>invokeWindowElement({pid:0,handle:"1",started:"1"},expected),/Janela inválida/);
+ if(process.platform!=="win32")await assert.rejects(()=>invokeWindowElement({pid:1,handle:"1",started:"1"},expected),/somente no Windows/);
+});
+
+test("AutoControl botões: ação local requer ativação e confirmação, registra apenas operação",async()=>{
+ const {createAutoControl,autoControlSummary}=await import("../desktop/autocontrol.mjs"),{readFile}=await import("node:fs/promises");
+ const dir=await mkdtemp(join(tmpdir(),"pb-button-")),calls=[];
+ const target={pid:1,handle:"2",started:"3"},selector={role:"Button",name:"Nome fictício privado",depth:1,bounds:{x:1,y:1,width:20,height:20}};
+ const agent=createAutoControl({auditDir:dir,elementInvoker:async(t,s,signal)=>{assert.equal(signal.aborted,false);calls.push([t,s]);return {ok:true,completed:1};}});
+ try{
+  await assert.rejects(()=>agent.invokeElement(target,selector,true),/Ative/);
+  assert.equal(calls.length,0);
+  if(process.platform==="win32"){
+   await agent.enableControl(true);
+   await assert.rejects(()=>agent.invokeElement(target,selector,false),/confirme/);
+   await assert.rejects(()=>agent.invokeElement(target,{...selector,role:"Edit"},true),/inválido/);
+   assert.equal((await agent.invokeElement(target,selector,true)).ok,true);
+   assert.deepEqual(calls,[[target,selector]]);
+   const report=await autoControlSummary(dir);assert.equal(report.last.operation,"control_invoke_button");
+   const raw=await readFile(join(dir,"atividades.jsonl"),"utf8");assert.doesNotMatch(raw,/Nome fictício privado|bounds|handle/);
+   await agent.disableControl();await assert.rejects(()=>agent.invokeElement(target,selector,true),/Ative/);
+  }else await assert.rejects(()=>agent.enableControl(true),/Windows/);
+ }finally{await agent.stop();await rm(dir,{recursive:true,force:true});}
+});

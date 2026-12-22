@@ -341,3 +341,14 @@ de campos Edit/Document/Text não são lidos. Rótulos de outros controles
 podem conter informação pessoal ou ser imprecisos: revise a resposta.
 A lista é limitada e pode ser parcial; aplicativos sem acessibilidade
 podem retornar pouca informação. Posições são descritivas, não alvos de clique.
+
+ALPHA 104 — ACIONAR BOTÃO IDENTIFICADO (CONSOLE)
+No AutoControl local, opção 7 ativa controle; dentro do menu, opção 7
+seleciona uma janela. Opção 11 lista botões habilitados. Alterne para
+a janela durante 3 segundos, volte ao console, selecione o número e
+digite EXECUTAR. Retorne à janela para a segunda leitura. O botão deve
+continuar único por nome, na mesma posição, visível e habilitado; F12
+cancela antes da invocação. Não há clique alternativo nem ação HTTP.
+Teste primeiro com uma operação reversível em janela de demonstração.
+Windows aceitar InvokePattern não garante que o efeito ocorreu; confira
+o aplicativo antes de repetir. Árvores parciais não permitem invocação.

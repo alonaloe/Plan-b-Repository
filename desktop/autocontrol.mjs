@@ -71,7 +71,7 @@ export async function windowsInventory(kind,signal){
  }));
 }
 
-export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory,elementReader=readWindowElements}){
+export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory,elementReader=readWindowElements,elementInvoker=invokeWindowElement}){
  let root=null,controller=null,revision=0,stopped=false,controlEnabled=false;
  const id=randomUUID();
  const audit=async(operation,status,count)=>{
@@ -99,6 +99,11 @@ export function createAutoControl({auditDir,windowCapture=captureWindow,inventor
    if(!controlEnabled||confirmed!==true)throw Error("Ative e confirme a sequência local");
    const sequence=validateKeyboardSequence(raw);
    return run("control_sequence",signal=>executeKeyboardSequence(sequence,{signal,execute:executeDesktopAction}));
+  },
+  async invokeElement(target,selector,confirmed){
+   if(!controlEnabled||confirmed!==true||!validWindowTarget(target))throw Error("Ative o controle e confirme o botão localmente");
+   const selected=validateElementSelector(selector);
+   return run("control_invoke_button",signal=>elementInvoker(target,selected,signal));
   },
   async disableControl(){controlEnabled=false;controller?.abort();await audit("control_disable","completed");},
   async authorize(folder,confirmed){
@@ -153,7 +158,7 @@ export function createAutoControl({auditDir,windowCapture=captureWindow,inventor
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture","window_elements"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture","window_elements","control_invoke_button"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -441,8 +446,8 @@ export async function captureWindow(target,signal){
  return validateScreenCapture(JSON.parse(stdout.trim()));
 }
 
-// UI Automation Control View: descriptive snapshot only. Never read ValuePattern,
-// TextPattern, password subtree, clipboard, automation identifiers or invoke controls.
+// UI Automation Control View: read-only by default; the local console may explicitly
+// request a uniquely identified Button InvokePattern. Never read value/text/password data.
 const namedRoles=new Set(["Button","CheckBox","ComboBox","Hyperlink","ListItem","MenuItem","RadioButton","TabItem","TreeItem","Slider","Spinner","ToolBar","Group","Menu","MenuBar","Tab","List","Tree","DataItem","HeaderItem","SplitButton","ToggleButton"]);
 const unnamedRoles=new Set(["Edit","Document","Text","Pane","Custom","Table","DataGrid","Image","ProgressBar","ScrollBar","Separator","StatusBar","Header","TitleBar","Window"]);
 export function validateWindowElements(raw){
@@ -455,6 +460,20 @@ export function validateWindowElements(raw){
   items.push({role:item.role,name:namedRoles.has(item.role)?safeText(item.name).slice(0,160):"",enabled:item.enabled,depth:item.depth,bounds:{x:b.x,y:b.y,width:b.width,height:b.height}});
  }
  return {items,scanned:raw.scanned,truncated:raw.truncated};
+}
+// Only a named, enabled button from an untruncated snapshot is eligible.
+export function validateElementSelector(raw){
+ const b=raw?.bounds;
+ if(!raw||Object.keys(raw).sort().join(",")!=="bounds,depth,name,role"||raw.role!=="Button"||typeof raw.name!=="string"||!raw.name.trim()||raw.name.length>160||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(raw.name)||!Number.isInteger(raw.depth)||raw.depth<1||raw.depth>10||!b||Object.keys(b).sort().join(",")!=="height,width,x,y"||![b.x,b.y,b.width,b.height].every(Number.isSafeInteger)||b.x<0||b.y<0||b.width<1||b.height<1||b.x+b.width>8192||b.y+b.height>8192)throw Error("Seletor de botão inválido");
+ return {role:"Button",name:raw.name,depth:raw.depth,bounds:{x:b.x,y:b.y,width:b.width,height:b.height}};
+}
+export function selectWindowButton(raw,index){
+ const snapshot=validateWindowElements(raw);
+ if(snapshot.truncated)throw Error("Inventário parcial; escolha uma janela mais simples");
+ const item=snapshot.items[index];
+ if(!item||item.role!=="Button"||!item.enabled||snapshot.items.filter(x=>x.role==="Button"&&x.name===item.name).length!==1)throw Error("Botão indisponível ou ambíguo");
+ const {role,name,depth,bounds}=item;
+ return validateElementSelector({role,name,depth,bounds});
 }
 const windowElementsScript=String.raw`
 $ErrorActionPreference='Stop'
@@ -476,6 +495,9 @@ public static class PBElements {
 '@
 [void][PBElements]::SetProcessDPIAware()
 $t=$env:PLANB_WINDOW_ELEMENTS | ConvertFrom-Json
+$invoke=$null
+if($env:PLANB_WINDOW_INVOKE){$invoke=$env:PLANB_WINDOW_INVOKE | ConvertFrom-Json}
+$matchesFound=New-Object System.Collections.ArrayList
 function Check-Target {
  $p=Get-Process -Id ([int]$t.pid) -ErrorAction Stop
  $h=[IntPtr]::new([long]$t.handle)
@@ -518,6 +540,9 @@ while($q.Count -gt 0 -and $items.Count -lt 100){
    if($node.Current.IsPassword){continue}
    $role=$node.Current.ControlType.ProgrammaticName -replace '^ControlType\.',''
    $offscreen=$node.Current.IsOffscreen
+   if($null -ne $invoke -and $role -eq 'Button' -and -not $offscreen -and [string]$node.Current.Name -ceq [string]$invoke.name){
+     [void]$matchesFound.Add(@{node=$node;depth=$depth})
+   }
    if(-not $offscreen -and (($named -contains $role) -or ($unnamed -contains $role))){
      $rect=$node.Current.BoundingRectangle
      if(-not $rect.IsEmpty){
@@ -532,21 +557,45 @@ while($q.Count -gt 0 -and $items.Count -lt 100){
        }
      }
    }
-   if($depth -lt 10){Add-Children $node ($depth+1)}else{$truncated=$true}
+   if($depth -lt 10){Add-Children $node ($depth+1)}elseif($null -ne $walker.GetFirstChild($node)){$truncated=$true}
  }catch{$truncated=$true}
 }
 if($q.Count -gt 0){$truncated=$true}
 [void](Check-Target)
 $after=$root.Current.BoundingRectangle
 if($after -ne $rb){throw 'Window bounds changed'}
-@{items=@($items.ToArray());scanned=$scanned;truncated=$truncated}|ConvertTo-Json -Compress -Depth 5
+if($null -ne $invoke){
+ if($truncated -or $matchesFound.Count -ne 1){throw 'Button ambiguous or incomplete inventory'}
+ $candidate=$matchesFound[0];$node=$candidate.node
+ if($candidate.depth -ne [int]$invoke.depth -or $node.Current.ProcessId -ne [int]$t.pid -or $node.Current.IsPassword -or $node.Current.IsOffscreen -or -not $node.Current.IsEnabled -or $node.Current.ControlType.ProgrammaticName -ne 'ControlType.Button' -or [string]$node.Current.Name -cne [string]$invoke.name){throw 'Button changed'}
+ $rect=$node.Current.BoundingRectangle
+ if($rect.IsEmpty -or $rect.Left -lt $rb.Left -or $rect.Top -lt $rb.Top -or $rect.Right -gt $rb.Right -or $rect.Bottom -gt $rb.Bottom){throw 'Button outside window'}
+ $x=[int][Math]::Floor($rect.Left-$rb.Left);$y=[int][Math]::Floor($rect.Top-$rb.Top)
+ $w=[int][Math]::Ceiling($rect.Right-$rb.Left)-$x;$hh=[int][Math]::Ceiling($rect.Bottom-$rb.Top)-$y
+ if($x -ne [int]$invoke.bounds.x -or $y -ne [int]$invoke.bounds.y -or $w -ne [int]$invoke.bounds.width -or $hh -ne [int]$invoke.bounds.height){throw 'Button bounds changed'}
+ $pattern=$null
+ if(-not $node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'InvokePattern unavailable'}
+ [void](Check-Target)
+ if($root.Current.BoundingRectangle -ne $rb -or $node.Current.BoundingRectangle -ne $rect -or $node.Current.IsOffscreen -or -not $node.Current.IsEnabled -or $node.Current.IsPassword -or [string]$node.Current.Name -cne [string]$invoke.name -or ([PBElements]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'Button changed or cancelled'}
+ $pattern.Invoke()
+ @{ok=$true;kind='invoke-button'}|ConvertTo-Json -Compress
+}else{
+ @{items=@($items.ToArray());scanned=$scanned;truncated=$truncated}|ConvertTo-Json -Compress -Depth 5
+}
 `;
-export async function readWindowElements(target,signal){
+async function runWindowElements(target,signal,selector){
  if(!validWindowTarget(target))throw Error("Janela inválida");
  if(process.platform!=="win32")throw Error("Elementos disponíveis somente no Windows");
  signal?.throwIfAborted();
  const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
- const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowElementsScript,"utf16le").toString("base64")],{windowsHide:true,timeout:25000,maxBuffer:256*1024,signal,env:{...process.env,PLANB_WINDOW_ELEMENTS:JSON.stringify(target)},encoding:"utf8"});
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowElementsScript,"utf16le").toString("base64")],{windowsHide:true,timeout:25000,maxBuffer:256*1024,signal,env:{...process.env,PLANB_WINDOW_ELEMENTS:JSON.stringify(target),PLANB_WINDOW_INVOKE:selector?JSON.stringify(selector):""},encoding:"utf8"});
  signal?.throwIfAborted();
  return JSON.parse(stdout.trim());
+}
+
+export async function readWindowElements(target,signal){return runWindowElements(target,signal,null);}
+export async function invokeWindowElement(target,selector,signal){
+ const r=await runWindowElements(target,signal,validateElementSelector(selector));
+ if(r?.ok!==true||r.kind!=="invoke-button")throw Error("Resposta de invocação inválida");
+ return {ok:true,kind:"invoke-button",completed:1};
 }

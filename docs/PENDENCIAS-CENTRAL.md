@@ -57,3 +57,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 102: seleção de janela principal Windows por recibo local temporário e captura exclusiva PrintWindow, validação PID/handle/início, foco e tamanho antes/depois. Sem fallback para tela inteira. Teste físico de compatibilidade (Notepad, navegador, apps GPU), seleção de janelas secundárias, múltiplos monitores e leitura de elementos continuam pendentes.
 
 - Alpha 103: inventário descritivo de elementos visíveis via UI Automation, filtro por nome/tipo, exclusão de senhas e nomes de edição/documentos, sem persistência ou invocação. Pendente validação física, compatibilidade de provedores, sincronização com visão/OCR e resolução de controles para ações de entrada explicitamente autorizadas.
+
+- Alpha 104: invocação local de botão nomeado via UI Automation InvokePattern, confirmação e nova leitura, recusa de inventário parcial, ambiguidade e mudança de posição/identidade. Ação sem fallback de mouse e sem rota HTTP. Pendente teste interativo no PC real, compatibilidade de provedores, controles além de Button e correlação com OCR. A central web continua descritiva.

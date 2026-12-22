@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import {supervise,startupShortcut} from "./supervisor.mjs";
-import { activeVersion, createBackup, restoreBackup, installUpdate, rollbackVersion } from "./maintenance.mjs";
+import { activeVersion, createBackup, verifyBackup, restoreBackup, installUpdate, rollbackVersion } from "./maintenance.mjs";
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const dataDir=join(root,"Dados");
@@ -41,7 +41,7 @@ async function menu(){
   const rl=createInterface({input:stdin,output:stdout});
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n13. Verificar backup sem restaurar\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;
@@ -73,6 +73,7 @@ async function menu(){
           else if(a==="3"&&(await rl.question("Remover apenas o atalho desta instalação? Digite REMOVER: "))==="REMOVER")startup("disable");
           else console.log("Cancelado.");
         }
+        else if(choice==="13"){const folder=clean(await rl.question("Caminho da pasta do backup: "));if(folder)console.log(verifyBackup(folder));else console.log("Cancelado.");}
         else console.log("Escolha inválida.");
       }catch(e){console.error("Falha:",e.message);rl.resume();}
     }
@@ -90,6 +91,7 @@ try{
  else if(command==="autocontrol")autoControl();
  else if(command==="status")status();
  else if(command==="backup")console.log(createBackup(root));
+ else if(command==="verify-backup"){if(!process.argv[3])throw Error("Informe a pasta do backup");console.log(JSON.stringify(verifyBackup(process.argv[3]),null,2));}
  else if(command==="menu")await menu();
  else throw Error("Comando desconhecido");
 }catch(e){console.error("Plan-B:",e.message);process.exitCode=1;}

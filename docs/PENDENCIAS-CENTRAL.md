@@ -1,9 +1,9 @@
 # Central de Comando — fila de pendências cumulativas
-Revisão Alpha 55, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
+Revisão Alpha 56, 21/12/2026. Esta lista complementa PLANO-MESTRE.md. Não representa promessas de funcionamento em produção. Não eliminar itens sem evidência de conclusão. Cada próxima versão deve atualizar os itens que realmente resolve e registrar novos limites. Prioridades P0 (pré-requisito de uso real ou validação), P1 (núcleo local), P2 (integrações), P3 (expansão). Estados: parcial, pendente, validação física pendente.
 
 | ID | Alpha de origem | Prioridade | Estado | Próximo passo / critério de saída |
 |---|---|---|---|---|
-| CC-01 | 1–7,21–23 | P0 | validação física pendente | Instalar pacote em Windows real, testar backup/restauração e atualização preservando dados, desligar internet e reabrir, testar supervisor e reinício. |
+| CC-01 | 1–7,21–23 | P0 | validação física pendente | Alpha 56 valida snapshot SQLite por CLI sem restaurar, inventário e restauração automatizada incluindo áudio, transcrição, perfil e vínculos. Instalar pacote em Windows real, testar backup/restauração e atualização preservando dados, desligar internet e reabrir, testar supervisor e reinício. |
 | CC-02 | 1–7,21–22 | P1 | parcial | Instalador EXE único e preparação verificável de runtime, IA e voz; atualizações autenticadas, rollback e migrações. |
 | CC-03 | 4–7 | P1 | parcial | Mouse/teclado e lançamento de programas via AutoControl existentes, validar fisicamente e ampliar captura/OCR/IA visual e controle de janelas com ações auditáveis e parada. |
 | CC-04 | CORE-001/002,49–50 | P1 | parcial | Eventos de interface, painel de estado, erros e fila consolidada na Central de Comando; Alpha 49 integra resumo e retomada de triagem no painel; Alpha 50 integra estado e pausa/retomada de voz; desfazer mais mutações, idempotência e testes de sessão. |

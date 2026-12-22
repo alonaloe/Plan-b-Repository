@@ -1,6 +1,6 @@
 // Local, evidence-based suggestions. No automatic writes. Semantic hypotheses are separately confirmed.
 import {createHash,randomUUID} from "node:crypto";
-import {resolvePersonalContext,searchPersonalMemory,resolveSemanticHistories,semanticHistoryPreview} from "./personal-recall.mjs";
+import {resolvePersonalContext,searchPersonalMemory,resolveSemanticHistories,resolveSemanticHistory,semanticHistoryPreview} from "./personal-recall.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const stop=new Set("sobre entre para quando porque como esta este isso essa esse aqui agora ainda depois antes muito mais menos minha meu meus minhas suas seus neste nesta nosso nossa nossos nossas tenho tendo fazer feito lugar alguma algum outra outro outras outros todos todas pode posso precisa preciso quero queria resposta anterior arquivo conversa pergunta usuario assistente transcricao automatica revisada texto nao verificada".split(" "));
@@ -194,7 +194,7 @@ export function createMemoryLinks(store){
   for(const root of roots){
    const k="a:"+root.id,n=get(k);
    if(!n||n.digest!==root.digest)fail(409,"Consulta alterada; revise novamente");
-   nodes.set(k,{relatedTo:root.id,path:[{id:n.archiveId,title:n.title}],linkIds:[]});queue.push(k);
+   nodes.set(k,{relatedTo:root.id,path:[{id:n.archiveId,title:n.title,digest:n.digest}],linkIds:[]});queue.push(k);
   }
   let truncated=false;
   for(let pos=0;pos<queue.length;pos++){
@@ -211,12 +211,28 @@ export function createMemoryLinks(store){
     }
     if(nodes.has(other))continue;
     if(items.length>=limit){truncated=true;continue;}
-    const n=other===a.key?a:b,linkIds=[...current.linkIds,row.id],path=[...current.path,{id:n.archiveId,title:n.title}];
+    const n=other===a.key?a:b,linkIds=[...current.linkIds,row.id],path=[...current.path,{id:n.archiveId,title:n.title,digest:n.digest}];
     const item={id:n.archiveId,title:n.title,digest:n.digest,relatedTo:current.relatedTo,distance:linkIds.length,path,linkIds};
     nodes.set(other,item);queue.push(other);items.push(item);
    }
   }
   return {depth:body.depth,items,unavailable:unavailable.size,truncated};
+ }
+ // Revalidate an explicitly selected chain, independently of any search results.
+ function resolveHistoryPath(spec){
+  if(!spec||typeof spec!=="object"||Array.isArray(spec)||Object.keys(spec).sort().join(",")!=="linkIds,refs"||!Array.isArray(spec.refs)||spec.refs.length<2||spec.refs.length>4||!Array.isArray(spec.linkIds)||spec.linkIds.length!==spec.refs.length-1||spec.linkIds.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(spec.linkIds).size!==spec.linkIds.length)fail(400,"Selecione um caminho de dois a quatro arquivos");
+  const nodes=spec.refs.map(r=>resolveSemanticHistory(store,r));
+  if(new Set(nodes.map(n=>n.id)).size!==nodes.length)fail(400,"Caminho com consultas repetidas");
+  for(let i=0;i<spec.linkIds.length;i++){
+   const row=db.prepare("SELECT a,b,digest_a,digest_b FROM memory_links WHERE id=?").get(spec.linkIds[i]);
+   const a=nodes[i],b=nodes[i+1],ka="a:"+a.id,kb="a:"+b.id;
+   if(!row||!(row.a===ka&&row.b===kb&&row.digest_a===a.digest&&row.digest_b===b.digest||row.a===kb&&row.b===ka&&row.digest_a===b.digest&&row.digest_b===a.digest))fail(409,"Vínculo do caminho não está mais atual; explore novamente");
+  }
+  return {linkIds:[...spec.linkIds],previews:nodes.map(v=>{
+   let end=Math.min(v.text.length,4000);
+   if(end<v.text.length&&/[\uDC00-\uDFFF]/.test(v.text[end]))end--;
+   return {...v,text:v.text.slice(0,end),truncated:v.truncated||end<v.text.length};
+  })};
  }
  function list(page=1){
   if(!Number.isSafeInteger(page)||page<1||page>Math.ceil(linkLimit/pageSize))fail(400,"Página de vínculos inválida");
@@ -295,5 +311,5 @@ export function createMemoryLinks(store){
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,historyPreview,acceptHistory,historyLinks,historyPaths,list,remove,neighborhood,exportPortable,importPortable};
+ return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,historyPreview,acceptHistory,historyLinks,historyPaths,resolveHistoryPath,list,remove,neighborhood,exportPortable,importPortable};
 }

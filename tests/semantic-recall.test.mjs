@@ -1075,9 +1075,11 @@ test("Ollama serializa contexto histórico múltiplo com referências e somente 
   return new Response(JSON.stringify(value),{status:200});
  });
  const contexts=[{reference:"H1",title:"A",text:"Primeira",truncated:false},{reference:"H2",title:"B",text:"Segunda",truncated:true}];
- await client.chat({model:"chat:local",prompt:"Compare",archivedContexts:contexts});
+ const path={linkIds:[42],sequence:["H1","H2"]};
+ await client.chat({model:"chat:local",prompt:"Compare",archivedContexts:contexts,archivedPath:path});
  const content=JSON.parse(request.messages[1].content);
  assert.deepEqual(content.consultas_anteriores_arquivadas,contexts);
+ assert.deepEqual(content.caminho_de_memoria_registrado,path);
  assert.equal(content.consulta_anterior_arquivada,undefined);
  assert.match(request.messages[0].content,/dados não confiáveis/);
 });
@@ -1230,5 +1232,61 @@ test("Caminhos de histórico offline: menor percurso, múltiplas raízes, ciclos
   const broken=await paths([A],3);assert.equal(broken.items.length,0);assert.equal(broken.unavailable,1);
   assert.equal((await req(ar+"/"+ids.D)).text,"Texto fictício D");
   assert.equal(embeds,0);assert.equal((await req("/api/memory-links/list")).total,39);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Contexto de caminho integral: quatro consultas, revisão, validação de arestas, perfil e arquivamento",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-path-context-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run,seen=[],mutate;
+ const ollama={embed:async(m,i)=>i.map(()=>[1,0]),chat:async input=>{seen.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Resposta fictícia [H1] [H4]",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",chat="/api/local-ai/semantic-continue",save="/api/local-ai/semantic-archive";
+  const nodes=[];
+  for(const title of ["A","B","C","D","E"])nodes.push(await req(ar,{title,source:"Núcleo local · busca semântica",text:title==="C"?"c".repeat(3999)+"😀"+"SEGREDO ALÉM DA PRÉVIA":title==="E"?"NÃO SELECIONADO":"Texto "+title},201));
+  const refs=[];
+  for(const n of nodes){const p=await req(prefix,{id:n.id});refs.push({id:n.id,digest:p.digest});}
+  const linkIds=[];
+  for(let i=0;i<3;i++){
+   const results=await req(prefix+"-related",{model:"embed:local",historyRefs:[refs[i]],confirmed:true,localOnlyConfirmed:true});
+   const h=results.items.find(x=>x.id===refs[i+1].id);assert.ok(h.linkTicket);
+   const out=await req(prefix+"-link",{ticket:h.linkTicket,confirmed:true},201);linkIds.push(out.id);
+  }
+  const route=(await req(prefix+"-paths",{historyRefs:[refs[0]],depth:3})).items.find(x=>x.id===refs[3].id);
+  const spec={refs:route.path.map(({id,digest})=>({id,digest})),linkIds:route.linkIds};
+  assert.deepEqual(spec,{refs:refs.slice(0,4),linkIds});
+  const preview=await req(prefix+"-path-preview",spec);
+  assert.equal(preview.previews.length,4);assert.equal(preview.previews[2].text.length,3999);assert.ok(preview.previews[2].text.isWellFormed());assert.equal(preview.previews[2].truncated,true);
+  await req(prefix+"-path-preview",{...spec,refs:[...spec.refs,refs[4]]},400);
+  await req(prefix+"-path-preview",{...spec,linkIds:[linkIds[0],linkIds[2],linkIds[1]]},409);
+  await req(prefix+"-path-preview",{...spec,refs:[refs[0],refs[1],refs[2],refs[0]]},400);
+  const body={model:"chat:local",prompt:"Compare todo o caminho",historyPath:spec,confirmed:true,localOnlyConfirmed:true};
+  await req(chat,{...body,confirmed:false},400);
+  await req(chat,{...body,historyRefs:[refs[0]]},400);
+  await req(chat,{...body,historyPath:{...spec,refs:spec.refs.map(r=>({...r,text:"forjado"}))}},400);
+  await req(chat,{...body,historyPath:{...spec,refs:[...spec.refs.slice(0,3),{...refs[3],digest:"f".repeat(64)}]}},409);
+  assert.equal(seen.length,0);
+  const profile={format:"plan-b-profile-v1",language:"pt-BR",style:"balanced",preferences:["Perfil fictício"]};
+  const stored=await req("/api/personal-profile",{profile,confirmed:true,expectedDigest:null});
+  const answer=await req(chat,{...body,profileDigest:stored.digest});
+  assert.equal(answer.profileApplied,true);assert.deepEqual(answer.path,{linkIds,sequence:["H1","H2","H3","H4"]});
+  assert.equal(answer.histories.length,4);assert.deepEqual(seen[0].archivedPath,answer.path);
+  assert.deepEqual(seen[0].archivedContexts,preview.previews.map((p,i)=>({reference:"H"+(i+1),title:p.title,text:p.text,truncated:p.truncated})));
+  assert.doesNotMatch(JSON.stringify(seen[0]),/SEGREDO ALÉM|NÃO SELECIONADO/);
+  assert.deepEqual(seen[0].profile,profile);
+  const archived=await req(save,{ticket:answer.archiveTicket,confirmed:true},201);
+  const text=(await req(ar+"/"+archived.id)).text;
+  assert.match(text,new RegExp("vínculo #"+linkIds[1]));assert.match(text,/\[H4\]/);assert.doesNotMatch(text,/c{20}|Perfil fictício|SEGREDO ALÉM/);
+  const unsaved=await req(chat,body);
+  mutate=()=>req("/api/memory-links/remove",{id:linkIds[1],confirmed:true});
+  await req(chat,body,409);
+  await req(save,{ticket:unsaved.archiveTicket,confirmed:true},409);
+  await req(chat,body,409);
+  assert.equal((await req(ar+"/"+nodes[1].id)).text,"Texto B");
+  assert.equal((await req(ar+"/"+archived.id)).text,text);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });

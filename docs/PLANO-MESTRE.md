@@ -193,3 +193,6 @@ Confirmação de sugestões semânticas entre duas consultas arquivadas na rede 
 
 ### Alpha 62 — Caminhos da rede de memória
 Explorar até três níveis de vínculos atuais entre consultas, com menor caminho a partir de até três origens, distinção entre relações diretas e indiretas, revisão individual e ausência de inferência ou escrita. Ver HISTORY-PATHS-001.md.
+
+### Alpha 63 — Contexto integral de caminhos
+Revisar e enviar um caminho de 2–4 consultas ao Núcleo local com referências H1–H4, vínculos explícitos, perfil opcional e revalidação antes/depois da resposta e no salvamento. Ver HISTORY-PATH-CONTEXT-001.md.

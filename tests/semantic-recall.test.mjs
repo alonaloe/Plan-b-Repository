@@ -1563,3 +1563,39 @@ test("Índice histórico global: ranking entre arquivos, migração, persistênc
   await req(cache,{confirmed:true});assert.equal((await req(global,query)).indexed,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Cobertura histórica na Central: paginação, lacunas, vetores legados, modelo e fila",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-coverage-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=0,digest="a".repeat(64);
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs)=>{calls+=inputs.length;return inputs.map(()=>[1,0]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",coverage=prefix+"-coverage",cache="/api/semantic-cache";
+  const query={model:"embed:local",before:null,confirmed:true,localOnlyConfirmed:true};
+  await req(coverage,{...query,confirmed:false},400);await req(coverage,{...query,before:0},400);await req(coverage,{...query,extra:true},400);
+  assert.deepEqual(await req(coverage,query),{totalSources:0,items:[],nextBefore:null,capacity:4096,cacheCount:0});
+  await req(ar,{title:"Fora do escopo",source:"Outra origem",text:"Exclusão fictícia"},201);
+  const sources=[];
+  for(let i=0;i<11;i++)sources.push(await req(ar,{title:"Teste "+i,source:"Núcleo local · busca semântica",text:i===10?"solar ".repeat(4000):"Fonte fictícia "+i},201));
+  const a=sources.at(-1),p=await req(prefix,{id:a.id}),refs=[{id:a.id,digest:p.digest}];
+  const index=(page)=>req(prefix+"-index",{model:query.model,historyRefs:refs,page,pageCount:1,confirmed:true,localOnlyConfirmed:true});
+  await index(1);await index(3);assert.equal(calls,24);
+  const c=await req(coverage,query);assert.equal(c.totalSources,11);assert.equal(c.items.length,10);assert.ok(c.nextBefore);
+  const item=c.items[0];assert.equal(item.id,a.id);assert.equal(item.indexed,24);assert.equal(item.reusable,0);assert.equal(item.total,48);assert.equal(item.missing,24);assert.equal(item.nextPage,2);assert.equal(item.pageCount,1);
+  assert.equal(item.digest,p.digest);assert.equal(item.text,undefined);assert.equal(calls,24);
+  const next=await req(coverage,{...query,before:c.nextBefore});assert.equal(next.items.length,1);assert.equal(next.items[0].id,sources[0].id);assert.equal(next.nextBefore,null);
+  digest="b".repeat(64);const other=await req(coverage,query);assert.equal(other.items[0].indexed,0);assert.equal(other.items[0].missing,48);assert.equal(other.items[0].nextPage,1);assert.equal(other.items[0].pageCount,4);digest="a".repeat(64);
+  await run.close();const {DatabaseSync}=await import("node:sqlite");const db=new DatabaseSync(join(dataDir,"plan-b.sqlite"));db.exec("DELETE FROM semantic_history_index WHERE window_index<12");db.close();run=await start();
+  const legacy=(await req(coverage,query)).items[0];assert.equal(legacy.indexed,12);assert.equal(legacy.reusable,12);assert.equal(legacy.missing,24);assert.equal(legacy.nextPage,1);assert.equal(legacy.pageCount,2);assert.equal(calls,24);
+  const q=(await req("/api/history-index-queue/create",{model:query.model,historyRefs:[{id:legacy.id,digest:legacy.digest}],page:legacy.nextPage,pageCount:legacy.pageCount,confirmed:true,localOnlyConfirmed:true},201)).queue;
+  const done=(await req("/api/history-index-queue/step",{id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true})).queue;assert.equal(done.pending,0);assert.equal(done.reused,12);assert.equal(done.computed,12);
+  const fixed=(await req(coverage,query)).items[0];assert.equal(fixed.indexed,36);assert.equal(fixed.nextPage,4);assert.equal(fixed.pageCount,1);
+  await req(cache,{confirmed:true});const clean=(await req(coverage,query)).items[0];assert.equal(clean.indexed,0);assert.equal(clean.missing,48);
+  await req(ar+"/"+a.id,undefined,200,"DELETE");assert.equal((await req(coverage,query)).totalSources,10);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

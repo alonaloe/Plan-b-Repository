@@ -1809,3 +1809,32 @@ test("Incorporação em lote do Hub: prévia sem escrita, atomicidade, deduplica
   const repeated=await req(commit,{refs:fresh,reviewDigest:p4.reviewDigest,confirmed:true});assert.equal(repeated.created,0);assert.equal(repeated.reused,3);assert.equal((await req(history)).length,3);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Arquivos importados: inclusão explícita persistente sem cópia, origem, revogação e exclusão",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-archive-optin-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],chatInput;
+ const ollama={embeddingIdentity:async()=>"a".repeat(64),embed:async(model,inputs)=>{calls.push(...inputs);return inputs.map(()=>[1,0]);},chat:async b=>{chatInput=b;return {model:b.model,text:"Resposta fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",opt="/api/semantic-archive-optin",cache="/api/semantic-cache";
+  for(let i=0;i<21;i++)await req(ar,{title:"Arquivo de teste "+i,source:"Importação fictícia",text:"Texto "+i},201);
+  const first=await req(opt+"/list",{before:null});assert.equal(first.items.length,20);assert.ok(first.nextBefore);
+  assert.equal((await req(opt+"/list",{before:first.nextBefore})).items.length,1);
+  const item=first.items[0],record=await req(ar+"/"+item.id),body={id:item.id,digest:item.digest,include:true,confirmed:true};
+  await req(prefix,{id:item.id},404);await req(opt+"/configure",{...body,confirmed:false},400);await req(opt+"/configure",{...body,digest:"b".repeat(64)},409);assert.equal(calls.length,0);
+  await req(opt+"/configure",body);assert.deepEqual(await req(ar+"/"+item.id),record);
+  assert.equal((await req(ar)).length,21);assert.equal((await req(prefix)).length,1);
+  await run.close();run=await start();const p=await req(prefix,{id:item.id});assert.equal(p.source,"Importação fictícia");
+  const spec={model:"embed:local",historyRefs:[{id:item.id,digest:p.digest}],page:1,pageCount:1,confirmed:true,localOnlyConfirmed:true};
+  const coverage=await req(prefix+"-coverage",{model:spec.model,before:null,confirmed:true,localOnlyConfirmed:true});assert.equal(coverage.totalSources,1);
+  await req(prefix+"-index",spec);const g=await req(prefix+"-global",{model:spec.model,query:"Texto",confirmed:true,localOnlyConfirmed:true});assert.equal(g.items[0].source,record.source);
+  await req("/api/local-ai/semantic-continue",{model:"chat:local",prompt:"Resumo",historyPassages:g.items.map(({id,digest,index})=>({id,digest,index})),confirmed:true,localOnlyConfirmed:true});assert.equal(chatInput.archivedContexts[0].source,record.source);
+  await req(opt+"/configure",{...body,include:false});assert.equal((await req(cache)).count,0);assert.equal((await req(prefix)).length,0);assert.deepEqual(await req(ar+"/"+item.id),record);
+  await req(opt+"/configure",body);await req(ar+"/"+item.id,undefined,200,"DELETE");assert.equal((await req(prefix)).length,0);assert.equal((await req(opt+"/list",{before:null})).items.some(i=>i.id===item.id),false);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -1,6 +1,6 @@
 // Local, evidence-based suggestions. No automatic writes. Semantic hypotheses are separately confirmed.
 import {createHash,randomUUID} from "node:crypto";
-import {resolvePersonalContext,searchPersonalMemory,resolveSemanticHistories,resolveSemanticHistory,semanticHistoryPreview,isHistoricalArchiveSource} from "./personal-recall.mjs";
+import {resolvePersonalContext,searchPersonalMemory,resolveSemanticHistories,resolveSemanticHistory,semanticHistoryPreview,isHistoricalArchive} from "./personal-recall.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const stop=new Set("sobre entre para quando porque como esta este isso essa esse aqui agora ainda depois antes muito mais menos minha meu meus minhas suas seus neste nesta nosso nossa nossos nossas tenho tendo fazer feito lugar alguma algum outra outro outras outros todos todas pode posso precisa preciso quero queria resposta anterior arquivo conversa pergunta usuario assistente transcricao automatica revisada texto nao verificada".split(" "));
@@ -170,7 +170,7 @@ export function createMemoryLinks(store){
     if(!a||!b||a.digest!==row.digest_a||b.digest!==row.digest_b){unavailable.add(row.id);continue;}
     const n=other===a.key?a:b;
     // Other archive origins remain available in the general memory graph, not this history panel.
-    if(!isHistoricalArchiveSource(store.get("conversationArchives",n.archiveId)?.source))continue;
+    if(!isHistoricalArchive(store,store.get("conversationArchives",n.archiveId)))continue;
     if(items.length>=30){truncated=true;continue;}
     seen.add(row.id);items.push({linkId:row.id,relatedTo:root.id,id:n.archiveId,title:n.title,digest:n.digest});
    }
@@ -186,7 +186,7 @@ export function createMemoryLinks(store){
   const get=k=>{
    if(!cache.has(k)){
     const n=source(store,k);
-    if(n&&!isHistoricalArchiveSource(store.get("conversationArchives",n.archiveId)?.source))excluded.add(k);
+    if(n&&!isHistoricalArchive(store,store.get("conversationArchives",n.archiveId)))excluded.add(k);
     cache.set(k,excluded.has(k)?null:n);
    }
    return cache.get(k);

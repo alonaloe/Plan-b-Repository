@@ -232,3 +232,6 @@ Incorporação explícita de uma cópia textual com origem, data e referência h
 
 ### Alpha 75 — Incorporação em lote do Hub
 Seleção independente de triagem, prévia sem escrita, confirmação vinculada ao digest da revisão e cópias históricas atômicas de até 20 textos (2 MiB). Duplicatas reconhecidas; alterações concorrentes invalidam a prévia. Ver HUB-HISTORY-BATCH-001.md.
+
+### Alpha 76 — Arquivos importados no índice histórico sem duplicação
+Seleção por arquivo original, digest e autorização revogável, persistente no SQLite; pesquisa histórica e indexação contínua reconhecem o arquivo incluído, com sua origem. Revogação limpa somente vetores históricos, não o original. Ver ARCHIVE-INDEX-OPTIN-001.md.

@@ -1,0 +1,7 @@
+# Alpha 76 — ARCHIVE-INDEX-OPTIN-001
+Base: Alpha 75, f7fa7ff3f998276aaa9df0e3621b0f6a5f5256f7.
+
+- Central: catálogo paginado de arquivos de conversas importados, excluindo as origens históricas já integrantes (Núcleo e Hub incorporado). Inclusão explícita por ID e digest atual, sem copiar texto, com possibilidade de revisar o original. Metadado SQLite aditivo; alteração ou exclusão revoga inclusão e invalida cache. Exportações JSON não transferem a autorização; snapshot SQLite a preserva.
+- Arquivos autorizados participam de lista, cobertura, descoberta, fila contínua, ranking global, contexto e vínculos históricos com sua origem original. A revogação retira do índice histórico e elimina somente seus vetores históricos registrados, não o arquivo, outros caches, histórico de respostas já arquivadas ou vínculos gerais. Para alterar escolha, pause execução. Nenhuma leitura externa ou inferência ao configurar.
+- Testes HTTP/SQLite: paginação, exclusão de origem não autorizada, consentimento/digest, persistência sem cópia, cobertura, ranking, contexto com origem, retirada e exclusão. Alteração de registro dispara triggers de revogação e invalidação.
+- Limites: seleção de arquivo por arquivo, importação voluntária já existente; sem acesso automático a Signal/ChatGPT privado ou indexação de todo o PC. Modelo real e Windows físico pendentes. Sem alteração de main, Netlify ou dados pessoais.

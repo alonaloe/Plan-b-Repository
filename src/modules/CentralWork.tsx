@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {Activity,ArrowUpRight,Database,Pause,Play,RefreshCw} from "lucide-react";
 import {useApp} from "../store";
+import RecallSource from "./RecallSource";
 
 type QueueSummary={id:string;revision:number;model:string;createdAt:string;total:number;pending:number;done:number;error:number;stale:number;reviewable:number;retryable:number;outdated:number};
 type VoiceSummary={ready:boolean;paused:boolean;automatic:boolean;language:string;active:boolean;counts:{queued:number;running:number;done:number;failed:number;cancelled:number};reviewed:number;unreviewed:number;deferred:string|null};
@@ -85,6 +86,7 @@ export default function CentralWork(){
      <p className="small muted">Pausar a fila de voz não interrompe o áudio em andamento. A transcrição continua no servidor local mesmo ao mudar de tela.</p>
     </div>
     <div><strong>Fila de indexação da memória</strong>{iq?<><p className="small muted">{iq.model} · {iq.sourceCount} consultas · páginas {iq.startPage}–{iq.endPage}</p><progress aria-label="Progresso da indexação" style={{width:"100%"}} value={iq.done} max={iq.total}/><p className="small" role="status">{iq.done}/{iq.total} páginas processadas · {iq.computed} vetores calculados · {iq.reused} reutilizados</p><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={!iq.pending||running||indexRunning||voiceBusy||status.historyIndexEnabled||status.historyIndexActive||status.historyContinuous?.enabled} onClick={()=>void runIndex("start")}><Play size={15}/> Retomar indexação</button>{status.historyIndexEnabled&&<button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>void runIndex("pause")}><Pause size={15}/> Pausar indexação</button>}<button className="btn" disabled={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled||status.historyContinuous?.enabled} onClick={()=>void runIndex("clear")}>Descartar fila</button></div><p role="status" className="small">{status.historyContinuous?.enabled?"Gerida pela indexação contínua":status.historyIndexEnabled?(status.historyIndexActive?"Processando lote":"Habilitada · aguardando execução"):status.historyIndexActive?"Pausando lote":iq.pending?"Pausada":"Concluída"}{status.historyIndexDeferred?" · "+status.historyIndexDeferred:""}</p><p className="small muted">A execução continua ao mudar de tela enquanto o servidor local estiver aberto. Após reiniciar o servidor, autorize a retomada. A contagem de páginas não garante permanência no cache limitado.</p></>:<p className="small muted">Crie uma fila em Memória pessoal, na pesquisa por significado das consultas arquivadas.</p>}</div>
+    <ArchiveOptIn blocked={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled||!!status.historyContinuous?.enabled}/>
     <HistoryCoverage unavailable={running||indexRunning||voiceBusy||status.localAiBusy} savedQueue={iq??null} continuous={status.historyContinuous} onQueued={()=>void refresh()}/>
     <div><strong>Fila de triagem</strong>{q?<><p className="small muted">{q.model} · {q.total} registros</p><progress aria-label="Progresso da fila" style={{width:"100%"}} value={q.total-q.pending} max={q.total}/><p className="small" role="status">{q.pending} pendentes · {q.done} concluídos · {q.error} falhas · {q.stale} ignorados por alteração</p><p className="small muted">{q.reviewable} sugestões atuais para revisar · {q.outdated} fontes desatualizadas (podem estar entre os estados acima)</p></>:<p className="muted small">Nenhuma fila salva. Crie uma no Hub de informações.</p>}</div>
    </>}
@@ -96,6 +98,37 @@ export default function CentralWork(){
    <p className="small muted">A triagem é manual; sair desta tela durante a triagem solicita sua interrupção. A indexação autorizada em segundo plano continua enquanto o servidor estiver aberto.</p>
   </div>
  </section>;
+}
+
+type ImportArchive={id:number;title:string;source:string;digest:string;length:number;included:boolean};
+type ImportArchivePage={items:ImportArchive[];nextBefore:number|null};
+function ArchiveOptIn({blocked}:{blocked:boolean}){
+ const [page,setPage]=useState<ImportArchivePage|null>(null),[cursors,setCursors]=useState<(number|null)[]>([null]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null);
+ useEffect(()=>()=>op.current?.abort(),[]);
+ async function run(fn:(signal:AbortSignal)=>Promise<void>){
+  if(op.current||blocked)return;const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{await fn(c.signal);}catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Arquivos indisponíveis");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ async function list(stack:(number|null)[],signal:AbortSignal){
+  const r=await localRequest<ImportArchivePage>("/api/semantic-archive-optin/list",signal,{before:stack.at(-1)??null});
+  if(!signal.aborted){setPage(r);setCursors(stack);}
+ }
+ function load(stack:(number|null)[]){void run(signal=>list(stack,signal));}
+ function change(item:ImportArchive){
+  if(!window.confirm(item.included?"Retirar este arquivo da indexação histórica? Os vetores históricos serão eliminados, mas o arquivo original e os dados de pesquisa geral permanecem.":"Incluir este arquivo na indexação histórica local, sem duplicar o texto? O conteúdo poderá ser processado pelo modelo local quando a indexação for autorizada na Central."))return;
+  void run(async signal=>{await localRequest("/api/semantic-archive-optin/configure",signal,{id:item.id,digest:item.digest,include:!item.included,confirmed:true});if(!signal.aborted){setNotice(item.included?"Arquivo retirado do índice histórico.":"Arquivo incluído. Autorize a indexação na Central.");await list(cursors,signal);}});
+ }
+ return <details className="panel" style={{padding:8}}>
+  <summary>Arquivos importados na memória histórica</summary>
+  <p className="small muted">Escolha arquivos de conversas já importados. Inclui o registro original sem criar cópia; alteração do arquivo revoga a inclusão. A pesquisa geral continua disponível mesmo se retirar do índice histórico.</p>
+  <button className="btn" disabled={blocked||busy} onClick={()=>load([null])}>Carregar arquivos importados</button>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {page&&<><p className="small">Página {cursors.length} · {page.items.length} arquivos</p>
+   {page.items.map(r=><article className="panel" style={{padding:8}} key={r.id}><strong>{r.title}</strong><p className="small muted">{r.source} · {r.length} caracteres · {r.included?"Incluído":"Não incluído"}</p><RecallSource archiveId={r.id} cardId={null} spaceId={null}/><button className="btn" disabled={blocked||busy} onClick={()=>change(r)}>{r.included?"Retirar do índice histórico":"Incluir no índice histórico"}</button></article>)}
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={blocked||busy||cursors.length===1} onClick={()=>load(cursors.slice(0,-1))}>Anterior</button><button className="btn" disabled={blocked||busy||page.nextBefore===null} onClick={()=>load([...cursors,page.nextBefore])}>Próxima</button></div></>}
+ </details>;
 }
 
 type CoverageItem={id:number;title:string;digest:string;total:number;indexed:number;reusable:number;missing:number;maxPage:number;nextPage:number|null;pageCount:number;batchMissing:number;batchReusable:number;truncated:boolean};
@@ -131,7 +164,7 @@ function HistoryCoverage({unavailable,savedQueue,continuous,onQueued}:{unavailab
  function continuousAction(action:"start"|"pause"){
   if(action==="start"&&(!model||hasQueue&&(!canResume||savedQueue?.model!==model)||continuous?.enabled||unavailable))return;
   if(action==="pause"&&!continuous?.enabled)return;
-  if(action==="start"&&!window.confirm("Autorizar o Núcleo a localizar e indexar consultas históricas e capturas incorporadas do Hub continuamente enquanto o servidor local estiver aberto, usando "+model+"? Não haverá envio à nuvem; a operação para antes de descartar vetores antigos e exige nova autorização após reiniciar."))return;
+  if(action==="start"&&!window.confirm("Autorizar o Núcleo a localizar e indexar consultas históricas, capturas incorporadas e arquivos importados incluídos continuamente enquanto o servidor local estiver aberto, usando "+model+"? Não haverá envio à nuvem; a operação para antes de descartar vetores antigos e exige nova autorização após reiniciar."))return;
   void run(async signal=>{
    const body=action==="start"?{model,confirmed:true,localOnlyConfirmed:true}:{confirmed:true};
    await localRequest("/api/history-index-continuous/"+action,signal,body);
@@ -147,7 +180,7 @@ function HistoryCoverage({unavailable,savedQueue,continuous,onQueued}:{unavailab
  const pageTotal=result?.items.reduce((n,r)=>n+r.total,0)??0,pageIndexed=result?.items.reduce((n,r)=>n+r.indexed,0)??0;
  return <section style={{borderTop:"1px solid var(--border)",paddingTop:10,display:"grid",gap:6}}>
   <strong>Cobertura da memória histórica</strong>
-  <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede consultas arquivadas do Núcleo e cópias do Hub incorporadas explicitamente, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
+  <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede consultas arquivadas do Núcleo, cópias do Hub e arquivos importados incluídos explicitamente, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled} onClick={loadModels}>Carregar modelos locais</button>{models.length>0&&<select aria-label="Modelo de embeddings para cobertura" className="input" disabled={disabled} value={model} onChange={e=>{setModel(e.target.value);setResult(null);setNextBatch(null);setCursors([null]);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}<button className="btn" disabled={disabled||!model} onClick={()=>loadCoverage([null])}>Ver cobertura local</button><button className="btn btn-accent" disabled={disabled||!model} onClick={()=>discover(null)}>Localizar próximo lote pendente</button></div>
   <article className="panel" style={{padding:8,display:"grid",gap:6}}>
    <strong>Capacidade da memória semântica</strong>

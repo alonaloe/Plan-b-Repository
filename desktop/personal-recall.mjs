@@ -119,6 +119,9 @@ export function createSemanticCache(db){
   key TEXT PRIMARY KEY, model TEXT NOT NULL, identity TEXT NOT NULL, digest TEXT NOT NULL, window_index INTEGER NOT NULL
  );
  CREATE INDEX IF NOT EXISTS semantic_history_model ON semantic_history_index(model,identity);
+ CREATE TABLE IF NOT EXISTS semantic_archive_optin (record_id INTEGER PRIMARY KEY, digest TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS semantic_optin_update AFTER UPDATE ON records BEGIN DELETE FROM semantic_archive_optin WHERE record_id=OLD.id; END;
+ CREATE TRIGGER IF NOT EXISTS semantic_optin_delete AFTER DELETE ON records BEGIN DELETE FROM semantic_archive_optin WHERE record_id=OLD.id; END;
  CREATE TRIGGER IF NOT EXISTS semantic_history_cache_delete AFTER DELETE ON semantic_cache BEGIN DELETE FROM semantic_history_index WHERE key=OLD.key; END;
  CREATE INDEX IF NOT EXISTS semantic_cache_record ON semantic_cache(record_id);
  CREATE INDEX IF NOT EXISTS semantic_cache_file ON semantic_cache(file_id);
@@ -282,16 +285,43 @@ export function createSemanticEvidence(store,{clock=Date.now,ttlMs=600000,maxTic
 const semanticArchiveSource="Núcleo local · busca semântica";
 export const hubArchiveSource="Hub local · captura incorporada";
 export const isHistoricalArchiveSource=source=>source===semanticArchiveSource||source===hubArchiveSource;
+const historicalWhere="(json_extract(data,'$.source') IN (?,?) OR id IN (SELECT record_id FROM semantic_archive_optin))";
+const archiveDigest=row=>hash(JSON.stringify([row.title,row.source,row.text]));
+export function isHistoricalArchive(store,row){
+ if(!row||typeof row.text!=="string")return false;
+ if(isHistoricalArchiveSource(row.source))return true;
+ return store.db.prepare("SELECT digest FROM semantic_archive_optin WHERE record_id=?").get(row.id)?.digest===archiveDigest(row);
+}
+export function listArchiveOptIns(store,b){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).join(",")!=="before"||!(b.before===null||Number.isSafeInteger(b.before)&&b.before>0))fail(400,"Página de arquivos inválida");
+ const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') NOT IN (?,?) AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 21").all(semanticArchiveSource,hubArchiveSource,b.before,b.before);
+ const items=rows.slice(0,20).map(({id})=>{const r=store.get("conversationArchives",id);return {id,title:r.title,source:r.source,digest:archiveDigest(r),length:r.text.length,included:isHistoricalArchive(store,r)};});
+ return {items,nextBefore:rows.length>20?items.at(-1).id:null};
+}
+export function configureArchiveOptIn(store,b){
+ if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,id,include"||b.confirmed!==true||!Number.isSafeInteger(b.id)||b.id<1||typeof b.include!=="boolean"||typeof b.digest!=="string"||!/^[a-f0-9]{64}$/.test(b.digest))fail(400,"Confirme o arquivo e a escolha");
+ return store.transaction(()=>{
+  const r=store.get("conversationArchives",b.id);
+  if(!r||typeof r.text!=="string"||archiveDigest(r)!==b.digest)fail(409,"Arquivo alterado ou excluído; consulte novamente");
+  if(isHistoricalArchiveSource(r.source))fail(400,"Esta origem já integra o histórico");
+  if(b.include)store.db.prepare("INSERT INTO semantic_archive_optin(record_id,digest) VALUES(?,?) ON CONFLICT(record_id) DO UPDATE SET digest=excluded.digest").run(r.id,b.digest);
+  else{
+   store.db.prepare("DELETE FROM semantic_cache WHERE record_id=? AND key IN (SELECT key FROM semantic_history_index)").run(r.id);
+   store.db.prepare("DELETE FROM semantic_archive_optin WHERE record_id=?").run(r.id);
+  }
+  return {id:r.id,included:b.include};
+ });
+}
 export function semanticHistoryList(store){
- return store.db.prepare("SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.createdAt') AS createdAt FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) ORDER BY id DESC LIMIT 50").all(semanticArchiveSource,hubArchiveSource);
+ return store.db.prepare("SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.createdAt') AS createdAt FROM records WHERE kind='conversationArchives' AND "+historicalWhere+" ORDER BY id DESC LIMIT 50").all(semanticArchiveSource,hubArchiveSource);
 }
 export function semanticHistoryPreview(store,id){
  if(!Number.isSafeInteger(id)||id<1)fail(400,"Arquivo inválido");
  const row=store.get("conversationArchives",id);
- if(!row||!isHistoricalArchiveSource(row.source)||typeof row.text!=="string")fail(404,"Consulta semântica arquivada não encontrada");
+ if(!isHistoricalArchive(store,row))fail(404,"Consulta semântica arquivada não encontrada");
  let end=Math.min(row.text.length,8000);
  if(end<row.text.length&&/[\uDC00-\uDFFF]/.test(row.text[end]))end--;
- return {id,title:row.title,...(row.source===hubArchiveSource?{source:row.source}:{}),digest:hash(JSON.stringify([row.title,row.source,row.text])),text:row.text.slice(0,end),truncated:end<row.text.length};
+ return {id,title:row.title,...(row.source!==semanticArchiveSource?{source:row.source}:{}),digest:hash(JSON.stringify([row.title,row.source,row.text])),text:row.text.slice(0,end),truncated:end<row.text.length};
 }
 export function resolveSemanticHistory(store,ref){
  if(!ref||typeof ref!=="object"||Array.isArray(ref)||Object.keys(ref).some(k=>!["id","digest"].includes(k))||!Number.isSafeInteger(ref.id)||ref.id<1||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Selecione uma consulta arquivada");
@@ -420,10 +450,10 @@ export async function searchIndexedHistory(store,b,embed,signal,cacheOptions){
   if(i%64===0){await new Promise(resolve=>setImmediate(resolve));if(signal?.aborted)throw signal.reason;}
   if(row.id!==currentId){
    currentId=row.id;record=store.get("conversationArchives",row.id);
-   digest=isHistoricalArchiveSource(record?.source)&&typeof record.text==="string"?hash(JSON.stringify([record.title,record.source,record.text])):null;
+   digest=isHistoricalArchive(store,record)?hash(JSON.stringify([record.title,record.source,record.text])):null;
   }
   if(!digest||digest!==row.digest||!Number.isSafeInteger(row.idx)||row.idx<0||row.idx>=historyCount(record.text.length))continue;
-  const p={id:row.id,title:record.title,...(record.source===hubArchiveSource?{source:record.source}:{}),digest,index:row.idx,...historyWindow(record.text,row.idx),sourceLength:record.text.length};
+  const p={id:row.id,title:record.title,...(record.source!==semanticArchiveSource?{source:record.source}:{}),digest,index:row.idx,...historyWindow(record.text,row.idx),sourceLength:record.text.length};
   if(!p.text.trim()||historyCacheKey(b.model,identity,p)!==row.key||seen.has(p.id+":"+p.index))continue;
   const vector=cacheOptions.cache.read(row.key,query.length);if(!vector)continue;
   seen.add(p.id+":"+p.index);sources.add(p.id);scanned++;
@@ -449,12 +479,12 @@ async function historyCoverageIdentity(store,b,signal,cacheOptions){
  return identity;
 }
 function historyCoveragePage(store,model,identity,before,cache){
- const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,hubArchiveSource,before,before);
- const totalSources=store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) AND json_type(data,'$.text')='text'").get(semanticArchiveSource,hubArchiveSource).n;
+ const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND "+historicalWhere+" AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,hubArchiveSource,before,before);
+ const totalSources=store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='conversationArchives' AND "+historicalWhere+" AND json_type(data,'$.text')='text'").get(semanticArchiveSource,hubArchiveSource).n;
  const registered=new Map(cache.historyRows(model,identity).map(r=>[r.key,r]));
  const items=[];
  for(const {id} of rows.slice(0,10)){
-  const record=store.get("conversationArchives",id),digest=hash(JSON.stringify([record.title,record.source,record.text]));
+  const record=store.get("conversationArchives",id);if(!isHistoricalArchive(store,record))continue;const digest=hash(JSON.stringify([record.title,record.source,record.text]));
   const count=historyCount(record.text.length),maxPage=Math.min(1000,Math.ceil(count/historyPageSize));
   let total=0,indexed=0,reusable=0,missing=0,nextPage=null,pageCount=0,previousPending=null,batchMissing=0,batchReusable=0;
   for(let page=1;page<=maxPage;page++){
@@ -470,9 +500,9 @@ function historyCoveragePage(store,model,identity,before,cache){
    }
    if(pending){if(nextPage===null){nextPage=page;pageCount=1;batchMissing=pageMissing;batchReusable=pageReusable;}else if(previousPending===page-1&&page===nextPage+pageCount&&pageCount<32){pageCount++;batchMissing+=pageMissing;batchReusable+=pageReusable;}previousPending=page;}
   }
-  items.push({id,title:record.title,...(record.source===hubArchiveSource?{source:record.source}:{}),digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,batchMissing,batchReusable,truncated:Math.ceil(count/historyPageSize)>1000});
+  items.push({id,title:record.title,...(record.source!==semanticArchiveSource?{source:record.source}:{}),digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,batchMissing,batchReusable,truncated:Math.ceil(count/historyPageSize)>1000});
  }
- return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cache.capacity(),cacheCount:cache.status().count};
+ return {totalSources,items,nextBefore:rows.length>10?rows[9].id:null,capacity:cache.capacity(),cacheCount:cache.status().count};
 }
 
 export async function historyIndexCoverage(store,b,signal,cacheOptions){
@@ -555,7 +585,7 @@ export async function discoverSemanticHistories(store,body,embed,signal){
  const page=body.page??1,limit=30;
  if(!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Página inválida");
  const selected=resolveSemanticHistories(store,body.historyRefs);
- const ids=selected.map(v=>v.id),where="kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) AND id NOT IN ("+ids.map(()=>"?").join(",")+")";
+ const ids=selected.map(v=>v.id),where="kind='conversationArchives' AND "+historicalWhere+" AND id NOT IN ("+ids.map(()=>"?").join(",")+")";
  const scope=()=>{
   const total=store.db.prepare("SELECT count(*) AS n FROM records WHERE "+where).get(semanticArchiveSource,hubArchiveSource,...ids).n;
   const rows=store.db.prepare("SELECT id FROM records WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?").all(semanticArchiveSource,hubArchiveSource,...ids,limit,(page-1)*limit);

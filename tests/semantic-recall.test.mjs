@@ -2296,9 +2296,7 @@ test("PDF local: prévia, seleção, páginas vazias, deduplicação e memória"
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
 
-test("Extrator Poppler real: PDF de três páginas, intervalo e página sem texto",async t=>{
- const {createPdfTextEngine}=await import("../desktop/document-text.mjs"),engine=createPdfTextEngine();
- if(!engine.status().available){t.skip("Poppler não instalado neste ambiente");return;}
+function samplePdfForOcr(){
  // Small valid, uncompressed PDF fixture with computed xref and three pages.
  const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
   ...[7,8,9].map(n=>"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents "+n+" 0 R >>"),
@@ -2306,8 +2304,43 @@ test("Extrator Poppler real: PDF de três páginas, intervalo e página sem text
   ...["BT /F1 18 Tf 72 720 Td (First page) Tj ET","","BT /F1 18 Tf 72 720 Td (Third page) Tj ET"].map(s=>"<< /Length "+Buffer.byteLength(s)+" >>\nstream\n"+s+"\nendstream")];
  let raw="%PDF-1.4\n",offsets=[0];for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(raw));raw+=(i+1)+" 0 obj\n"+objects[i]+"\nendobj\n";}
  const xref=Buffer.byteLength(raw);raw+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
- const bytes=Buffer.from(raw),result=await engine.extract({bytes,first:1,last:50});
+ return Buffer.from(raw);
+}
+test("Extrator Poppler real: PDF de três páginas, intervalo e página sem texto",async t=>{
+ const {createPdfTextEngine}=await import("../desktop/document-text.mjs"),engine=createPdfTextEngine();
+ if(!engine.status().available){t.skip("Poppler não instalado neste ambiente");return;}
+ const bytes=samplePdfForOcr(),result=await engine.extract({bytes,first:1,last:50});
  assert.deepEqual(result,[{page:1,text:"First page"},{page:2,text:""},{page:3,text:"Third page"}]);
  assert.deepEqual(await engine.extract({bytes,first:2,last:3}),result.slice(1));
  await assert.rejects(()=>engine.extract({bytes:Buffer.from("%PDF-1.4\ninvalid"),first:1,last:3}),e=>e.status===422);
+});
+
+test("OCR de documento: imagem, página PDF, revisão, origem, deduplicação e memória",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-ocr-")),distDir=join(root,"dist");let run;const calls=[];
+ const documentOcrEngine={status:()=>({available:true,pdfAvailable:true}),extract:async input=>{calls.push(input);return "Texto fictício reconhecido";}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,documentOcrEngine});
+  const req=async(path,body,status=200,method=body===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const doc=await req("/api/document-capture",{name:"estudo.pdf",category:"Outro",note:"",base64:samplePdfForOcr().toString("base64"),confirmed:true},201);
+  const image=await req("/api/document-capture",{name:"imagem.png",category:"Outro",note:"",base64:Buffer.from([137,80,78,71,13,10,26,10,1,2]).toString("base64"),confirmed:true},201);
+  const route="/api/document-ocr/",input={cardId:doc.card.id,fileId:doc.attachments[0].id,page:2,language:"eng",confirmed:true};
+  assert.equal((await req(route+"status")).pdfAvailable,true);
+  await req(route+"preview",{...input,language:"../../invalid"},400);await req(route+"preview",{...input,confirmed:false},400);assert.equal(calls.length,0);
+  const p=await req(route+"preview",input);assert.equal(calls[0].page,2);assert.equal(calls[0].mime,"application/pdf");assert.equal((await req("/api/conversationArchives")).length,0);
+  await req(route+"save",{ticket:p.ticket,text:"Texto revisado de astronomia",confirmed:true},201);
+  await req(route+"save",{ticket:p.ticket,text:"Outro",confirmed:true},409);
+  const again=await req(route+"preview",input);assert.equal((await req(route+"save",{ticket:again.ticket,text:"Texto revisado de astronomia",confirmed:true})).duplicate,true);
+  const img=await req(route+"preview",{cardId:image.card.id,fileId:image.attachments[0].id,page:null,language:"por",confirmed:true});
+  assert.equal(calls.at(-1).mime,"image/png");await req(route+"save",{ticket:img.ticket,text:"Imagem revisada",confirmed:true},201);
+  assert.equal((await req("/api/personal-recall",{query:"astronomia",includeArchives:true})).total,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("OCR real: rasterização local de página PDF e Tesseract inglês",async t=>{
+ const {createDocumentOcrEngine}=await import("../desktop/document-text.mjs"),engine=createDocumentOcrEngine();
+ if(!engine.status().pdfAvailable){t.skip("Tesseract/Poppler não instalados neste ambiente");return;}
+ const text=await engine.extract({bytes:samplePdfForOcr(),mime:"application/pdf",page:3,language:"eng"});
+ assert.match(text,/Third page/i);
+ const blank=await engine.extract({bytes:samplePdfForOcr(),mime:"application/pdf",page:2,language:"eng"});
+ assert.equal(blank,"");
 });

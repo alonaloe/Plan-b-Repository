@@ -1,4 +1,4 @@
-import {createPdfTextEngine} from "./document-text.mjs";
+import {createPdfTextEngine,createDocumentOcrEngine,OCR_LANGUAGES} from "./document-text.mjs";
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.95";
+const VERSION = "2.1-desktop-alpha.96";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -506,7 +506,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,pdfTextEngine=createPdfTextEngine()}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,pdfTextEngine=createPdfTextEngine(),documentOcrEngine=createDocumentOcrEngine()}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -518,6 +518,9 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   let aiRunning=false,backupWorker=null;
   const documentVisionTickets=new Map();
   const documentPdfTickets=new Map();
+  const documentOcrTickets=new Map();
+  function pruneOcrTickets(){const now=Date.now();for(const [id,t] of documentOcrTickets)if(t.until<=now)documentOcrTickets.delete(id);while(documentOcrTickets.size>=16)documentOcrTickets.delete(documentOcrTickets.keys().next().value);}
+
   function documentPdfInput(cardId,fileId){
     if(!Number.isSafeInteger(cardId)||cardId<1||!Number.isSafeInteger(fileId)||fileId<1)fail(400,"Selecione um PDF do Hub");
     const card=s.get("cards",cardId),doc=card?.data?.captureDocument;
@@ -1044,6 +1047,40 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");
+      }
+      if(kind==="document-ocr"){
+        if(parts.length!==3||q.size)fail(405,"Operação OCR inválida");
+        if(parts[2]==="status"&&method==="GET")return json(res,documentOcrEngine.status());
+        if(method!=="POST")fail(405,"Operação OCR inválida");
+        const b=await jsonBody(req);if(!plain(b))fail(400,"Pedido inválido");
+        function source(cardId,fileId,page){
+          if(page===null){const i=documentVisionInput(cardId,fileId);return {card:i.card,bytes:i.bytes,hash:createHash("sha256").update(i.bytes).digest("hex"),mime:i.card.data.captureDocument.mime};}
+          const i=documentPdfInput(cardId,fileId);return {...i,mime:"application/pdf"};
+        }
+        if(parts[2]==="preview"){
+          if(Object.keys(b).sort().join(",")!=="cardId,confirmed,fileId,language,page"||b.confirmed!==true||!OCR_LANGUAGES.includes(b.language)||!(b.page===null||Number.isSafeInteger(b.page)&&b.page>=1&&b.page<=100000))fail(400,"Confirme o idioma e a origem do OCR");
+          const input=source(b.cardId,b.fileId,b.page);
+          if(aiRunning||voice.isRunning())fail(409,"Já existe operação de processamento local");
+          aiRunning=true;const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const text=await documentOcrEngine.extract({bytes:input.bytes,mime:input.mime,page:b.page,language:b.language,signal:controller.signal});
+            if(controller.signal.aborted||res.destroyed)return;
+            if(source(b.cardId,b.fileId,b.page).hash!==input.hash)fail(409,"Original mudou");
+            if(typeof text!=="string"||!text.isWellFormed()||Buffer.byteLength(text)>128*1024)fail(503,"Resultado OCR inválido");
+            pruneOcrTickets();const ticket=randomUUID();
+            documentOcrTickets.set(ticket,{cardId:b.cardId,fileId:b.fileId,page:b.page,hash:input.hash,language:b.language,until:Date.now()+10*60000});
+            return json(res,{ticket,text,language:b.language,page:b.page});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
+        if(parts[2]==="save"){
+          if(Object.keys(b).sort().join(",")!=="confirmed,text,ticket"||b.confirmed!==true||typeof b.ticket!=="string"||typeof b.text!=="string"||!b.text.trim()||!b.text.isWellFormed()||Buffer.byteLength(b.text)>128*1024)fail(400,"Confirme o texto OCR revisado");
+          const t=documentOcrTickets.get(b.ticket);if(!t||t.until<=Date.now())fail(409,"Prévia vencida");
+          const input=source(t.cardId,t.fileId,t.page);if(input.hash!==t.hash)fail(409,"Original mudou");
+          const label=t.page===null?"Imagem":"Página "+t.page;
+          const r=s.transaction(()=>s.importConversation({title:(input.card.title+" · OCR "+label).slice(0,200),source:"OCR local · revisão do proprietário",text:"Original SHA-256: "+t.hash+"\n"+label+" · OCR Tesseract ("+t.language+", texto revisado, não verificado):\n"+b.text.trim()}));
+          documentOcrTickets.delete(b.ticket);return json(res,r,r.duplicate?200:201);
+        }
+        fail(404,"Operação OCR inválida");
       }
       if(kind==="document-pdf"){
         if(parts.length!==3||q.size)fail(405,"Operação PDF inválida");

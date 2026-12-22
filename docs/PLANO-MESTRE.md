@@ -292,3 +292,6 @@ Modelo multimodal Ollama local analisa exclusivamente a imagem original selecion
 
 ### Alpha 95 — Leitura local de PDFs
 Extração de texto por páginas, motor Poppler instalado, prévia e incorporação explícita por página ao arquivo pesquisável. Sem OCR ou envio externo. Ver DOCUMENT-PDF-001.md.
+
+### Alpha 96 — OCR local
+Reconhecimento de texto em imagens e páginas PDF por Tesseract e Poppler, motores opcionais instalados; revisão explícita e incorporação à memória com origem por página. Ver DOCUMENT-OCR-001.md.

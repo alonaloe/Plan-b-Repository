@@ -37,3 +37,60 @@ export function createPdfTextEngine({executable=process.env.PLAN_B_PDFTOTEXT||(p
  }
  return {status,extract};
 }
+
+function trustedExecutable(file,name){
+ if(typeof file!=="string"||!isAbsolute(file)||![name,name+".exe"].includes(basename(file).toLowerCase()))return false;
+ try{accessSync(file,constants.X_OK);return statSync(file).isFile();}catch{return false;}
+}
+function localProcess(executable,args,bytes,{limit,timeout,signal,label}){
+ if(signal?.aborted)return Promise.reject(Object.assign(Error("Operação cancelada"),{status:409}));
+ return new Promise((resolve,reject)=>{
+  const proc=spawn(executable,args,{windowsHide:true,stdio:["pipe","pipe","ignore"],shell:false,env:{...process.env,OMP_THREAD_LIMIT:"2"}});
+  let n=0,finished=false;const chunks=[];
+  const finish=(error,value)=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener("abort",abort);if(error){proc.kill();reject(error);}else resolve(value);};
+  const error=(status,message)=>Object.assign(Error(message),{status});
+  const abort=()=>finish(error(409,"Operação cancelada"));
+  const timer=setTimeout(()=>finish(error(503,label+": tempo limite excedido")),timeout);
+  signal?.addEventListener("abort",abort,{once:true});
+  proc.on("error",()=>finish(error(503,label+": motor não iniciou")));
+  proc.stdin.on("error",()=>{});
+  proc.stdout.on("data",chunk=>{n+=chunk.length;if(n>limit)finish(error(413,label+": resultado excede limite"));else if(!finished)chunks.push(chunk);});
+  proc.on("close",code=>code===0?finish(null,Buffer.concat(chunks)):finish(error(422,label+": não foi possível processar; verifique arquivo, página e idioma instalado")));
+  proc.stdin.end(bytes);
+ });
+}
+function dimensions(bytes){
+ if(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.toString("ascii",12,16)==="IHDR")return [bytes.readUInt32BE(16),bytes.readUInt32BE(20)];
+ if(bytes[0]===255&&bytes[1]===216){
+  let i=2;
+  while(i+4<=bytes.length){
+   if(bytes[i++]!==255)break;
+   while(bytes[i]===255)i++;
+   const marker=bytes[i++];if(marker===0xd9||marker===0xda)break;
+   if(marker===0x01||marker>=0xd0&&marker<=0xd7)continue;
+   if(i+2>bytes.length)break;const n=bytes.readUInt16BE(i);if(n<2||i+n>bytes.length)break;
+   if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)&&n>=8)return [bytes.readUInt16BE(i+5),bytes.readUInt16BE(i+3)];
+   i+=n;
+  }
+ }
+ fail(422,"Dimensões da imagem não reconhecidas");
+}
+export const OCR_LANGUAGES=["eng","por","por+eng"];
+export function createDocumentOcrEngine({tesseract=process.env.PLAN_B_TESSERACT||(process.platform==="linux"?"/usr/bin/tesseract":null),renderer=process.env.PLAN_B_PDFTOPPM||(process.platform==="linux"?"/usr/bin/pdftoppm":null)}={}){
+ function status(){return {available:trustedExecutable(tesseract,"tesseract"),pdfAvailable:trustedExecutable(tesseract,"tesseract")&&trustedExecutable(renderer,"pdftoppm"),languages:OCR_LANGUAGES};}
+ async function extract({bytes,mime,page,language,signal}){
+  if(!OCR_LANGUAGES.includes(language)||!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>5*1024*1024)fail(400,"Documento ou idioma inválido");
+  const st=status();if(!st.available)fail(503,"Configure PLAN_B_TESSERACT com caminho absoluto de tesseract.exe e reinicie.");
+  let png=bytes;
+  if(mime==="application/pdf"){
+   if(!Number.isSafeInteger(page)||page<1||page>100000)fail(400,"Selecione uma página");
+   if(!st.pdfAvailable)fail(503,"Configure PLAN_B_PDFTOPPM com caminho absoluto de pdftoppm.exe.");
+   png=await localProcess(renderer,["-f",String(page),"-l",String(page),"-singlefile","-scale-to","2200","-png","-"],bytes,{limit:8*1024*1024,timeout:30000,signal,label:"Renderização PDF"});
+   if(png.length<24||!png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))fail(422,"Página não foi renderizada");
+  }else if(!["image/png","image/jpeg"].includes(mime)||page!==null)fail(400,"Selecione imagem original ou página PDF");
+  const [width,height]=dimensions(png);if(!width||!height||width*height>40_000_000)fail(413,"Imagem inválida ou excede 40 megapixels");
+  const raw=await localProcess(tesseract,["stdin","stdout","-l",language,"--psm","3"],png,{limit:128*1024,timeout:45000,signal,label:"OCR"});
+  return raw.toString("utf8").replace(/\u0000/g,"").trim();
+ }
+ return {status,extract};
+}

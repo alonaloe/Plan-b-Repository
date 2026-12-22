@@ -256,3 +256,6 @@ Roteiro de doze testes de aceitação, observações automáticas separadas, mar
 
 ### Alpha 83 — Importação revisada de documentos e conversas
 TXT/MD em lote e exportação estruturada JSON, prévia sem escrita de duplicatas, seleção, digest e confirmação atômica. Sem IA ou publicação; indexação histórica exige autorização separada. Ver ARCHIVE-IMPORT-REVIEW-001.md.
+
+### Alpha 84 — Sequências locais do AutoControl
+Pré-validação integral, confirmação explícita de até dez ações de teclado, mesma janela alvo revalidada por ação, interrupção em erro ou cancelamento. Ver AUTO-SEQUENCE-001.md.

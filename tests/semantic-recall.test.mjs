@@ -2501,3 +2501,44 @@ test("AutoControl janela: PowerShell Windows analisa script e compila declaraç�
  const r=spawnSync(join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe"),["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(check,"utf16le").toString("base64")],{env:{...process.env,PB_TEST_SCRIPT:script,PB_TEST_PREFIX:prefix},encoding:"utf8",timeout:30000});
  assert.equal(r.status,0,r.stderr||String(r.error));
 });
+
+test("AutoControl elementos: descrição local validada, senha e campos editáveis omitidos, recibo único",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-window-elements-")),distDir=join(root,"dist");let run;const calls=[];
+ const target={pid:123,handle:"456",started:"638000000000000000"},bounds={x:1,y:2,width:20,height:10};
+ const sample={role:"Button",name:"Salvar fictício",enabled:true,password:false,depth:2,bounds};
+ const engine={available:true,inventory:async()=>[{...target,name:"Fictício",title:"Janela teste"}],elements:async(t,signal)=>{signal.throwIfAborted();calls.push(t);return {items:[{...sample,value:"nunca expor"},{...sample,role:"Edit",name:"valor privado"},{...sample,name:"segredo",password:true},{...sample,role:"Invalid"},{...sample,bounds:{...bounds,x:-1}}],scanned:6,truncated:true};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,windowCaptureEngine:engine});
+  const req=async(path,b,status=200,origin=run.url)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const api="/api/autocontrol/";assert.equal((await req(api+"screen-ocr-status")).windowElementsAvailable,true);
+  const list=await req(api+"window-list",{confirmed:true}),ticket=list.items[0].ticket;
+  await req(api+"window-elements",{ticket,confirmed:false},400);
+  await req(api+"window-elements",{ticket,confirmed:true},403,"https://external.invalid");
+  await req(api+"window-elements",{ticket,confirmed:true,target},400);
+  assert.equal(calls.length,0);
+  const result=await req(api+"window-elements",{ticket,confirmed:true});assert.deepEqual(calls,[target]);
+  assert.equal(result.items.length,2);assert.equal(result.items[0].name,"Salvar fictício");assert.equal(result.items[1].name,"");assert.equal(result.truncated,true);assert.equal(result.scanned,6);
+  assert.equal(JSON.stringify(result).includes("nunca expor"),false);assert.equal(JSON.stringify(result).includes("valor privado"),false);assert.equal(JSON.stringify(result).includes("segredo"),false);
+  await req(api+"window-elements",{ticket,confirmed:true},409);await req(api+"capture-window",{ticket,confirmed:true},409);
+  assert.equal((await req("/api/conversationArchives")).length,0);
+  const audit=await (await import("node:fs/promises")).readFile(join(root,"data","AutoControl","atividades.jsonl"),"utf8");assert.match(audit,/window_elements/);assert.doesNotMatch(audit,/Salvar fictício|valor privado|segredo/);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+test("AutoControl elementos: valida limites e identidade nativa",async()=>{
+ const {readWindowElements,validateWindowElements}=await import("../desktop/autocontrol.mjs");
+ await assert.rejects(()=>readWindowElements({pid:1,handle:"0",started:"1"}),/Janela inválida/);
+ if(process.platform!=="win32")await assert.rejects(()=>readWindowElements({pid:1,handle:"1",started:"1"}),/somente no Windows/);
+ assert.throws(()=>validateWindowElements({items:[],scanned:251,truncated:true}),/inválido/);
+ assert.throws(()=>validateWindowElements({items:Array(101).fill({}),scanned:101,truncated:true}),/inválido/);
+ assert.deepEqual(validateWindowElements({items:[],scanned:0,truncated:false}),{items:[],scanned:0,truncated:false});
+});
+test("AutoControl elementos: PowerShell Windows analisa script e carrega UI Automation sem consultar janelas",async t=>{
+ if(process.platform!=="win32"){t.skip("PowerShell Windows não disponível");return;}
+ const {readFile}=await import("node:fs/promises"),{spawnSync}=await import("node:child_process");
+ const source=await readFile(new URL("../desktop/autocontrol.mjs",import.meta.url),"utf8"),script=source.split("const windowElementsScript=String.raw`")[1].split("`;" )[0];
+ const prefix=script.split("[void][PBElements]::SetProcessDPIAware()")[0];assert.ok(prefix.includes("UIAutomationClient"));
+ const check="$ErrorActionPreference='Stop'; $tokens=$null;$errors=$null;[void][System.Management.Automation.Language.Parser]::ParseInput($env:PB_TEST_SCRIPT,[ref]$tokens,[ref]$errors);if($errors.Count){throw ($errors | Out-String)}; & ([ScriptBlock]::Create($env:PB_TEST_PREFIX)); if(-not ('PBElements' -as [type]) -or -not ('System.Windows.Automation.AutomationElement' -as [type])){throw 'type missing'}";
+ const r=spawnSync(join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe"),["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(check,"utf16le").toString("base64")],{env:{...process.env,PB_TEST_SCRIPT:script,PB_TEST_PREFIX:prefix},encoding:"utf8",timeout:30000});
+ assert.equal(r.status,0,r.stderr||String(r.error));
+});

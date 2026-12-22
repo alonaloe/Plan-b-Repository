@@ -71,7 +71,7 @@ export async function windowsInventory(kind,signal){
  }));
 }
 
-export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory}){
+export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory,elementReader=readWindowElements}){
  let root=null,controller=null,revision=0,stopped=false,controlEnabled=false;
  const id=randomUUID();
  const audit=async(operation,status,count)=>{
@@ -146,13 +146,14 @@ export function createAutoControl({auditDir,windowCapture=captureWindow,inventor
   },
   async capture(confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run("screen_capture",signal=>captureScreen(signal));},
   async captureWindow(target,confirmed,externalSignal){if(confirmed!==true||!validWindowTarget(target))throw Error("Janela e confirmação obrigatórias");return run("window_capture",signal=>windowCapture(target,externalSignal?AbortSignal.any([signal,externalSignal]):signal));},
+  async inspectWindow(target,confirmed,externalSignal){if(confirmed!==true||!validWindowTarget(target))throw Error("Janela e confirmação obrigatórias");return run("window_elements",signal=>elementReader(target,externalSignal?AbortSignal.any([signal,externalSignal]):signal));},
   async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="targets"?"targets":kind==="windows"?"windows":"processes",signal=>inventoryProvider(kind,signal));}
  };
 }
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture","window_elements"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -438,4 +439,114 @@ export async function captureWindow(target,signal){
  const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowScreenshotScript,"utf16le").toString("base64")],{windowsHide:true,timeout:20000,maxBuffer:25*1024*1024,signal,env:{...process.env,PLANB_WINDOW_CAPTURE:JSON.stringify(target)},encoding:"utf8"});
  signal?.throwIfAborted();
  return validateScreenCapture(JSON.parse(stdout.trim()));
+}
+
+// UI Automation Control View: descriptive snapshot only. Never read ValuePattern,
+// TextPattern, password subtree, clipboard, automation identifiers or invoke controls.
+const namedRoles=new Set(["Button","CheckBox","ComboBox","Hyperlink","ListItem","MenuItem","RadioButton","TabItem","TreeItem","Slider","Spinner","ToolBar","Group","Menu","MenuBar","Tab","List","Tree","DataItem","HeaderItem","SplitButton","ToggleButton"]);
+const unnamedRoles=new Set(["Edit","Document","Text","Pane","Custom","Table","DataGrid","Image","ProgressBar","ScrollBar","Separator","StatusBar","Header","TitleBar","Window"]);
+export function validateWindowElements(raw){
+ if(!raw||typeof raw!=="object"||!Array.isArray(raw.items)||raw.items.length>100||typeof raw.truncated!=="boolean"||!Number.isSafeInteger(raw.scanned)||raw.scanned<0||raw.scanned>250||raw.items.length>raw.scanned)throw Error("Inventário de elementos inválido");
+ const items=[];
+ for(const item of raw.items){
+  if(!item||typeof item!=="object"||item.password!==false||(!namedRoles.has(item.role)&&!unnamedRoles.has(item.role))||typeof item.name!=="string"||typeof item.enabled!=="boolean"||!Number.isSafeInteger(item.depth)||item.depth<1||item.depth>10)continue;
+  const b=item.bounds;
+  if(!b||![b.x,b.y,b.width,b.height].every(Number.isSafeInteger)||b.x<0||b.y<0||b.width<1||b.height<1||b.x+b.width>8192||b.y+b.height>8192)continue;
+  items.push({role:item.role,name:namedRoles.has(item.role)?safeText(item.name).slice(0,160):"",enabled:item.enabled,depth:item.depth,bounds:{x:b.x,y:b.y,width:b.width,height:b.height}});
+ }
+ return {items,scanned:raw.scanned,truncated:raw.truncated};
+}
+const windowElementsScript=String.raw`
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PBElements {
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+}
+'@
+[void][PBElements]::SetProcessDPIAware()
+$t=$env:PLANB_WINDOW_ELEMENTS | ConvertFrom-Json
+function Check-Target {
+ $p=Get-Process -Id ([int]$t.pid) -ErrorAction Stop
+ $h=[IntPtr]::new([long]$t.handle)
+ if($p.StartTime.ToUniversalTime().Ticks.ToString() -ne [string]$t.started -or $p.MainWindowHandle -ne $h -or -not [PBElements]::IsWindow($h) -or -not [PBElements]::IsWindowVisible($h) -or [PBElements]::IsIconic($h)){throw 'Selected window unavailable'}
+ [uint32]$owner=0
+ [void][PBElements]::GetWindowThreadProcessId($h,[ref]$owner)
+ if($owner -ne [uint32]$t.pid -or [PBElements]::GetForegroundWindow() -ne $h){throw 'Selected window not foreground'}
+ return $h
+}
+for($i=0;$i -lt 30;$i++){if(([PBElements]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'};Start-Sleep -Milliseconds 100}
+if(([PBElements]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+$h=Check-Target
+$root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+if($null -eq $root -or $root.Current.ProcessId -ne [int]$t.pid -or $root.Current.IsPassword){throw 'UI Automation root unavailable'}
+$rb=$root.Current.BoundingRectangle
+if($rb.IsEmpty -or $rb.Width -le 0 -or $rb.Height -le 0 -or $rb.Width -gt 8192 -or $rb.Height -gt 8192){throw 'Invalid window bounds'}
+$walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+$named=@('Button','CheckBox','ComboBox','Hyperlink','ListItem','MenuItem','RadioButton','TabItem','TreeItem','Slider','Spinner','ToolBar','Group','Menu','MenuBar','Tab','List','Tree','DataItem','HeaderItem','SplitButton','ToggleButton')
+$unnamed=@('Edit','Document','Text','Pane','Custom','Table','DataGrid','Image','ProgressBar','ScrollBar','Separator','StatusBar','Header','TitleBar','Window')
+$q=New-Object System.Collections.Queue
+$items=New-Object System.Collections.ArrayList
+$scanned=0;$queued=0;$truncated=$false
+function Add-Children($parent,$depth) {
+ try {
+   $child=$walker.GetFirstChild($parent)
+   while($null -ne $child){
+     if($script:queued -ge 250){$script:truncated=$true;break}
+     $q.Enqueue(@{node=$child;depth=$depth});$script:queued++
+     $child=$walker.GetNextSibling($child)
+   }
+ } catch {$script:truncated=$true}
+}
+Add-Children $root 1
+while($q.Count -gt 0 -and $items.Count -lt 100){
+ if(([PBElements]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+ if([PBElements]::GetForegroundWindow() -ne $h){throw 'Selected window lost focus'}
+ $entry=$q.Dequeue();$node=$entry.node;$depth=[int]$entry.depth;$scanned++
+ try{
+   # Do not expand password nodes; if this property fails, skip the node and subtree.
+   if($node.Current.IsPassword){continue}
+   $role=$node.Current.ControlType.ProgrammaticName -replace '^ControlType\.',''
+   $offscreen=$node.Current.IsOffscreen
+   if(-not $offscreen -and (($named -contains $role) -or ($unnamed -contains $role))){
+     $rect=$node.Current.BoundingRectangle
+     if(-not $rect.IsEmpty){
+       $left=[Math]::Max($rb.Left,$rect.Left);$top=[Math]::Max($rb.Top,$rect.Top)
+       $right=[Math]::Min($rb.Right,$rect.Right);$bottom=[Math]::Min($rb.Bottom,$rect.Bottom)
+       if($right -gt $left -and $bottom -gt $top){
+         $x=[int][Math]::Floor($left-$rb.Left);$y=[int][Math]::Floor($top-$rb.Top)
+         $w=[int][Math]::Ceiling($right-$rb.Left)-$x;$hh=[int][Math]::Ceiling($bottom-$rb.Top)-$y
+         $name=''
+         if($named -contains $role){$name=[string]$node.Current.Name;if($name.Length -gt 160){$name=$name.Substring(0,160)}}
+         [void]$items.Add(@{role=$role;name=$name;enabled=[bool]$node.Current.IsEnabled;password=$false;depth=$depth;bounds=@{x=$x;y=$y;width=$w;height=$hh}})
+       }
+     }
+   }
+   if($depth -lt 10){Add-Children $node ($depth+1)}else{$truncated=$true}
+ }catch{$truncated=$true}
+}
+if($q.Count -gt 0){$truncated=$true}
+[void](Check-Target)
+$after=$root.Current.BoundingRectangle
+if($after -ne $rb){throw 'Window bounds changed'}
+@{items=@($items.ToArray());scanned=$scanned;truncated=$truncated}|ConvertTo-Json -Compress -Depth 5
+`;
+export async function readWindowElements(target,signal){
+ if(!validWindowTarget(target))throw Error("Janela inválida");
+ if(process.platform!=="win32")throw Error("Elementos disponíveis somente no Windows");
+ signal?.throwIfAborted();
+ const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowElementsScript,"utf16le").toString("base64")],{windowsHide:true,timeout:25000,maxBuffer:256*1024,signal,env:{...process.env,PLANB_WINDOW_ELEMENTS:JSON.stringify(target)},encoding:"utf8"});
+ signal?.throwIfAborted();
+ return JSON.parse(stdout.trim());
 }

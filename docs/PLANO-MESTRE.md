@@ -220,3 +220,6 @@ Consulta somente local e paginada, por modelo e fonte, distingue registros pesqu
 
 ### Alpha 71 — Descoberta do próximo lote histórico
 A Central encontra a primeira faixa pendente entre até 50 fontes, em ordem de recência, com cursor de continuação, previsão de vetores novos/reutilizáveis e aviso de capacidade do cache. Não cria nem executa filas sem confirmação. Ver HISTORY-INDEX-DISCOVERY-002.md.
+
+### Alpha 72 — Indexação contínua local
+O servidor autorizado na sessão local procura e processa lotes sucessivos de consultas arquivadas, com pressão de recursos, prioridade de voz, pausa, espera de novas fontes e proteção transacional contra expulsão de vetores. Fila em curso preservada ao pausar/reiniciar; autorização não persistida. Ver HISTORY-INDEX-CONTINUOUS-001.md.

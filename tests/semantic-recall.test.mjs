@@ -1639,3 +1639,62 @@ test("Descoberta do próximo lote histórico: recentes primeiro, continuação l
   const none=await req(next,{...query,before:bounded.nextBefore});assert.equal(none.candidate,null);assert.equal(none.nextBefore,null);assert.equal(calls,51);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Indexação contínua: pressão, várias fontes, novas consultas, pausa e reinício sem consentimento",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-continuous-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=0,pressure=["cpu"],digest="a".repeat(64),hold=false;
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs,signal)=>{
+  calls+=inputs.length;if(hold)await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener("abort",()=>reject(signal.reason),{once:true});});return inputs.map(()=>[1,0]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama,historyIndexIntervalMs:15,historyContinuousRescanMs:60,historyIndexPressure:()=>pressure});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/history-index-continuous",queue="/api/history-index-queue",cache="/api/semantic-cache";
+  const add=title=>req(ar,{title,source:"Núcleo local · busca semântica",text:title},201);
+  const body={model:"embed:local",confirmed:true,localOnlyConfirmed:true};
+  const status=()=>req(prefix+"/status",{});
+  const wait=async(pred)=>{for(let i=0;i<250;i++){const s=await status();if(pred(s))return s;await new Promise(r=>setTimeout(r,10));}assert.fail("Estado contínuo não atingido");};
+  await add("Primeira consulta");await add("Segunda consulta");
+  await req(prefix+"/start",{...body,confirmed:false},400);
+  await req(prefix+"/start",body);await wait(s=>s.deferred?.includes("recursos"));assert.equal(calls,0);
+  await req(prefix+"/start",body,409);
+  await req(queue+"/clear",{confirmed:true},409);
+  pressure=[];const done=await wait(s=>s.completed===2&&s.deferred?.includes("Nenhuma pendência"));assert.equal(done.computed,2);assert.equal(calls,2);assert.equal((await req(cache)).count,2);assert.equal((await req("/api/desktop-work")).historyIndex,null);
+  await add("Nova consulta após espera");await wait(s=>s.completed===3);assert.equal(calls,3);
+  hold=true;await add("Consulta a pausar");await wait(s=>s.active&&calls===4);
+  await req(prefix+"/pause",{confirmed:true});for(let i=0;i<100&&(await req("/api/desktop-work")).historyIndexActive;i++)await new Promise(r=>setTimeout(r,10));
+  const work=await req("/api/desktop-work");assert.equal(work.historyContinuous.enabled,false);assert.ok(work.historyIndex.pending);assert.equal((await req(cache)).count,3);
+  await run.close();run=await start();hold=false;calls=0;await new Promise(r=>setTimeout(r,100));assert.equal(await status(),null);assert.equal(calls,0);
+  await req(prefix+"/start",body,409);
+  const saved=(await req("/api/desktop-work")).historyIndex;await req(queue+"/clear",{id:saved.id,revision:saved.revision,confirmed:true});
+  await req(prefix+"/start",body);await wait(s=>s.completed===1);assert.equal(calls,1);
+  digest="b".repeat(64);await wait(s=>!s.enabled&&s.deferred?.includes("Modelo")||!s.enabled&&s.deferred?.includes("modelo"));assert.equal((await req(cache)).count,4);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Indexação contínua não expulsa vetores antigos quando cache fica sem espaço",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-continuous-full-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=0;
+ const ollama={embeddingIdentity:async()=>"a".repeat(64),embed:async(model,inputs)=>{calls+=inputs.length;return inputs.map(()=>[1,0]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama,historyIndexIntervalMs:15,historyIndexPressure:()=>[]});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const a=await req("/api/conversationArchives",{title:"Pendente",source:"Núcleo local · busca semântica",text:"Texto fictício"},201);
+  await run.close();const {DatabaseSync}=await import("node:sqlite"),db=new DatabaseSync(join(dataDir,"plan-b.sqlite"));
+  const {createSemanticCache}=await import("../desktop/personal-recall.mjs"),cache=createSemanticCache(db);
+  cache.write(Array.from({length:4096},(_,i)=>({key:"test-"+i,recordId:a.id,fileId:null,vector:[1,0]})));
+  assert.throws(()=>cache.write([{key:"não-inserir",recordId:a.id,fileId:null,vector:[1,0]}],{noEvict:true}),/Cache sem espaço/);
+  assert.equal(cache.status().count,4096);assert.ok(cache.read("test-0"));assert.equal(cache.read("não-inserir"),null);db.close();run=await start();
+  const prefix="/api/history-index-continuous";await req(prefix+"/start",{model:"embed:local",confirmed:true,localOnlyConfirmed:true});
+  let status;for(let i=0;i<100;i++){status=await req(prefix+"/status",{});if(!status.enabled)break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(status.enabled,false);assert.match(status.deferred,/Cache próximo do limite/);assert.equal(calls,0);assert.equal((await req("/api/semantic-cache")).count,4096);assert.equal((await req("/api/desktop-work")).historyIndex,null);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

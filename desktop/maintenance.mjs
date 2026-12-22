@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, cpSync, readdirSync, lstatSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, cpSync, readdirSync, lstatSync, openSync, readSync, closeSync, writeSync, fstatSync, fsyncSync, linkSync } from "node:fs";
 import { resolve, join, dirname, sep } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes, scryptSync, createCipheriv, createDecipheriv } from "node:crypto";
 import { acquireDataLock } from "./lock.mjs";
 import {isMainThread,parentPort,workerData} from "node:worker_threads";
 
@@ -15,7 +15,7 @@ const stamp=()=>new Date().toISOString().replace(/[:.]/g,"-")+"-"+randomUUID().s
 const dataFile=root=>join(root,"Dados","plan-b.sqlite");
 const regular=p=>{const st=lstatSync(p);return st.isFile()&&!st.isSymbolicLink();};
 const validId=id=>typeof id==="string"&&/^[0-9a-f]{20,64}$/.test(id);
-const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
+const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
 
 function inspectDb(file){
   if(!regular(file))throw Error("Banco não é um arquivo regular");
@@ -154,6 +154,89 @@ export function restoreBackup(root,folder){
   });
 }
 
+// Full database envelope v1: authenticated fixed header, salt, IV, size, ciphertext, tag.
+// No extra plaintext snapshot is created. The caller must close Plan-B first.
+const SEALED_MAGIC=Buffer.from("PBDBENC1"), SEALED_HEADER=44, SEALED_MAX=32*1024**3;
+function backupKey(pass,salt){
+  if(typeof pass!=="string"||pass.length<12||Buffer.byteLength(pass)>1024)throw Error("Senha deve ter pelo menos 12 caracteres e até 1024 bytes");
+  return scryptSync(pass,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+}
+function readExactly(fd,buffer,position){
+  for(let offset=0;offset<buffer.length;){const n=readSync(fd,buffer,offset,buffer.length-offset,position+offset);if(!n)throw Error("Arquivo protegido incompleto");offset+=n;}
+}
+function writeAll(fd,b){for(let offset=0;offset<b.length;){const n=writeSync(fd,b,offset,b.length-offset);if(!n)throw Error("Falha de escrita");offset+=n;}}
+function checkpoint(file){
+  if(!regular(file))throw Error("Banco inválido");
+  const db=new DatabaseSync(file);
+  try{
+    if(db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy)throw Error("Banco ocupado");
+    if(db.prepare("PRAGMA journal_mode=DELETE").get()?.journal_mode!=="delete")throw Error("Não foi possível encerrar WAL");
+  }finally{db.close();}
+  for(const suffix of ["-wal","-shm","-journal"])if(existsSync(file+suffix))throw Error("Banco ainda possui arquivos ativos");
+}
+export function createEncryptedBackup(root,pass){
+  return locked(root,"backup protegido",()=>{
+    const file=dataFile(root);if(!existsSync(file))throw Error("Abra Plan-B primeiro");
+    const header=Buffer.alloc(SEALED_HEADER);SEALED_MAGIC.copy(header);randomBytes(16).copy(header,8);randomBytes(12).copy(header,24);
+    const key=backupKey(pass,header.subarray(8,24));
+    let source,target,created=false,output;
+    try{
+      checkpoint(file);const info=inspectDb(file);
+      source=openSync(file,"r");const {size}=fstatSync(source);
+      if(size<=0||size>SEALED_MAX)throw Error("Banco excede limite protegido de 32 GiB");
+      header.writeBigUInt64BE(BigInt(size),36);
+      const dir=join(root,"Backups");mkdirSync(dir,{recursive:true});if(lstatSync(dir).isSymbolicLink())throw Error("Pasta de backup simbólica");
+      output=join(dir,stamp()+".pbbackup");target=openSync(output,"wx",0o600);created=true;
+      const cipher=createCipheriv("aes-256-gcm",key,header.subarray(24,36));cipher.setAAD(header);
+      writeAll(target,header);
+      const buffer=Buffer.alloc(1024*1024);
+      for(let pos=0;pos<size;){const n=Math.min(buffer.length,size-pos),chunk=buffer.subarray(0,n);readExactly(source,chunk,pos);writeAll(target,cipher.update(chunk));pos+=n;}
+      if(fstatSync(source).size!==size)throw Error("Banco mudou durante backup");
+      writeAll(target,cipher.final());writeAll(target,cipher.getAuthTag());fsyncSync(target);closeSync(target);target=undefined;
+      verifyEncryptedBackup(output,pass);return {file:output,bytes:size,inventory:info.inventory};
+    }catch(e){if(target!==undefined){closeSync(target);target=undefined;}if(created)rmSync(output,{force:true});throw e;}
+    finally{if(source!==undefined)closeSync(source);key.fill(0);}
+  });
+}
+function decryptEncrypted(file,pass,target){
+  if(!regular(file))throw Error("Arquivo protegido inválido");
+  const fd=openSync(file,"r");let key;
+  try{
+    const header=Buffer.alloc(SEALED_HEADER);readExactly(fd,header,0);
+    if(!header.subarray(0,8).equals(SEALED_MAGIC))throw Error("Formato de backup protegido inválido");
+    const size=Number(header.readBigUInt64BE(36));
+    if(!Number.isSafeInteger(size)||size<=0||size>SEALED_MAX||fstatSync(fd).size!==SEALED_HEADER+size+16)throw Error("Tamanho de backup protegido inválido");
+    key=backupKey(pass,header.subarray(8,24));
+    const decipher=createDecipheriv("aes-256-gcm",key,header.subarray(24,36));decipher.setAAD(header);
+    const tag=Buffer.alloc(16);readExactly(fd,tag,SEALED_HEADER+size);decipher.setAuthTag(tag);
+    const buffer=Buffer.alloc(1024*1024);
+    for(let pos=0;pos<size;){const n=Math.min(buffer.length,size-pos),chunk=buffer.subarray(0,n);readExactly(fd,chunk,SEALED_HEADER+pos);const raw=decipher.update(chunk);if(target!==undefined)writeAll(target,raw);raw.fill(0);pos+=n;}
+    let final;try{final=decipher.final();}catch{throw Error("Senha incorreta ou backup protegido alterado");}
+    if(target!==undefined)writeAll(target,final);final.fill(0);
+    return {valid:true,format:1,bytes:size};
+  }finally{key?.fill(0);closeSync(fd);}
+}
+export const verifyEncryptedBackup=(file,pass)=>decryptEncrypted(file,pass);
+export function restoreEncryptedBackup(root,source,pass){
+  return locked(root,"restauração protegida",()=>{
+    const file=dataFile(root),dir=dirname(file);
+    if(lstatSync(dir).isSymbolicLink())throw Error("Pasta Dados simbólica");
+    // First release never replaces an existing database, even of the same instance.
+    for(const suffix of ["","-wal","-shm","-journal"]) {
+      try{lstatSync(file+suffix);throw Error("Restaure somente numa instalação nova, sem banco existente");}catch(e){if(e.code!=="ENOENT")throw e;}
+    }
+    verifyEncryptedBackup(source,pass); // authenticate before writing plaintext
+    const staged=file+".restore-"+randomUUID();let fd,created=false;
+    try{
+      fd=openSync(staged,"wx",0o600);created=true;decryptEncrypted(source,pass,fd);fsyncSync(fd);closeSync(fd);fd=undefined;
+      const info=inspectDb(staged);
+      // Exclusive publication, never overwrite an unexpectedly appearing file.
+      // NTFS and typical Linux filesystems support same-directory hardlinks.
+      linkSync(staged,file);return {restored:info};
+    }finally{if(fd!==undefined)closeSync(fd);if(created)rmSync(staged,{force:true});}
+  });
+}
+
 function walk(dir,prefix=""){
   if(lstatSync(dir).isSymbolicLink())throw Error("Diretório simbólico não permitido");
   const out=[];
@@ -169,11 +252,11 @@ function walk(dir,prefix=""){
 export function makeManifest(root){
   const agentFiles=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agentFiles.length===1)throw Error("Pacote AutoControl incompleto");
-  const files=[...walk(join(root,"dist"),"dist/"),"desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs",...agentFiles,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs","desktop/maintenance.mjs"].filter(p=>existsSync(join(root,p)))].sort();
+  const files=[...walk(join(root,"dist"),"dist/"),"desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs",...agentFiles,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs","desktop/maintenance.mjs","desktop/document-text.mjs"].filter(p=>existsSync(join(root,p)))].sort();
   if(files.some(p=>!allowedPath(p)))throw Error("Nome de arquivo inválido no pacote");
   const entries=Object.fromEntries(files.map(p=>[p,sha(join(root,p))]));
   const id=createHash("sha256").update(JSON.stringify(entries)).digest("hex");
-  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.98",files:entries};
+  const manifest={format:1,schema:1,id,version:"2.1-desktop-alpha.99",files:entries};
   writeFileSync(join(root,"package-manifest.json"),JSON.stringify(manifest,null,2));return manifest;
 }
 export function verifyPackage(root){
@@ -182,7 +265,7 @@ export function verifyPackage(root){
   if(m.format!==1||m.schema!==1||!validId(m.id)||typeof m.version!=="string"||!m.files||Array.isArray(m.files))throw Error("Pacote incompatível");
   const list=Object.keys(m.files).sort();
   const required=["dist/index.html","desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs"];
-  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");
+  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");
   if(list.length>5000||!required.every(p=>list.includes(p))||list.some(p=>!allowedPath(p)||!(/^[0-9a-f]{64}$/.test(m.files[p]))))throw Error("Manifesto inválido");
   const agents=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agents.length===1)throw Error("Pacote AutoControl incompleto");

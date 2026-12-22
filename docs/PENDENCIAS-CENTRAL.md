@@ -47,3 +47,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 97: preparação das pastas e descoberta automática de motores de documentos, sem download ou comprovação da autenticidade do binário. Pendente teste físico com motores Windows instalados e idiomas.
 
 - Alpha 98: localização do original de arquivos PDF/OCR confirmados; vínculos de proveniência no backup SQLite, pendente exportação portátil completa, OCR em lote, homologação física.
+
+- Alpha 99: backup integral SQLite autenticado com anexos, verificação sem texto claro em disco e restauração somente em instalação nova. Pendente proteção do banco ativo, arquivos externos, testes físicos e atualização segura do Launcher antigo. Motor documental agora incluído no manifesto.

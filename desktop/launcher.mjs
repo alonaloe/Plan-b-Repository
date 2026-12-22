@@ -4,9 +4,10 @@ import { fileURLToPath } from "node:url";
 import { existsSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { stdin, stdout } from "node:process";
 import {supervise,startupShortcut} from "./supervisor.mjs";
-import { activeVersion, createBackup, verifyBackup, restoreBackup, installUpdate, rollbackVersion } from "./maintenance.mjs";
+import { activeVersion, createBackup, verifyBackup, restoreBackup, createEncryptedBackup, verifyEncryptedBackup, restoreEncryptedBackup, installUpdate, rollbackVersion } from "./maintenance.mjs";
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const dataDir=join(root,"Dados");
@@ -49,10 +50,17 @@ function documentSetup(prepare=false){
 }
 const clean=s=>s.trim().replace(/^"(.*)"$/,"$1");
 async function menu(){
-  const rl=createInterface({input:stdin,output:stdout});
+  let muted=false;
+  const output=new Writable({write(chunk,encoding,callback){if(!muted)stdout.write(chunk,encoding);callback();}});
+  const rl=createInterface({input:stdin,output,terminal:!!(stdin.isTTY&&stdout.isTTY)});
+  async function secret(prompt){
+    if(!stdin.isTTY||!stdout.isTTY)throw Error("Use um console interativo para digitar a senha sem exibição");
+    stdout.write(prompt);muted=true;
+    try{return await rl.question("");}finally{muted=false;stdout.write("\n");}
+  }
   try{
     for(;;){
-      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n13. Verificar backup sem restaurar\n14. Preparar motores de documentos\n0. Sair");
+      console.log("\n=== PLAN-B | CENTRO DE COMANDO ===\n1. Abrir Plan-B\n2. Diagnóstico\n3. Versão e backups\n4. Criar backup\n5. Restaurar backup\n6. Instalar atualização de pasta extraída\n7. Voltar à versão anterior (sem restaurar dados)\n8. AutoControl AI (controle local opcional)\n9. Manter servidor local aberto (sem navegador)\n10. Preparar IA e voz\n11. Servidor supervisionado (recuperação limitada)\n12. Inicialização no Windows\n13. Verificar backup sem restaurar\n14. Preparar motores de documentos\n15. Criar backup integral protegido\n16. Verificar backup protegido\n17. Restaurar backup protegido (instalação nova)\n0. Sair");
       const choice=(await rl.question("Escolha: ")).trim();
       try{
         if(choice==="0")return;
@@ -86,6 +94,19 @@ async function menu(){
         }
         else if(choice==="13"){const folder=clean(await rl.question("Caminho da pasta do backup: "));if(folder)console.log(verifyBackup(folder));else console.log("Cancelado.");}
         else if(choice==="14"){documentSetup(true);}
+        else if(choice==="15"){
+          console.log("Feche o servidor. Todos os dados SQLite, incluindo anexos, serão protegidos. Guarde a senha separadamente; não há recuperação de senha.");
+          const pass=await secret("Senha do backup (mín. 12 caracteres): ");
+          if(pass!==await secret("Repita a senha: "))throw Error("Senhas diferentes");
+          console.log("Backup protegido validado:",createEncryptedBackup(root,pass));
+        }else if(choice==="16"){
+          const file=clean(await rl.question("Caminho do arquivo .pbbackup: "));
+          if(file)console.log(verifyEncryptedBackup(file,await secret("Senha: ")));
+        }else if(choice==="17"){
+          const file=clean(await rl.question("Caminho do arquivo .pbbackup: "));
+          if(file&&(await rl.question("Somente nesta instalação nova, sem banco. Digite RESTAURAR: "))==="RESTAURAR")console.log(restoreEncryptedBackup(root,file,await secret("Senha: ")));
+          else console.log("Cancelado.");
+        }
         else console.log("Escolha inválida.");
       }catch(e){console.error("Falha:",e.message);rl.resume();}
     }

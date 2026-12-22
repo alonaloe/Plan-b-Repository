@@ -278,3 +278,20 @@ Alpha 96: OCR local de PNG/JPEG e uma página PDF por vez. Configure PLAN_B_TESS
 Alpha 97: Launcher opção 14 — Preparar motores de documentos. Cria Dados/Documentos/Poppler/bin e Dados/Documentos/Tesseract; coloque motores completos confiáveis com DLLs/dados de idioma. Descoberta automática de executáveis nestas pastas e Tesseract padrão instalado. Não baixa binários. Reinicie.
 
 Alpha 98: arquivos provenientes de PDF/OCR guardam vínculo verificado ao original. Abra o arquivo na memória para baixar o documento e identificar página; se o original foi removido, o texto permanece. Vínculos locais no SQLite, não transportados pelo JSON portátil.
+
+ALPHA 99 — BACKUP INTEGRAL PROTEGIDO
+Feche todos os servidores e launchers que usam os dados. No Launcher.cmd:
+15 - Cria arquivo Backups/*.pbbackup com todo o banco SQLite (anexos inclusos).
+16 - Verifica senha e integridade sem restaurar nem gravar texto claro.
+17 - Restaura somente nesta instalação nova, antes de abrir o Plan-B.
+Use senha forte e guarde separadamente. Não há recuperação de senha.
+Não há proteção automática do banco ativo ou backups antigos. Arquivos
+externos, binários/modelos, configuração fora do SQLite e filas do telefone
+não fazem parte deste backup. Não copie dados reais para GitHub/Netlify.
+A restauração precisa de NTFS (ou filesystem com hardlinks) e espaço livre;
+usa arquivo temporário local em Dados, removido em sucesso/falha normal.
+Em interrupção brusca, examine Dados/plan-b.sqlite.restore-* antes de apagar.
+Para migrar da Alpha 98 ou anterior, extraia Alpha 99 em pasta nova e
+restaure um backup SQLite verificado anterior (opção 5) antes de abrir.
+O Launcher antigo não reconhece o novo manifesto; não sobrescreva sua
+instalação. A partir da Alpha 99 o motor de documentos entra no manifesto.

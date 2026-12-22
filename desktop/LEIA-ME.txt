@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 86 (GEO-VEH-PLAN-001)
+PLAN-B DESKTOP 2.1 — ALPHA 87 (CALENDAR-FILE-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -254,3 +254,5 @@ Alpha 84: AutoControl, menu de controle, selecione janela alvo e escolha 10. Pre
 Alpha 85: Central, Mamon — consolidação por moeda. Escolha o período, consulte saldos registrados separados dos extratos do período e exporte JSON privado. Não soma moedas ou dados manuais aos extratos.
 
 Alpha 86: Central, Mapa — planejamento local de paradas e Veículos — comparação de registros. Escolha locais com coordenadas e ordem/retorno; a distância é geodésica, não rodoviária. Compare veículos/anúncios, odômetro e valores registrados, custos associados separados por moeda e categoria.
+
+Alpha 87: Central, Agenda — importar arquivo ICS offline. Selecione mapa, arquivo de até 2 MiB e eventos novos. Horários UTC e dia inteiro com fim explícito; recorrências, fuso não resolvido e eventos inválidos são omitidos. Não altera a agenda externa.

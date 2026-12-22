@@ -2057,3 +2057,22 @@ test("Planejamento de locais e veículos offline: ordem, distâncias, moedas, au
   await req("/api/vehicle-compare",{ids:[s.id,w.id]},400);assert.equal((await req("/api/vehicleRecords")).length,4);assert.equal((await req("/api/geoPlaces")).length,4);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Agenda ICS offline: UTC/dia inteiro, recorrência e fuso ignorados, prévia e conflito",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-calendar-file-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const spaceId=(await req("/api/spaces"))[0].id;
+  const event=(uid,start,end,suffix="")=>["BEGIN:VEVENT","UID:"+uid,start,end,"SUMMARY:Evento "+uid,suffix,"END:VEVENT"].filter(Boolean).join("\n");
+  const raw=["BEGIN:VCALENDAR","VERSION:2.0",event("a","DTSTART:20260101T100000Z","DTEND:20260101T110000Z"),event("b","DTSTART;VALUE=DATE:20260102","DTEND;VALUE=DATE:20260103"),event("c","DTSTART;TZID=America/New_York:20260102T100000","DTEND;TZID=America/New_York:20260102T110000"),event("d","DTSTART:20260101T100000Z","DTEND:20260101T110000Z","RRULE:FREQ=DAILY"),"END:VCALENDAR"].join("\n");
+  const prev=await req("/api/calendar-file/preview",{raw,spaceId});assert.equal(prev.total,4);assert.equal(prev.unsupported,2);assert.equal(prev.items.length,2);assert.equal((await req("/api/cards")).length,0);
+  const body={raw,spaceId,digest:prev.digest,selected:prev.items.map(e=>e.key),confirmed:true};
+  await req("/api/calendar-file/import",{...body,confirmed:false},400);assert.equal((await req("/api/calendar-file/import",body,201)).created,2);
+  const cards=await req("/api/cards");assert.equal(cards.find(x=>x.title==="Evento a").dueAt,"2026-01-01T10:00:00.000Z");assert.equal(cards.find(x=>x.title==="Evento b").dueAt,null);
+  await req("/api/calendar-file/import",body,409);const again=await req("/api/calendar-file/preview",{raw,spaceId});assert.ok(again.items.every(e=>e.state==="existing"));
+  const changed=await req("/api/calendar-file/preview",{raw:raw.replace("Evento a","Alterado"),spaceId});assert.equal(changed.items[0].state,"conflict");
+  const repeated=await req("/api/calendar-file/preview",{raw:raw.replace("END:VCALENDAR",event("a","DTSTART:20260101T100000Z","DTEND:20260101T110000Z")+"\nEND:VCALENDAR"),spaceId});assert.equal(repeated.items.filter(e=>e.state==="repeated").length,2);
+  await req("/api/calendar-file/preview",{raw:"malformed",spaceId},400);assert.equal((await req("/api/cards")).length,2);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

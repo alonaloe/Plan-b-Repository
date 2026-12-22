@@ -81,6 +81,7 @@ export default function CentralWork(){
     <PhysicalAcceptance/>
     <MamonPeriodReport/>
     <LocalTravelPlanning/>
+    <CalendarFileImport/>
     <LocalVehicleCompare/>
     <div style={{display:"grid",gap:6}}>
      <strong>Transcrição de áudio local</strong>
@@ -171,6 +172,32 @@ function LocalVehicleCompare(){
   {items.filter(r=>["veiculo","anuncio"].includes(r.kind)).map(r=><label style={{display:"block"}} key={r.id}><input type="checkbox" disabled={busy||!ids.includes(r.id)&&ids.length>=10} checked={ids.includes(r.id)} onChange={e=>change(e.target.checked?[...ids,r.id]:ids.filter(id=>id!==r.id))}/> {r.title} · {r.kind} · {r.status}</label>)}
   <button className="btn" disabled={busy||ids.length<2} onClick={()=>void run({ids})}>Comparar selecionados</button>
   {error&&<p role="alert">{error}</p>}{result?.items.map(r=><article className="panel" style={{padding:8}} key={r.id}><strong>{r.title}</strong><p>{r.make} {r.model} {r.year??""} · {r.status}</p><p>Valor registrado: {r.amountCents===null?"não informado":money(r.amountCents,r.currency)}{r.date?" · "+r.date:""}</p><p>Odômetro: {r.odometerKm===null?"não informado":r.originalOdometer+" "+r.originalUnit+" (≈ "+r.odometerKm+" km)"}</p><p className="small muted">{r.relatedCount} registros associados não arquivados</p>{r.knownCosts.map((c,i)=><p className="small" key={i}>{c.kind} · {c.status} · {c.count} registro(s) · {money(c.amountCents,c.currency)}</p>)}</article>)}
+ </details>;
+}
+type CalendarPreview={digest:string;total:number;skipped:number;unsupported:number;items:{key:string;title:string;start:string;end:string;allDay:boolean;location:string;state:string}[]};
+function CalendarFileImport(){
+ const [spaces,setSpaces]=useState<{id:number;name:string}[]>([]),[spaceId,setSpaceId]=useState(0),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState<CalendarPreview|null>(null),[selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
+ const op=useRef<AbortController|null>(null),raw=useRef("");useEffect(()=>()=>{op.current?.abort();raw.current="";},[]);
+ function clear(){setPreview(null);setSelected([]);raw.current="";}
+ async function run(action:"spaces"|"preview"|"import"){
+  if(op.current)return;if(action==="import"&&!window.confirm("Criar "+selected.length+" evento(s) locais? Não altera a agenda externa."))return;
+  const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{
+   if(action==="spaces"){const r=await localRequest<{id:number;name:string}[]>("/api/spaces",c.signal);if(!c.signal.aborted){setSpaces(r);setSpaceId(r[0]?.id??0);clear();}}
+   else if(action==="preview"){if(!file||file.size>2*1024*1024||!spaceId)throw Error("Escolha mapa e arquivo ICS de até 2 MiB");const text=await file.text();if(c.signal.aborted)return;const p=await localRequest<CalendarPreview>("/api/calendar-file/preview",c.signal,{raw:text,spaceId});if(!c.signal.aborted){raw.current=text;setPreview(p);setSelected(p.items.filter(e=>e.state==="new").map(e=>e.key));}}
+   else{const r=await localRequest<{created:number}>("/api/calendar-file/import",c.signal,{raw:raw.current,spaceId,digest:preview?.digest,selected,confirmed:true});if(!c.signal.aborted){clear();setNotice(r.created+" eventos locais criados. Nenhuma agenda externa foi alterada.");}}
+  }catch(e){if(!c.signal.aborted){clear();setError(e instanceof Error?e.message:"Importação indisponível");}}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ return <details className="panel" style={{padding:8}}><summary>Agenda — importar arquivo ICS offline</summary>
+  <p className="small muted">Eventos de dia inteiro ou horários UTC explícitos com início e fim. Recorrências, horários com fuso local não resolvido e eventos ambíguos são ignorados, sem alteração da origem.</p>
+  <button className="btn" disabled={busy} onClick={()=>void run("spaces")}>Carregar mapas</button>
+  <label>Mapa de destino<select className="input" disabled={busy} value={spaceId} onChange={e=>{setSpaceId(Number(e.target.value));clear();}}><option value={0}>Escolha</option>{spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+  <input type="file" accept=".ics,.ical" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]??null);clear();}}/>
+  <button className="btn" disabled={busy||!file||!spaceId} onClick={()=>void run("preview")}>Revisar calendário</button>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {preview&&<><p className="small">{preview.total} eventos · {preview.skipped} inválidos/cancelados · {preview.unsupported} não suportados</p>{preview.items.map((e,i)=><label key={i} style={{display:"block"}}><input type="checkbox" checked={selected.includes(e.key)&&e.state==="new"} disabled={busy||e.state!=="new"} onChange={x=>setSelected(old=>x.target.checked?[...old,e.key]:old.filter(k=>k!==e.key))}/> {e.title} · {e.start} → {e.end} · {({new:"novo",existing:"já importado",conflict:"alterado na origem",repeated:"UID repetido"} as Record<string,string>)[e.state]}</label>)}
+   <button className="btn" disabled={busy||!selected.length} onClick={()=>void run("import")}>Confirmar {selected.length} eventos</button></>}
  </details>;
 }
 const physicalSteps:Record<string,[string,string]>={

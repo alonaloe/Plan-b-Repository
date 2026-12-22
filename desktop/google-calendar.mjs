@@ -78,3 +78,58 @@ export function createGoogleCalendar({fetchImpl=fetch,clock=Date.now}={}){
  }
  return {status,begin,callback,list,selected,disconnect,clear};
 }
+
+// Offline import of a conservative subset of calendar files. No URL, alarm,
+// attachment, recurrence expansion or timezone guessing is executed.
+export function parseCalendarFile(raw){
+ if(typeof raw!=="string"||!raw.trim()||Buffer.byteLength(raw,"utf8")>2*1024*1024)fail(400,"Arquivo de calendário vazio ou maior que 2 MiB");
+ const lines=raw.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n").replace(/\r/g,"\n").replace(/\n[ \t]/g,"").split("\n").filter(Boolean);
+ if(lines[0]?.toUpperCase()!=="BEGIN:VCALENDAR"||lines.at(-1)?.toUpperCase()!=="END:VCALENDAR")fail(400,"Arquivo VCALENDAR inválido");
+ const stack=[],events=[];let current=null,skipped=0,unsupported=0,total=0;
+ const unescape=s=>s.replace(/\\([nN,;\\])/g,(_,c)=>/n/i.test(c)?"\n":c);
+ function dt(p){
+  if(!p)return null;
+  const {key,value}=p;
+  if(key==="DTSTART;VALUE=DATE"||key==="DTEND;VALUE=DATE"){
+   if(!/^\d{8}$/.test(value))return null;
+   const v=value.slice(0,4)+"-"+value.slice(4,6)+"-"+value.slice(6);return day(v)?{value:v,allDay:true}:null;
+  }
+  if(!["DTSTART","DTEND"].includes(key)||!/^\d{8}T\d{6}Z$/.test(value))return null;
+  const iso=value.slice(0,4)+"-"+value.slice(4,6)+"-"+value.slice(6,8)+"T"+value.slice(9,11)+":"+value.slice(11,13)+":"+value.slice(13,15)+"Z";
+  if(!timestamp(iso)||new Date(iso).toISOString().slice(0,19)!==iso.slice(0,19))return null;
+  return {value:iso,allDay:false};
+ }
+ function finish(){
+  total++;if(total>1000)fail(400,"Máximo de 1000 eventos por arquivo");
+  if(current.unsupported){unsupported++;return;}
+  const p=current.props,start=dt(p.DTSTART),end=dt(p.DTEND),uid=p.UID?.value;
+  if(!uid||uid.length>1024||!start||!end||start.allDay!==end.allDay||Date.parse(end.value)<=Date.parse(start.value)||p.STATUS?.value.toUpperCase()==="CANCELLED"){skipped++;return;}
+  const title=unescape(p.SUMMARY?.value??"").trim().slice(0,300)||"Evento sem título",location=unescape(p.LOCATION?.value??"").slice(0,500);
+  events.push({key:hash(uid),title,location,start:start.value,end:end.value,allDay:start.allDay});
+ }
+ for(const line of lines){
+  if(line.length>65536)fail(400,"Linha de calendário muito longa");
+  const match=/^(BEGIN|END):([A-Z0-9-]+)$/i.exec(line);
+  if(match){
+   const action=match[1].toUpperCase(),kind=match[2].toUpperCase();
+   if(action==="BEGIN"){
+    if(stack.length>=10||kind==="VCALENDAR"&&stack.length||kind==="VEVENT"&&stack.join("/")!=="VCALENDAR")fail(400,"Estrutura de calendário inválida");
+    stack.push(kind);if(kind==="VEVENT")current={props:Object.create(null),unsupported:false};
+   }else{
+    if(stack.pop()!==kind)fail(400,"Estrutura de calendário inválida");
+    if(kind==="VEVENT"){finish();current=null;}
+   }continue;
+  }
+  if(stack.join("/")!=="VCALENDAR/VEVENT"||!current)continue;
+  const at=line.indexOf(":");if(at<1){current.unsupported=true;continue;}
+  const key=line.slice(0,at).toUpperCase(),name=key.split(";")[0],value=line.slice(at+1);
+  if(["RRULE","RDATE","EXDATE","RECURRENCE-ID","DURATION"].includes(name)){current.unsupported=true;continue;}
+  if(!["UID","DTSTART","DTEND","SUMMARY","LOCATION","STATUS"].includes(name))continue;
+  if(current.props[name]){current.unsupported=true;continue;}
+  if((name==="DTSTART"||name==="DTEND")&&!dt({key,value})){current.unsupported=true;continue;}
+  current.props[name]={key,value};
+ }
+ if(stack.length||current)fail(400,"Calendário não encerrado");
+ if(!total)fail(400,"Nenhum evento encontrado");
+ return {events,total,skipped,unsupported};
+}

@@ -223,3 +223,6 @@ A Central encontra a primeira faixa pendente entre até 50 fontes, em ordem de r
 
 ### Alpha 72 — Indexação contínua local
 O servidor autorizado na sessão local procura e processa lotes sucessivos de consultas arquivadas, com pressão de recursos, prioridade de voz, pausa, espera de novas fontes e proteção transacional contra expulsão de vetores. Fila em curso preservada ao pausar/reiniciar; autorização não persistida. Ver HISTORY-INDEX-CONTINUOUS-001.md.
+
+### Alpha 73 — Capacidade persistente e retomada contínua
+Cache local configurável de 4.096 a 32.768 vetores, sem redução destrutiva; ranking global e cobertura respeitam o limite escolhido. A própria fila contínua preserva origem e permite nova autorização de retomada após reinício, sem adotar a fila manual. Ver HISTORY-INDEX-CAPACITY-001.md.

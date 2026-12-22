@@ -1669,8 +1669,10 @@ test("Indexação contínua: pressão, várias fontes, novas consultas, pausa e 
   await req(prefix+"/pause",{confirmed:true});for(let i=0;i<100&&(await req("/api/desktop-work")).historyIndexActive;i++)await new Promise(r=>setTimeout(r,10));
   const work=await req("/api/desktop-work");assert.equal(work.historyContinuous.enabled,false);assert.ok(work.historyIndex.pending);assert.equal((await req(cache)).count,3);
   await run.close();run=await start();hold=false;calls=0;await new Promise(r=>setTimeout(r,100));assert.equal(await status(),null);assert.equal(calls,0);
-  await req(prefix+"/start",body,409);
-  const saved=(await req("/api/desktop-work")).historyIndex;await req(queue+"/clear",{id:saved.id,revision:saved.revision,confirmed:true});
+  const saved=(await req("/api/desktop-work")).historyIndex;assert.equal(saved.origin,"continuous");
+  await req(prefix+"/start",{...body,model:"other:local"},409);
+  digest="b".repeat(64);await req(prefix+"/start",body,409);digest="a".repeat(64);
+  assert.deepEqual((await req("/api/desktop-work")).historyIndex,saved);
   await req(prefix+"/start",body);await wait(s=>s.completed===1);assert.equal(calls,1);
   digest="b".repeat(64);await wait(s=>!s.enabled&&s.deferred?.includes("Modelo")||!s.enabled&&s.deferred?.includes("modelo"));assert.equal((await req(cache)).count,4);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
@@ -1696,5 +1698,47 @@ test("Indexação contínua não expulsa vetores antigos quando cache fica sem e
   const prefix="/api/history-index-continuous";await req(prefix+"/start",{model:"embed:local",confirmed:true,localOnlyConfirmed:true});
   let status;for(let i=0;i<100;i++){status=await req(prefix+"/status",{});if(!status.enabled)break;await new Promise(r=>setTimeout(r,10));}
   assert.equal(status.enabled,false);assert.match(status.deferred,/Cache próximo do limite/);assert.equal(calls,0);assert.equal((await req("/api/semantic-cache")).count,4096);assert.equal((await req("/api/desktop-work")).historyIndex,null);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Capacidade configurável persistente: busca além de 4096, redução sem remoção e proteção da fila manual",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-capacity-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=0;
+ const identity="a".repeat(64),ollama={embeddingIdentity:async()=>identity,embed:async(model,inputs)=>{calls+=inputs.length;return inputs.map(()=>[1,0]);}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama,historyIndexPressure:()=>["cpu"]});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const cap="/api/semantic-cache-capacity",ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history",continuous="/api/history-index-continuous",queue="/api/history-index-queue";
+  const initial=await req(cap);assert.equal(initial.capacity,4096);assert.equal(initial.count,0);assert.deepEqual(initial.choices,[4096,8192,16384,32768]);
+  await req(cap,{expected:4096,capacity:8192,confirmed:false},400);await req(cap,{expected:4096,capacity:99999,confirmed:true},400);
+  assert.equal((await req(cap,{expected:4096,capacity:8192,confirmed:true})).capacity,8192);
+  await req(cap,{expected:4096,capacity:16384,confirmed:true},409);
+  const a=await req(ar,{title:"Base fictícia",source:"Núcleo local · busca semântica",text:"Texto fictício"},201);
+  const b=await req(ar,{title:"Fonte real de teste",source:"Núcleo local · busca semântica",text:"Fonte pesquisável"},201);
+  await run.close();const {DatabaseSync}=await import("node:sqlite"),db=new DatabaseSync(join(dataDir,"plan-b.sqlite"));
+  const {createSemanticCache}=await import("../desktop/personal-recall.mjs"),cache=createSemanticCache(db);
+  assert.equal(cache.capacity(),8192);
+  cache.write(Array.from({length:4096},(_,i)=>({key:"fixture-"+i,recordId:a.id,fileId:null,vector:[1,0],history:{model:"embed:local",identity,digest:"b".repeat(64),index:i}})),{noEvict:true});
+  db.close();run=await start();
+  const p=await req(prefix,{id:b.id});
+  const body={model:"embed:local",historyRefs:[{id:b.id,digest:p.digest}],page:1,pageCount:1,confirmed:true,localOnlyConfirmed:true};
+  await req(prefix+"-index",body);assert.equal((await req(cap)).count,4097);
+  const global=await req(prefix+"-global",{model:"embed:local",query:"Fonte",confirmed:true,localOnlyConfirmed:true});assert.equal(global.indexed,4097);assert.equal(global.scanned,1);assert.equal(global.items[0].id,b.id);
+  await req(cap,{expected:8192,capacity:4096,confirmed:true},409);assert.equal((await req(cap)).count,4097);assert.equal((await req(cap)).capacity,8192);
+  const coverage=await req(prefix+"-coverage",{model:"embed:local",before:null,confirmed:true,localOnlyConfirmed:true});assert.equal(coverage.capacity,8192);assert.equal(coverage.cacheCount,4097);
+  const manual=(await req(queue+"/create",body,201)).queue;assert.equal(manual.origin,"manual");
+  await req(continuous+"/start",{model:"embed:local",confirmed:true,localOnlyConfirmed:true},409);
+  await req(queue+"/clear",{id:manual.id,revision:manual.revision,confirmed:true});
+  await req(continuous+"/start",{model:"embed:local",confirmed:true,localOnlyConfirmed:true});
+  await req(cap,{expected:8192,capacity:16384,confirmed:true},409);
+  await req(continuous+"/pause",{confirmed:true});
+  await req(cap,{expected:8192,capacity:32768,confirmed:true});assert.equal((await req(cap)).maxVectorBytes,536870912);
+  await run.close();run=await start();assert.equal((await req(cap)).capacity,32768);assert.equal((await req(cap)).count,4097);
+  await req("/api/semantic-cache",{confirmed:true});assert.equal((await req(cap)).capacity,32768);
+  await req(cap,{expected:32768,capacity:4096,confirmed:true});assert.equal((await req(cap)).count,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });

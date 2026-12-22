@@ -1,0 +1,8 @@
+# Alpha 74 — HUB-HISTORY-001
+Base: Alpha 73, revisão corrigida 0dcf3da4d8085172d05974740e612b2b416efcb3.
+
+- Hub: operação explicitamente confirmada cria uma cópia histórica textual da captura atual, revalidando digest, preservando título, origem declarada, data, ID local histórico e texto integral. O armazenamento usa a origem distinta Hub local · captura incorporada e a deduplicação existente. Nenhuma inferência, visita de links, transmissão externa, cópia de áudio ou mudança do cartão. Uma alteração no conteúdo pode gerar uma nova cópia; repetir conteúdo idêntico é idempotente.
+- A memória histórica aceita essa origem além das consultas do Núcleo: lista, trechos, cobertura, descoberta, fila contínua, ranking global, referências contextuais e vínculos entre arquivos. A origem Hub é indicada explicitamente ao modelo e a cópia é marcada como conteúdo não verificado. Outras origens permanecem no escopo geral de memória.
+- Cópia independente: apagar o cartão não apaga a cópia; apagar o arquivo invalida seus vetores. O ID de origem é uma referência histórica textual, não um vínculo vivo após portar dados; sem sincronização automática de edições. Usuário avisado antes da cópia. Dados permanecem somente no banco local/backup, não no GitHub.
+- Teste HTTP/SQLite com modelo simulado: autorização, payload adulterado, origem e texto integral, idempotência mesmo após revisão, digest desatualizado, cobertura, preparo, ranking e contexto com a origem, exclusões independentes e invalidação dos vetores.
+- Limites: incorporação manual e textual; áudio exige transcrição revisada; sem importação direta Signal, sem avaliação de relevância com modelo real/Windows físico. Sem alterar main/Netlify.

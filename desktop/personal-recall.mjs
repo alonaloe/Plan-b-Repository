@@ -280,16 +280,18 @@ export function createSemanticEvidence(store,{clock=Date.now,ttlMs=600000,maxTic
 
 // Historical consultations are plain, untrusted text. No parsing of user-controlled separators.
 const semanticArchiveSource="Núcleo local · busca semântica";
+export const hubArchiveSource="Hub local · captura incorporada";
+export const isHistoricalArchiveSource=source=>source===semanticArchiveSource||source===hubArchiveSource;
 export function semanticHistoryList(store){
- return store.db.prepare("SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.createdAt') AS createdAt FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? ORDER BY id DESC LIMIT 50").all(semanticArchiveSource);
+ return store.db.prepare("SELECT id, json_extract(data,'$.title') AS title, json_extract(data,'$.createdAt') AS createdAt FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) ORDER BY id DESC LIMIT 50").all(semanticArchiveSource,hubArchiveSource);
 }
 export function semanticHistoryPreview(store,id){
  if(!Number.isSafeInteger(id)||id<1)fail(400,"Arquivo inválido");
  const row=store.get("conversationArchives",id);
- if(!row||row.source!==semanticArchiveSource||typeof row.text!=="string")fail(404,"Consulta semântica arquivada não encontrada");
+ if(!row||!isHistoricalArchiveSource(row.source)||typeof row.text!=="string")fail(404,"Consulta semântica arquivada não encontrada");
  let end=Math.min(row.text.length,8000);
  if(end<row.text.length&&/[\uDC00-\uDFFF]/.test(row.text[end]))end--;
- return {id,title:row.title,digest:hash(JSON.stringify([row.title,row.source,row.text])),text:row.text.slice(0,end),truncated:end<row.text.length};
+ return {id,title:row.title,...(row.source===hubArchiveSource?{source:row.source}:{}),digest:hash(JSON.stringify([row.title,row.source,row.text])),text:row.text.slice(0,end),truncated:end<row.text.length};
 }
 export function resolveSemanticHistory(store,ref){
  if(!ref||typeof ref!=="object"||Array.isArray(ref)||Object.keys(ref).some(k=>!["id","digest"].includes(k))||!Number.isSafeInteger(ref.id)||ref.id<1||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Selecione uma consulta arquivada");
@@ -331,7 +333,7 @@ export function resolveHistoryPassages(store,refs){
   if(!a){const p=resolveSemanticHistory(store,{id:ref.id,digest:ref.digest});a={p,raw:store.get("conversationArchives",ref.id).text};archives.set(ref.id,a);}
   if(a.p.digest!==ref.digest)fail(409,"Consulta anterior alterada");
   if(ref.index>=historyCount(a.raw.length))fail(400,"Trecho fora do arquivo");
-  return {id:a.p.id,title:a.p.title,digest:a.p.digest,index:ref.index,...historyWindow(a.raw,ref.index),sourceLength:a.raw.length,truncated:true};
+  return {id:a.p.id,title:a.p.title,...(a.p.source?{source:a.p.source}:{}),digest:a.p.digest,index:ref.index,...historyWindow(a.raw,ref.index),sourceLength:a.raw.length,truncated:true};
  });
 }
 export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,prepare=false){
@@ -349,7 +351,7 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,pr
   maxPage=Math.max(maxPage,Math.ceil(count/historyPageSize));
   for(let index=(page-1)*historyPageSize;index<Math.min((page+pageCount-1)*historyPageSize,count);index++){
    const window=historyWindow(raw,index);
-   if(window.text.trim())candidates.push({id:p.id,title:p.title,digest:p.digest,index,...window,sourceLength:raw.length});
+   if(window.text.trim())candidates.push({id:p.id,title:p.title,...(p.source?{source:p.source}:{}),digest:p.digest,index,...window,sourceLength:raw.length});
   }
  }
  const pageEnd=Math.min(page+pageCount-1,Math.max(page,maxPage));
@@ -418,10 +420,10 @@ export async function searchIndexedHistory(store,b,embed,signal,cacheOptions){
   if(i%64===0){await new Promise(resolve=>setImmediate(resolve));if(signal?.aborted)throw signal.reason;}
   if(row.id!==currentId){
    currentId=row.id;record=store.get("conversationArchives",row.id);
-   digest=record?.source===semanticArchiveSource&&typeof record.text==="string"?hash(JSON.stringify([record.title,record.source,record.text])):null;
+   digest=isHistoricalArchiveSource(record?.source)&&typeof record.text==="string"?hash(JSON.stringify([record.title,record.source,record.text])):null;
   }
   if(!digest||digest!==row.digest||!Number.isSafeInteger(row.idx)||row.idx<0||row.idx>=historyCount(record.text.length))continue;
-  const p={id:row.id,title:record.title,digest,index:row.idx,...historyWindow(record.text,row.idx),sourceLength:record.text.length};
+  const p={id:row.id,title:record.title,...(record.source===hubArchiveSource?{source:record.source}:{}),digest,index:row.idx,...historyWindow(record.text,row.idx),sourceLength:record.text.length};
   if(!p.text.trim()||historyCacheKey(b.model,identity,p)!==row.key||seen.has(p.id+":"+p.index))continue;
   const vector=cacheOptions.cache.read(row.key,query.length);if(!vector)continue;
   seen.add(p.id+":"+p.index);sources.add(p.id);scanned++;
@@ -447,8 +449,8 @@ async function historyCoverageIdentity(store,b,signal,cacheOptions){
  return identity;
 }
 function historyCoveragePage(store,model,identity,before,cache){
- const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,before,before);
- const totalSources=store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source')=? AND json_type(data,'$.text')='text'").get(semanticArchiveSource).n;
+ const rows=store.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) AND json_type(data,'$.text')='text' AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 11").all(semanticArchiveSource,hubArchiveSource,before,before);
+ const totalSources=store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) AND json_type(data,'$.text')='text'").get(semanticArchiveSource,hubArchiveSource).n;
  const registered=new Map(cache.historyRows(model,identity).map(r=>[r.key,r]));
  const items=[];
  for(const {id} of rows.slice(0,10)){
@@ -468,7 +470,7 @@ function historyCoveragePage(store,model,identity,before,cache){
    }
    if(pending){if(nextPage===null){nextPage=page;pageCount=1;batchMissing=pageMissing;batchReusable=pageReusable;}else if(previousPending===page-1&&page===nextPage+pageCount&&pageCount<32){pageCount++;batchMissing+=pageMissing;batchReusable+=pageReusable;}previousPending=page;}
   }
-  items.push({id,title:record.title,digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,batchMissing,batchReusable,truncated:Math.ceil(count/historyPageSize)>1000});
+  items.push({id,title:record.title,...(record.source===hubArchiveSource?{source:record.source}:{}),digest,total,indexed,reusable,missing,maxPage,nextPage,pageCount,batchMissing,batchReusable,truncated:Math.ceil(count/historyPageSize)>1000});
  }
  return {totalSources,items,nextBefore:rows.length>10?items.at(-1).id:null,capacity:cache.capacity(),cacheCount:cache.status().count};
 }
@@ -553,10 +555,10 @@ export async function discoverSemanticHistories(store,body,embed,signal){
  const page=body.page??1,limit=30;
  if(!Number.isSafeInteger(page)||page<1||page>1000)fail(400,"Página inválida");
  const selected=resolveSemanticHistories(store,body.historyRefs);
- const ids=selected.map(v=>v.id),where="kind='conversationArchives' AND json_extract(data,'$.source')=? AND id NOT IN ("+ids.map(()=>"?").join(",")+")";
+ const ids=selected.map(v=>v.id),where="kind='conversationArchives' AND json_extract(data,'$.source') IN (?,?) AND id NOT IN ("+ids.map(()=>"?").join(",")+")";
  const scope=()=>{
-  const total=store.db.prepare("SELECT count(*) AS n FROM records WHERE "+where).get(semanticArchiveSource,...ids).n;
-  const rows=store.db.prepare("SELECT id FROM records WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?").all(semanticArchiveSource,...ids,limit,(page-1)*limit);
+  const total=store.db.prepare("SELECT count(*) AS n FROM records WHERE "+where).get(semanticArchiveSource,hubArchiveSource,...ids).n;
+  const rows=store.db.prepare("SELECT id FROM records WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?").all(semanticArchiveSource,hubArchiveSource,...ids,limit,(page-1)*limit);
   return {total,rows:rows.map(r=>semanticHistoryPreview(store,r.id))};
  };
  const snapshot=scope(),coverage={page,total:snapshot.total,scanned:snapshot.rows.length,hasMore:page<1000&&page*limit<snapshot.total};

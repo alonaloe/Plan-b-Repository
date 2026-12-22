@@ -755,3 +755,37 @@ test("Exclusão interna da origem semântica remove cartão, voz e sugestões an
   assert.equal(r.total,3);assert.equal(r.scanned,3);assert.ok(r.items.every(i=>i.cardId!==1&&i.cardId!==2));assert.ok(r.items.some(i=>i.fileId===20));assert.doesNotMatch(inputs.join(" "),/Áudio original|Nota derivada|Texto próprio/);
  }finally{db.close();}
 });
+
+test("Hub: vínculos por embeddings confirmados, idempotentes, persistentes e integrados à rede existente",async()=>{
+ const {randomUUID}=await import("node:crypto");
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-links-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ const ollama={embed:async(m,i)=>i.map(()=>[1,0])};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const source=await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:"Projeto fictício observatório"},201);
+  const card=await req("/api/cards",{type:"nota",title:"Óptica",body:"Manual fictício de lentes"},201);
+  const archived=await req("/api/conversationArchives",{title:"Arquivo fictício",source:"teste",text:"Estudos de astronomia"},201);
+  const getSource=async()=>(await req("/api/capture-hub/list",{state:"todos"})).items.find(i=>i.id===source.card.id);
+  const search=async includeArchives=>{const s=await getSource();return req("/api/capture-hub/related-memory",{id:s.id,digest:s.digest,model:"test:local",page:1,includeArchives,confirmed:true,localOnlyConfirmed:true});};
+  const save=(ticket,status=200,extra={})=>req("/api/capture-hub/related-memory-link",{ticket,confirmed:true,...extra},status);
+  let result=await search(false);assert.equal(result.items.length,1);assert.equal(result.items[0].cardId,card.id);assert.equal(result.items[0].existingLinkId,null);
+  const t=result.items[0].linkTicket;assert.match(t,/^[a-f0-9-]{36}$/);await save(t,400,{confirmed:false});await save(t,400,{score:1});await save(randomUUID(),409);
+  assert.equal((await req("/api/memory-links/list")).total,0);
+  const created=await save(t,201);assert.equal(created.duplicate,false);assert.deepEqual(await save(t),{id:created.id,duplicate:true});
+  result=await search(true);assert.equal(result.items.find(i=>i.cardId===card.id).existingLinkId,created.id);
+  const at=result.items.find(i=>i.archiveId===archived.id).linkTicket,archiveLink=await save(at,201);
+  let links=await req("/api/memory-links/list");assert.equal(links.total,2);
+  const link=links.items.find(i=>i.id===created.id);assert.equal(link.status,"current");assert.equal(link.semantic.method,"embedding");assert.equal(link.semantic.score,1);assert.match(link.semantic.reason,/confirmada pelo usuário/);assert.equal(link.semantic.model,"test:local");assert.ok([link.a.cardId,link.b.cardId].includes(source.card.id));assert.ok([link.a.cardId,link.b.cardId].includes(card.id));
+  const filters={query:"observatório"},ref=(await req("/api/personal-recall",filters)).items.find(i=>i.cardId===source.card.id);
+  const graph=includeArchives=>req("/api/memory-links/neighborhood",{filters,ref:{cardId:ref.cardId,fileId:ref.fileId,digest:ref.digest},depth:1,includeArchives});
+  assert.equal((await graph(false)).edges.length,1);assert.equal((await graph(true)).edges.length,2);
+  const ticketBeforeRestart=result.items[0].linkTicket;await run.close();run=await start();
+  assert.equal((await req("/api/memory-links/list")).total,2);await save(ticketBeforeRestart,409);
+  result=await search(true);const staleCard=result.items.find(i=>i.cardId===card.id).linkTicket;await req("/api/cards/"+card.id,{body:"Nota alterada"},200,"PATCH");await save(staleCard,409);
+  links=await req("/api/memory-links/list");assert.equal(links.items.find(i=>i.id===created.id).status,"changed");assert.equal((await graph(true)).edges.length,1);
+  const staleOrigin=(await search(true)).items.find(i=>i.archiveId===archived.id).linkTicket;await req("/api/cards/"+source.card.id,{body:"Origem alterada"},200,"PATCH");await save(staleOrigin,409);
+  await req("/api/memory-links/remove",{id:archiveLink.id,confirmed:true});assert.equal((await req("/api/memory-links/list")).total,1);
+  assert.equal((await req("/api/conversationArchives/"+archived.id)).text,"Estudos de astronomia");assert.equal((await req("/api/cards/"+card.id)).body,"Nota alterada");assert.equal((await req("/api/cards/"+source.card.id)).body,"Origem alterada");
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

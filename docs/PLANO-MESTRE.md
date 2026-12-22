@@ -163,3 +163,6 @@ Central Desktop exibe contadores privados da fila de voz, pendências de revisã
 
 ### Alpha 52 — Hub → memória semântica
 - Pesquisa local por significado com base na captura, modelo de embeddings, escopo de cartões/voz e arquivos opcionais, exclusão da própria origem, paginação e fontes consultáveis. Não escreve vínculos automaticamente. Ver HUB-MEMORY-001.md.
+
+### Alpha 53 — Hub → rede de conhecimento
+- Confirmação de relações por embeddings no Hub, tickets temporários, validação de versões e persistência na rede existente. Originais preservados; relações consultáveis e removíveis. Ver HUB-LINKS-001.md.

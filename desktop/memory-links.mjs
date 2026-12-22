@@ -1,6 +1,6 @@
 // Local, evidence-based suggestions. No automatic writes. Semantic hypotheses are separately confirmed.
 import {createHash,randomUUID} from "node:crypto";
-import {resolvePersonalContext} from "./personal-recall.mjs";
+import {resolvePersonalContext,searchPersonalMemory} from "./personal-recall.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const stop=new Set("sobre entre para quando porque como esta este isso essa esse aqui agora ainda depois antes muito mais menos minha meu meus minhas suas seus neste nesta nosso nossa nossos nossas tenho tendo fazer feito lugar alguma algum outra outro outras outros todos todas pode posso precisa preciso quero queria resposta anterior arquivo conversa pergunta usuario assistente transcricao automatica revisada texto nao verificada".split(" "));
@@ -30,8 +30,8 @@ export function createMemoryLinks(store){
  db.exec("CREATE TABLE IF NOT EXISTS memory_links (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL, b TEXT NOT NULL, digest_a TEXT NOT NULL, digest_b TEXT NOT NULL, terms TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(a,b))");
  // Additive migration preserves Alpha 32 rows. No mutation of original records.
  if(!db.prepare("PRAGMA table_info(memory_links)").all().some(c=>c.name==="semantic"))db.exec("ALTER TABLE memory_links ADD COLUMN semantic TEXT");
- const tickets=new Map(),ttl=10*60*1000;
- const prune=()=>{for(const [id,t] of tickets)if(t.expires<=Date.now())tickets.delete(id);};
+ const tickets=new Map(),hubTickets=new Map(),ttl=10*60*1000;
+ const prune=()=>{for(const map of [tickets,hubTickets])for(const [id,t] of map)if(t.expires<=Date.now())map.delete(id);};
  const read=(a,b)=>db.prepare("SELECT id FROM memory_links WHERE a=? AND b=?").get(a,b);
  function resolve(body){
   if(!body||typeof body!=="object"||Array.isArray(body)||!Array.isArray(body.refs)||body.refs.length<2||body.refs.length>5)fail(400,"Selecione de 2 a 5 fontes");
@@ -100,6 +100,32 @@ export function createMemoryLinks(store){
    return acceptedPair(p);
   });
  }
+ // Only authentic, server-ranked Hub results can become a confirmed embedding link.
+ function hubPreview(target,query,filters,result){
+  prune();const root=source(store,"c:"+target.id);if(!root)fail(409,"Captura indisponível");
+  return result.items.map(r=>{
+   const other=source(store,key(r));if(!other||other.cardId===root.cardId)return {...r,linkTicket:null,existingLinkId:null};
+   let a=root,b=other,qa=query,qb=r.excerpt;
+   if(a.key>b.key){[a,b]=[b,a];[qa,qb]=[qb,qa];}
+   const existingLinkId=read(a.key,b.key)?.id??null;
+   const ticket=randomUUID(),p={a,b,terms:[],semantic:{model:target.model,method:"embedding",score:r.score,reason:"Relação por similaridade de embeddings, confirmada pelo usuário; não é verificação factual.",quoteA:qa.slice(0,180).replace(/[\uD800-\uDBFF]$/,""),quoteB:qb.slice(0,180).replace(/[\uD800-\uDBFF]$/,"")}};
+   while(hubTickets.size>=100)hubTickets.delete(hubTickets.keys().next().value);
+   hubTickets.set(ticket,{p,target:{...target},filters:{...filters},page:result.page,otherDigest:r.digest,otherKey:other.key,expires:Date.now()+ttl});
+   return {...r,linkTicket:ticket,existingLinkId};
+  });
+ }
+ function acceptHub(b,validateCapture){
+  if(!b||Object.keys(b).sort().join(",")!=="confirmed,ticket"||b.confirmed!==true||typeof b.ticket!=="string")fail(400,"Confirme o vínculo encontrado");
+  prune();const t=hubTickets.get(b.ticket);if(!t)fail(409,"Sugestão expirada; pesquise novamente");
+  return store.transaction(()=>{
+   validateCapture(t.target);
+   const current=searchPersonalMemory(store,t.filters,new Date(),60,60*(t.page-1),false,t.target.id);
+   if(!current.items.some(r=>key(r)===t.otherKey&&r.digest===t.otherDigest))fail(409,"Memória alterada ou fora do escopo; pesquise novamente");
+   const a=source(store,t.p.a.key),c=source(store,t.p.b.key);
+   if(!a||!c||a.digest!==t.p.a.digest||c.digest!==t.p.b.digest)fail(409,"Fontes alteradas; pesquise novamente");
+   return acceptedPair(t.p);
+  });
+ }
  function list(){
   const rows=db.prepare("SELECT * FROM memory_links ORDER BY id DESC LIMIT 200").all();
   return {total:db.prepare("SELECT COUNT(*) AS n FROM memory_links").get().n,items:rows.map(r=>{
@@ -145,5 +171,5 @@ export function createMemoryLinks(store){
   if(!db.prepare("DELETE FROM memory_links WHERE id=?").run(b.id).changes)fail(404,"Vínculo não encontrado");
   return {ok:true};
  }
- return {preview,resolve,semanticPreview,accept,list,remove,neighborhood};
+ return {preview,resolve,semanticPreview,accept,hubPreview,acceptHub,list,remove,neighborhood};
 }

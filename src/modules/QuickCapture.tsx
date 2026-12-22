@@ -69,7 +69,7 @@ function BatchImport({onImported}:{onImported:()=>void}){
   </>}
  </details>;
 }
-type RelatedMemory={id:number;digest:string;model:string;queryTruncated:boolean;includeArchives:boolean;total:number;scanned:number;passages:number;partial:number;page:number;items:{cardId:number|null;spaceId:number|null;fileId:number|null;archiveId?:number;digest:string;title:string;source:string;excerpt:string;score:number}[]};
+type RelatedMemory={id:number;digest:string;model:string;queryTruncated:boolean;includeArchives:boolean;total:number;scanned:number;passages:number;partial:number;page:number;items:{cardId:number|null;spaceId:number|null;fileId:number|null;archiveId?:number;digest:string;title:string;source:string;excerpt:string;score:number;linkTicket:string|null;existingLinkId:number|null}[]};
 function HubRelatedMemory({item,parentBusy}:{item:HubItem;parentBusy:boolean}){
  const [models,setModels]=useState<{name:string}[]>([]),[model,setModel]=useState(""),[includeArchives,setIncludeArchives]=useState(false),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[page,setPage]=useState(1),[result,setResult]=useState<RelatedMemory|null>(null),[error,setError]=useState("");
  const lock=useRef(false),controller=useRef<AbortController|null>(null),mounted=useRef(true);
@@ -93,9 +93,18 @@ function HubRelatedMemory({item,parentBusy}:{item:HubItem;parentBusy:boolean}){
   }catch(e){if(mounted.current)setError(c.signal.aborted?"Pesquisa cancelada.":e instanceof Error?e.message:"Pesquisa indisponível");}
   finally{lock.current=false;controller.current=null;if(mounted.current)setBusy(false);}
  }
+ async function saveLink(ticket:string){
+  if(lock.current||parentBusy||!window.confirm("Salvar esta relação na rede de memória local? A relação expressa semelhança, não confirmação de fatos."))return;
+  lock.current=true;setBusy(true);setError("");
+  try{
+   const r=await api.post<{id:number;duplicate:boolean}>("/api/capture-hub/related-memory-link",{ticket,confirmed:true});
+   if(mounted.current)setResult(prev=>prev?{...prev,items:prev.items.map(i=>i.linkTicket===ticket?{...i,existingLinkId:r.id}:i)}:null);
+  }catch(e){if(mounted.current)setError(e instanceof Error?e.message:"Vínculo não salvo");}
+  finally{lock.current=false;if(mounted.current)setBusy(false);}
+ }
  const query=item.text.trim().slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
  return <details className="panel" style={{padding:10}}><summary>Relacionar com minha memória (IA local)</summary><div style={{display:"grid",gap:8,marginTop:8}}>
-  <p className="small muted">Compara o começo da informação aos cartões e transcrições de outros registros, até 60 fontes por página e quatro trechos por fonte. Não cria vínculos nem modifica os registros. Arquivos de conversas são opcionais.</p>
+  <p className="small muted">Compara o começo da informação aos cartões e transcrições de outros registros, até 60 fontes por página e quatro trechos por fonte. Nenhum vínculo é criado até você confirmar um resultado. Arquivos de conversas são opcionais.</p>
   <label>Trecho usado para pesquisar</label><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{query||"Nenhum texto disponível"}</div>
   {item.text.trim().length>query.length&&<p className="small muted">Consulta parcial: primeiros 500 caracteres.</p>}
   <button className="btn" disabled={busy||parentBusy} onClick={()=>void detect()}>Detectar modelos locais</button>
@@ -108,7 +117,7 @@ function HubRelatedMemory({item,parentBusy}:{item:HubItem;parentBusy:boolean}){
   {error&&<p role="alert">{error}</p>}
   {result&&<><p role="status">{result.scanned}/{result.total} fontes nesta página · {result.passages} trechos · {result.partial} fontes parcialmente cobertas</p>
    <p className="small muted">Semelhança de vetores, não probabilidade, confirmação de fatos ou relação comprovada. O ranking é somente desta página.</p>
-   {result.items.length?result.items.map(r=><article key={r.digest} className="panel" style={{padding:8,overflowWrap:"anywhere"}}><strong>{r.title}</strong><p className="small muted">{r.source} · similaridade {r.score.toFixed(3)}{r.fileId!==null?" · áudio #"+r.fileId:""}</p><p style={{whiteSpace:"pre-wrap"}}>{r.excerpt}</p><RecallSource archiveId={r.archiveId} cardId={r.cardId} spaceId={r.spaceId}/></article>):<p>Nenhuma outra fonte nesta página.</p>}
+   {result.items.length?result.items.map(r=><article key={r.digest} className="panel" style={{padding:8,overflowWrap:"anywhere"}}><strong>{r.title}</strong><p className="small muted">{r.source} · similaridade {r.score.toFixed(3)}{r.fileId!==null?" · áudio #"+r.fileId:""}</p><p style={{whiteSpace:"pre-wrap"}}>{r.excerpt}</p><RecallSource archiveId={r.archiveId} cardId={r.cardId} spaceId={r.spaceId}/>{r.existingLinkId!==null?<p role="status" className="small muted">Vínculo registrado #{r.existingLinkId} · consulte a rede de memória para revisar ou remover.</p>:<button className="btn" disabled={busy||parentBusy||!r.linkTicket} onClick={()=>r.linkTicket&&void saveLink(r.linkTicket)}>Salvar conexão na memória</button>}</article>):<p>Nenhuma outra fonte nesta página.</p>}
    {page*60<result.total&&<button className="btn" disabled={busy||parentBusy} onClick={()=>{setPage(n=>n+1);setResult(null);setConsent(false);}}>Preparar próxima página</button>}</>}
  </div></details>;
 }

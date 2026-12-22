@@ -88,6 +88,7 @@ export default function CentralWork(){
      <p className="small muted">Pausar a fila de voz não interrompe o áudio em andamento. A transcrição continua no servidor local mesmo ao mudar de tela.</p>
     </div>
     <div><strong>Fila de indexação da memória</strong>{iq?<><p className="small muted">{iq.model} · {iq.sourceCount} consultas · páginas {iq.startPage}–{iq.endPage}</p><progress aria-label="Progresso da indexação" style={{width:"100%"}} value={iq.done} max={iq.total}/><p className="small" role="status">{iq.done}/{iq.total} páginas processadas · {iq.computed} vetores calculados · {iq.reused} reutilizados</p><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={!iq.pending||running||indexRunning||voiceBusy||status.historyIndexEnabled||status.historyIndexActive||status.historyContinuous?.enabled} onClick={()=>void runIndex("start")}><Play size={15}/> Retomar indexação</button>{status.historyIndexEnabled&&<button className="btn" disabled={running||indexRunning||voiceBusy} onClick={()=>void runIndex("pause")}><Pause size={15}/> Pausar indexação</button>}<button className="btn" disabled={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled||status.historyContinuous?.enabled} onClick={()=>void runIndex("clear")}>Descartar fila</button></div><p role="status" className="small">{status.historyContinuous?.enabled?"Gerida pela indexação contínua":status.historyIndexEnabled?(status.historyIndexActive?"Processando lote":"Habilitada · aguardando execução"):status.historyIndexActive?"Pausando lote":iq.pending?"Pausada":"Concluída"}{status.historyIndexDeferred?" · "+status.historyIndexDeferred:""}</p><p className="small muted">A execução continua ao mudar de tela enquanto o servidor local estiver aberto. Após reiniciar o servidor, autorize a retomada. A contagem de páginas não garante permanência no cache limitado.</p></>:<p className="small muted">Crie uma fila em Memória pessoal, na pesquisa por significado das consultas arquivadas.</p>}</div>
+    <ReviewedArchiveImport/>
     <ArchiveOptIn blocked={running||indexRunning||voiceBusy||status.localAiBusy||status.historyIndexEnabled||!!status.historyContinuous?.enabled}/>
     <HistoryCoverage unavailable={running||indexRunning||voiceBusy||status.localAiBusy} savedQueue={iq??null} continuous={status.historyContinuous} onQueued={()=>void refresh()}/>
     <div><strong>Fila de triagem</strong>{q?<><p className="small muted">{q.model} · {q.total} registros</p><progress aria-label="Progresso da fila" style={{width:"100%"}} value={q.total-q.pending} max={q.total}/><p className="small" role="status">{q.pending} pendentes · {q.done} concluídos · {q.error} falhas · {q.stale} ignorados por alteração</p><p className="small muted">{q.reviewable} sugestões atuais para revisar · {q.outdated} fontes desatualizadas (podem estar entre os estados acima)</p></>:<p className="muted small">Nenhuma fila salva. Crie uma no Hub de informações.</p>}</div>
@@ -204,6 +205,45 @@ function AutopilotAlerts(){
  </details>;
 }
 
+type ReviewImport={digest:string;items:{index:number;title:string;source:string;length:number;existingId:number|null;duplicateOf:number|null}[];skipped:number;omittedParts:number;alternativeNodes:number;totalMessages:number};
+function ReviewedArchiveImport(){
+ const [format,setFormat]=useState<"structured"|"text-files">("text-files"),[source,setSource]=useState("Importação local"),[files,setFiles]=useState<File[]>([]),[preview,setPreview]=useState<ReviewImport|null>(null),[selected,setSelected]=useState<number[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null),reviewData=useRef<unknown>(null);
+ useEffect(()=>()=>{op.current?.abort();reviewData.current=null;},[]);
+ function reset(){setPreview(null);reviewData.current=null;setSelected([]);setError("");setNotice("");}
+ async function run(commit:boolean){
+  if(op.current||!files.length||!source.trim()||commit&&(!preview||!selected.length))return;
+  if(commit&&!window.confirm("Importar "+selected.length+" texto(s) exclusivamente para o armazenamento local?"))return;
+  const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{
+   if(commit){
+    const r=await localRequest<{imported:number;duplicates:number}>("/api/conversationArchives/review-import",c.signal,{format,source,data:reviewData.current,digest:preview?.digest,selected,confirmed:true});
+    if(!c.signal.aborted){reset();setNotice(r.imported+" novos · "+r.duplicates+" duplicados. Escolha os arquivos na memória histórica se quiser indexá-los.");}
+   }else{
+    if(files.length>100||files.reduce((n,f)=>n+f.size,0)>8*1024*1024)throw Error("Selecione até 100 arquivos com total de até 8 MiB");
+    let data:unknown;
+    if(format==="structured"){if(files.length!==1)throw Error("Selecione um arquivo JSON");data=JSON.parse(await files[0].text());}
+    else{const rows=[];for(const f of files){if(f.size>1024*1024||!/\.(md|txt)$/i.test(f.name))throw Error("Somente TXT ou MD de até 1 MiB");rows.push({title:f.name.slice(0,200),text:await f.text()});}data=rows;}
+    if(c.signal.aborted)return;
+    if(new TextEncoder().encode(JSON.stringify({data,source,format})).byteLength>11*1024*1024)throw Error("Conteúdo codificado grande demais; divida a seleção");
+    const p=await localRequest<ReviewImport>("/api/conversationArchives/review-preview",c.signal,{format,source,data});
+    if(!c.signal.aborted){reviewData.current=data;setPreview(p);setSelected(p.items.filter(r=>r.existingId===null&&r.duplicateOf===null).map(r=>r.index));}
+   }
+  }catch(e){if(!c.signal.aborted){reset();setError(e instanceof Error?e.message:"Importação não concluída");}}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ return <details className="panel" style={{padding:8}}><summary>Importar documentos e históricos privados</summary>
+  <p className="small muted">Arquivos locais TXT/MD ou exportação JSON de conversas. Prévia sem gravação; textos permanecem inertes e não são enviados a modelos. Anexos não textuais não são importados.</p>
+  <label>Formato<select className="input" value={format} disabled={busy} onChange={e=>{setFormat(e.target.value as typeof format);setFiles([]);reset();}}><option value="text-files">Documentos TXT/MD</option><option value="structured">Histórico JSON</option></select></label>
+  <label>Origem<input className="input" value={source} maxLength={80} disabled={busy} onChange={e=>{setSource(e.target.value);reset();}}/></label>
+  <input key={format} type="file" accept={format==="structured"?".json":".txt,.md"} multiple={format==="text-files"} disabled={busy} onChange={e=>{setFiles(Array.from(e.target.files??[]));reset();}}/>
+  <button className="btn" disabled={busy||!files.length||!source.trim()} onClick={()=>void run(false)}>Revisar {files.length} arquivo(s)</button>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {preview&&<><p className="small">{preview.items.length} reconhecidos · {preview.items.filter(r=>r.existingId!==null||r.duplicateOf!==null).length} duplicatas · {preview.skipped} ignorados · {preview.omittedParts} partes omitidas · {preview.alternativeNodes} nós alternativos omitidos</p>
+   {preview.items.map(r=><label key={r.index} style={{display:"block",overflowWrap:"anywhere"}}><input type="checkbox" checked={selected.includes(r.index)} disabled={busy} onChange={e=>setSelected(old=>e.target.checked?[...old,r.index]:old.filter(x=>x!==r.index))}/> {r.title} · {r.source} · {r.length} caracteres {r.existingId!==null?"· já importado":r.duplicateOf!==null?"· repetido neste lote":""}</label>)}
+   <button className="btn btn-accent" disabled={busy||!selected.length} onClick={()=>void run(true)}>Confirmar selecionados ({selected.length})</button><button className="btn" disabled={busy} onClick={reset}>Descartar prévia</button></>}
+ </details>;
+}
 type ImportArchive={id:number;title:string;source:string;digest:string;length:number;included:boolean};
 type ImportArchivePage={items:ImportArchive[];nextBefore:number|null};
 function ArchiveOptIn({blocked}:{blocked:boolean}){

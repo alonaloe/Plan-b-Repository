@@ -1989,3 +1989,22 @@ test("Validação física: roteiro versionado local, revisão e relatório míni
   const reset=await req(p,{...b,revision:failed.revision,state:"not_tested"});assert.equal(reset.items.find(i=>i.id===b.id).at,null);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Importação revisada: textos em lote, duplicatas, seleção, concorrência e JSON estruturado",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-reviewed-import-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const ar="/api/conversationArchives",pv=ar+"/review-preview",imp=ar+"/review-import";
+  const input={format:"text-files",source:"Teste fictício",data:[{title:"A.md",text:"Conteúdo A"},{title:"B.txt",text:"Conteúdo B"},{title:"A2.txt",text:"Conteúdo A"}]};
+  const p=await req(pv,input);assert.equal(p.items[2].duplicateOf,0);assert.equal(p.items[0].existingId,null);assert.equal((await req(ar)).length,0);
+  await req(imp,{...input,digest:p.digest,confirmed:false,selected:[1]},400);
+  await req(ar,{title:"B anterior",source:"Outra",text:"Conteúdo B"},201);
+  await req(imp,{...input,digest:p.digest,confirmed:true,selected:[0,1]},409);assert.equal((await req(ar)).length,1);
+  const p2=await req(pv,input);assert.ok(p2.items[1].existingId);
+  const r=await req(imp,{...input,digest:p2.digest,confirmed:true,selected:[0,2]},201);assert.deepEqual(r,{imported:1,duplicates:1});assert.equal((await req(ar)).length,2);
+  const structured={format:"structured",source:"Exportação fictícia",data:[{title:"Conversa",messages:[{role:"user",content:"Pergunta fictícia"}]}]};
+  const p3=await req(pv,structured);assert.equal(p3.items.length,1);await req(imp,{...structured,digest:p3.digest,confirmed:true,selected:[0]},201);
+  assert.equal((await req(ar)).length,3);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.82";
+const VERSION = "2.1-desktop-alpha.83";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -1145,6 +1145,43 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           finally{res.off("close",cancel);aiRunning=false;}
         }
         fail(404,"Operação IA local não disponível");
+      }
+      if(kind==="conversationArchives"&&parts.length===3&&["review-preview","review-import"].includes(parts[2])){
+        if(method!=="POST"||q.size)fail(405,"Operação de importação inválida");
+        const b=await jsonBody(req),commit=parts[2]==="review-import";
+        if(!plain(b)||Object.keys(b).sort().join(",")!==(commit?"confirmed,data,digest,format,selected,source":"data,format,source")||typeof b.source!=="string"||!b.source.trim()||b.source.length>80||[hubArchiveSource,"Núcleo local · busca semântica"].includes(b.source.trim())||!["structured","text-files"].includes(b.format))fail(400,"Importação revisada inválida");
+        if(commit&&(b.confirmed!==true||typeof b.digest!=="string"||!Array.isArray(b.selected)||!b.selected.length||b.selected.length>100||new Set(b.selected).size!==b.selected.length||b.selected.some(x=>!Number.isSafeInteger(x)||x<0)))fail(400,"Selecione e confirme os arquivos");
+        let parsed;
+        if(b.format==="structured")parsed=parseConversationExport(b.data,b.source);
+        else{
+          if(!Array.isArray(b.data)||!b.data.length||b.data.length>100)fail(400,"Selecione de 1 a 100 textos");
+          const records=b.data.map(r=>{
+            if(!plain(r)||Object.keys(r).sort().join(",")!=="text,title"||typeof r.title!=="string"||!r.title.trim()||r.title.length>200||typeof r.text!=="string"||!r.text.trim()||Buffer.byteLength(r.text,"utf8")>1024*1024)fail(400,"Título e texto de até 1 MiB obrigatórios");
+            return {title:r.title.trim(),source:b.source.trim(),text:r.text};
+          });
+          parsed={records,skipped:0,omittedParts:0,alternativeNodes:0,totalMessages:0};
+        }
+        const review=()=>{
+          const seen=new Map();
+          const items=parsed.records.map((r,index)=>{
+            const fingerprint=createHash("sha256").update(r.text).digest("hex");
+            const existing=s.db.prepare("SELECT id FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.digest')=? LIMIT 1").get(fingerprint)?.id??null;
+            const duplicateOf=seen.get(fingerprint)??null;if(duplicateOf===null)seen.set(fingerprint,index);
+            return {index,title:r.title,source:r.source,length:r.text.length,fingerprint,existingId:existing,duplicateOf};
+          });
+          const digest=createHash("sha256").update(JSON.stringify(items)).digest("hex");
+          return {digest,items:items.map(({fingerprint,...item})=>item),skipped:parsed.skipped,omittedParts:parsed.omittedParts,alternativeNodes:parsed.alternativeNodes,totalMessages:parsed.totalMessages};
+        };
+        if(!commit)return json(res,review());
+        const result=s.transaction(()=>{
+          const preview=review();
+          if(preview.digest!==b.digest)fail(409,"Dados ou duplicatas mudaram; gere nova prévia");
+          if(b.selected.some(i=>i>=parsed.records.length))fail(400,"Seleção inválida");
+          let imported=0,duplicates=0;
+          for(const i of b.selected){const r=s.importConversation(parsed.records[i]);if(r.duplicate)duplicates++;else imported++;}
+          return {imported,duplicates};
+        });
+        return json(res,result,201);
       }
       if(kind==="conversationArchives"){
         if(parts.length===3&&["structured-preview","structured-import"].includes(parts[2])&&method==="POST"){

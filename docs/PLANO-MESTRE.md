@@ -253,3 +253,6 @@ Console lista e seleciona janela, tenta colocar em primeiro plano e revalida ide
 
 ### Alpha 82 — Validação física versionada
 Roteiro de doze testes de aceitação, observações automáticas separadas, marcação explícita pelo proprietário, persistência por versão e relatório JSON privado sem dados de conteúdo. Ver PHYSICAL-ACCEPTANCE-001.md.
+
+### Alpha 83 — Importação revisada de documentos e conversas
+TXT/MD em lote e exportação estruturada JSON, prévia sem escrita de duplicatas, seleção, digest e confirmação atômica. Sem IA ou publicação; indexação histórica exige autorização separada. Ver ARCHIVE-IMPORT-REVIEW-001.md.

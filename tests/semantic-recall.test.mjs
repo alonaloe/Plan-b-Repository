@@ -2274,3 +2274,40 @@ test("Cliente visual Ollama: exige GGUF local com vision e envia imagem somente 
  remote=false;assert.equal((await client.chat(input)).text,"Descrição fictícia");
  assert.deepEqual(chatCalls[0].messages[1].images,[input.image]);
 });
+
+test("PDF local: prévia, seleção, páginas vazias, deduplicação e memória",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-pdf-")),distDir=join(root,"dist");let run;let calls=0;
+ const pdfTextEngine={status:()=>({available:true}),extract:async({bytes,first,last})=>{calls++;assert.equal(bytes.subarray(0,5).toString(),"%PDF-");assert.equal(first,1);assert.equal(last,3);return [{page:1,text:"Primeira página fictícia sobre astronomia"},{page:2,text:""},{page:3,text:"Terceira página fictícia sobre oceanos"}];}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir:join(root,"data"),port:0,mobilePort:0,pdfTextEngine});
+  const req=async(path,body,status=200,method=body===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const doc=await req("/api/document-capture",{name:"estudo.pdf",category:"Outro",note:"",base64:Buffer.from("%PDF-1.4\nficticio").toString("base64"),confirmed:true},201);
+  const route="/api/document-pdf/",input={cardId:doc.card.id,fileId:doc.attachments[0].id,first:1,last:3,confirmed:true};
+  assert.equal((await req(route+"status")).available,true);
+  await req(route+"preview",{...input,confirmed:false},400);await req(route+"preview",{...input,last:51},400);assert.equal(calls,0);
+  const p=await req(route+"preview",input);assert.equal(p.empty,1);assert.equal((await req("/api/conversationArchives")).length,0);
+  await req(route+"save",{ticket:p.ticket,selected:[2],confirmed:true},400);
+  assert.deepEqual(await req(route+"save",{ticket:p.ticket,selected:[1,3],confirmed:true},201),{imported:2,duplicates:0});
+  await req(route+"save",{ticket:p.ticket,selected:[1],confirmed:true},409);
+  const again=await req(route+"preview",input);assert.deepEqual(await req(route+"save",{ticket:again.ticket,selected:[1],confirmed:true},201),{imported:0,duplicates:1});
+  assert.equal((await req("/api/personal-recall",{query:"oceanos",includeArchives:true})).total,1);
+  assert.equal((await req("/api/cards/"+doc.card.id)).body,"");
+  const stale=await req(route+"preview",input);await req("/api/files/"+input.fileId,undefined,200,"DELETE");await req(route+"save",{ticket:stale.ticket,selected:[1],confirmed:true},404);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Extrator Poppler real: PDF de três páginas, intervalo e página sem texto",async t=>{
+ const {createPdfTextEngine}=await import("../desktop/document-text.mjs"),engine=createPdfTextEngine();
+ if(!engine.status().available){t.skip("Poppler não instalado neste ambiente");return;}
+ // Small valid, uncompressed PDF fixture with computed xref and three pages.
+ const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+  ...[7,8,9].map(n=>"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents "+n+" 0 R >>"),
+  "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ...["BT /F1 18 Tf 72 720 Td (First page) Tj ET","","BT /F1 18 Tf 72 720 Td (Third page) Tj ET"].map(s=>"<< /Length "+Buffer.byteLength(s)+" >>\nstream\n"+s+"\nendstream")];
+ let raw="%PDF-1.4\n",offsets=[0];for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(raw));raw+=(i+1)+" 0 obj\n"+objects[i]+"\nendobj\n";}
+ const xref=Buffer.byteLength(raw);raw+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
+ const bytes=Buffer.from(raw),result=await engine.extract({bytes,first:1,last:50});
+ assert.deepEqual(result,[{page:1,text:"First page"},{page:2,text:""},{page:3,text:"Third page"}]);
+ assert.deepEqual(await engine.extract({bytes,first:2,last:3}),result.slice(1));
+ await assert.rejects(()=>engine.extract({bytes:Buffer.from("%PDF-1.4\ninvalid"),first:1,last:3}),e=>e.status===422);
+});

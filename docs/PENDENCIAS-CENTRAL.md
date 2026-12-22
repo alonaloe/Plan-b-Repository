@@ -39,3 +39,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 93: fila offline de documentos independente com recibo confirmado, capacidade e vínculo; falta teste físico IndexedDB/PWA, envio programado e extração PDF/OCR.
 
 - Alpha 94: descrição/transcrição sugerida de PNG/JPEG por modelo visual Ollama local, revisão e gravação explícitas; faltam OCR determinístico, PDF e teste com modelo visual físico instalado.
+
+- Alpha 95: leitura de PDF com texto extraível por páginas, motor Poppler opcional, preservar originais. Falta empacotar/configurar motor Windows, OCR de páginas escaneadas e teste no PC real.

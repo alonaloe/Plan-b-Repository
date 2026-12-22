@@ -79,6 +79,7 @@ export default function CentralWork(){
     <div style={{display:"flex",gap:10,flexWrap:"wrap"}}><span className="chip">{status.historyIndexActive?"Indexação em processamento":running||status.triageActive?"Triagem em processamento":status.localAiBusy?"IA local ocupada":"IA local livre"}</span><span className="chip">{status.voiceActive?"Voz em transcrição":"Voz sem transcrição ativa"}</span><button className="chip" disabled={running||indexRunning||voiceBusy} onClick={()=>go({module:"autopilot"})}>{status.autopilot.enabled?"Autopilot ativo":"Autopilot desativado"}{status.autopilot.deferred?" · adiado":""} <ArrowUpRight size={12}/></button></div>
     <AutopilotAlerts/>
     <PhysicalAcceptance/>
+    <MamonPeriodReport/>
     <div style={{display:"grid",gap:6}}>
      <strong>Transcrição de áudio local</strong>
      <p className="small muted">{status.voice.ready?"Arquivos do motor encontrados":"Motor local não instalado"} · {status.voice.paused?"Novos trabalhos pausados":"Fila habilitada"} · {status.voice.automatic?"Novos áudios automáticos":"Inclusão manual"}</p>
@@ -103,6 +104,32 @@ export default function CentralWork(){
  </section>;
 }
 
+type FinanceCurrency={currency:string;assets:number;liabilities:number;recordedNet:number;credits:number;debits:number;flow:number;accountCount:number;oldestBalance:string|null;newestBalance:string|null};
+type FinanceAccountReport={id:number;name:string;currency:string;kind:string;balanceCents:number;asOf:string;count:number;credits:number;debits:number;net:number};
+type FinanceReport={from:string;to:string;currencies:FinanceCurrency[];accounts:FinanceAccountReport[]};
+const money=(cents:number,currency:string)=>new Intl.NumberFormat("pt-BR",{style:"currency",currency}).format(cents/100);
+function MamonPeriodReport(){
+ const today=new Date(),day=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+ const [from,setFrom]=useState(()=>day(new Date(today.getFullYear(),today.getMonth(),1))),[to,setTo]=useState(()=>day(today)),[report,setReport]=useState<FinanceReport|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const op=useRef<AbortController|null>(null);useEffect(()=>()=>op.current?.abort(),[]);
+ async function load(){if(op.current)return;const c=new AbortController();op.current=c;setBusy(true);setReport(null);setError("");
+  try{const r=await localRequest<FinanceReport>("/api/mamon-report",c.signal,{from,to});if(!c.signal.aborted)setReport(r);}
+  catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Relatório indisponível");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ function exportReport(){if(!report)return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="Plan-B-Mamon-"+report.from+"-"+report.to+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ return <details className="panel" style={{padding:8}}><summary>Mamon — consolidação por moeda</summary>
+  <p className="small muted">Saldos registrados e extratos importados são informações distintas. Não somamos moedas nem misturamos extratos com lançamentos manuais; transferências internas podem aparecer como entrada e saída. Não é saldo bancário em tempo real.</p>
+  <label>Início<input type="date" className="input" value={from} disabled={busy} onChange={e=>{setFrom(e.target.value);setReport(null);}}/></label>
+  <label>Fim<input type="date" className="input" value={to} disabled={busy} onChange={e=>{setTo(e.target.value);setReport(null);}}/></label>
+  <button className="btn" disabled={busy||!from||!to||from>to} onClick={()=>void load()}>Consolidar registros locais</button>
+  {error&&<p role="alert">{error}</p>}
+  {report&&<><p className="small">Extratos: {report.from} a {report.to}</p>{report.currencies.length===0&&<p className="muted">Nenhuma conta cadastrada.</p>}
+   {report.currencies.map(c=><article className="panel" style={{padding:8}} key={c.currency}><strong>{c.currency} · {c.accountCount} contas</strong><p>Ativos registrados: {money(c.assets,c.currency)} · passivos: {money(c.liabilities,c.currency)}</p><p>Diferença dos saldos cadastrados: {money(c.recordedNet,c.currency)}</p><p className="small muted">Datas dos saldos: {c.oldestBalance} a {c.newestBalance}</p><p>Extratos: entradas {money(c.credits,c.currency)} · saídas {money(c.debits,c.currency)} · líquido {money(c.flow,c.currency)}</p></article>)}
+   <details><summary>Detalhamento por conta</summary>{report.accounts.map(a=><p className="small" key={a.id}><strong>{a.name}</strong> · {a.kind} · {money(a.balanceCents,a.currency)} em {a.asOf} · {a.count} movimentos · líquido {money(a.net,a.currency)}</p>)}</details>
+   <button className="btn" onClick={exportReport}>Exportar relatório privado JSON</button></>}
+ </details>;
+}
 const physicalSteps:Record<string,[string,string]>={
  install:["Instalação no Windows","Abra o pacote em uma pasta de teste e inicie o Plan-B pelo Launcher."],
  offlineRestart:["Reabertura sem internet","Crie uma nota fictícia, desligue a internet, feche e reabra. Verifique a nota."],

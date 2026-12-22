@@ -2020,3 +2020,21 @@ test("AutoControl sequência: validação prévia integral, identidade, falha e 
  calls.length=0;await assert.rejects(()=>executeKeyboardSequence(raw,{execute:async a=>{calls.push(a);if(calls.length===2)throw Error("falha fictícia");return {ok:true};}}),/passo 2/);assert.equal(calls.length,2);
  const ctl=new AbortController();calls.length=0;await assert.rejects(()=>executeKeyboardSequence(raw,{signal:ctl.signal,execute:async a=>{calls.push(a);ctl.abort();return {ok:true};}}));assert.equal(calls.length,1);
 });
+
+test("Mamon consolida saldos e extratos por moeda, sem duplicar lançamentos manuais nem alterar registros",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-finance-report-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/financeAccounts",{name:"Conta teste USD",currency:"USD",kind:"ativo",balanceCents:100000,asOf:"2026-01-31"},201);
+  await req("/api/financeAccounts",{name:"Passivo teste USD",currency:"USD",kind:"passivo",balanceCents:25000,asOf:"2026-02-01"},201);
+  await req("/api/financeAccounts",{name:"Conta teste BRL",currency:"BRL",kind:"ativo",balanceCents:500000,asOf:"2026-02-01"},201);
+  const csv="id,date,description,amount\na,2026-01-01,Entrada,100\nb,2026-01-31,Saida,-20\nc,2026-02-01,Outro,50";
+  const prev=await req("/api/mamon-statement/preview",{accountId:a.id,csv});await req("/api/mamon-statement/import",{accountId:a.id,csv,digest:prev.digest,confirmed:true},201);
+  await req("/api/transactions",{kind:"entrada",amountCents:999999,description:"Manual",date:"2026-01-10"},201);
+  const input={from:"2026-01-01",to:"2026-01-31"},report=await req("/api/mamon-report",input),usd=report.currencies.find(c=>c.currency==="USD"),brl=report.currencies.find(c=>c.currency==="BRL");
+  assert.equal(usd.assets,100000);assert.equal(usd.liabilities,25000);assert.equal(usd.recordedNet,75000);assert.equal(usd.credits,10000);assert.equal(usd.debits,2000);assert.equal(usd.flow,8000);assert.equal(brl.assets,500000);assert.equal(brl.flow,0);assert.equal(report.accounts.find(r=>r.id===a.id).count,2);
+  await req("/api/mamon-report",{from:"2026-01-31",to:"2026-01-01"},400);await req("/api/mamon-report",{...input,extra:true},400);
+  assert.deepEqual(await req("/api/mamon-report",input),report);assert.equal((await req("/api/mamon-statement/list",{accountId:a.id})).total,3);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

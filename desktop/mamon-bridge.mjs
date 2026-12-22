@@ -42,6 +42,36 @@ export function reconcile(rows,from,to,openingCents,closingCents){
  return {count:selected.length,credits,debits,openingCents,closingCents,expectedCents,differenceCents,matched:differenceCents===0};
 }
 
+// A report of recorded balances and imported movements, without projection,
+ // currency conversion or combining the ledger with manual transactions.
+export function financePeriodReport(accounts,movements,input){
+ if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="from,to"||!validDay(input.from)||!validDay(input.to)||input.from>input.to||Date.parse(input.to)-Date.parse(input.from)>366*86400000)fail(400,"Selecione período de até 367 dias");
+ const plus=(a,b)=>{const n=a+b;if(!Number.isSafeInteger(n))fail(409,"Total excede precisão segura");return n;};
+ const currencies=new Map(),rows=[];
+ for(const a of accounts){
+  if(!["USD","BRL","EUR","CAD"].includes(a.currency)||!["ativo","passivo"].includes(a.kind)||!Number.isSafeInteger(a.balanceCents)||a.balanceCents<0||!validDay(a.asOf))fail(409,"Saldo cadastrado inválido");
+  const r={id:a.id,name:a.name,currency:a.currency,kind:a.kind,balanceCents:a.balanceCents,asOf:a.asOf,count:0,credits:0,debits:0,net:0};
+  rows.push(r);
+  if(!currencies.has(a.currency))currencies.set(a.currency,{currency:a.currency,assets:0,liabilities:0,recordedNet:0,credits:0,debits:0,flow:0,accountCount:0,oldestBalance:null,newestBalance:null});
+  const c=currencies.get(a.currency);c.accountCount++;
+  if(a.kind==="ativo")c.assets=plus(c.assets,a.balanceCents);else c.liabilities=plus(c.liabilities,a.balanceCents);
+  c.oldestBalance=c.oldestBalance===null||a.asOf<c.oldestBalance?a.asOf:c.oldestBalance;
+  c.newestBalance=c.newestBalance===null||a.asOf>c.newestBalance?a.asOf:c.newestBalance;
+ }
+ const byId=new Map(rows.map(r=>[r.id,r]));
+ for(const m of movements){
+  if(!validDay(m.date)||!Number.isSafeInteger(m.amountCents))fail(409,"Extrato cadastrado inválido");
+  if(m.date<input.from||m.date>input.to)continue;
+  const r=byId.get(m.accountId);if(!r)fail(409,"Extrato sem conta correspondente");
+  r.count++;if(m.amountCents>0)r.credits=plus(r.credits,m.amountCents);else r.debits=plus(r.debits,-m.amountCents);
+ }
+ for(const r of rows){
+  r.net=plus(r.credits,-r.debits);
+  const c=currencies.get(r.currency);c.credits=plus(c.credits,r.credits);c.debits=plus(c.debits,r.debits);
+ }
+ for(const c of currencies.values()){c.recordedNet=plus(c.assets,-c.liabilities);c.flow=plus(c.credits,-c.debits);}
+ return {from:input.from,to:input.to,currencies:[...currencies.values()].sort((a,b)=>a.currency.localeCompare(b.currency)),accounts:rows};
+}
 const BASE="https://paper-api.alpaca.markets";
 const num=v=>typeof v==="string"&&/^-?\d+(\.\d+)?$/.test(v)&&v.length<=40?v:null;
 async function responseJSON(r){

@@ -262,3 +262,6 @@ Pré-validação integral, confirmação explícita de até dez ações de tecla
 
 ### Alpha 85 — Mamon: consolidação local por moeda
 Relatório por conta e moeda, saldos cadastrados com datas distintas, entradas/saídas importadas por período, sem somar moedas ou duplicar lançamentos manuais. Exportação local JSON. Ver MAMON-REPORT-001.md.
+
+### Alpha 86 — Planejamento geográfico e comparação veicular locais
+Locais cadastrados com coordenadas, distância geodésica, seleção ordenada ou vizinho mais próximo, retorno opcional. Veículos/anúncios selecionados com odômetro normalizado e valores associados por moeda/tipo/status. Ver GEO-VEH-PLAN-001.md.

@@ -80,6 +80,8 @@ export default function CentralWork(){
     <AutopilotAlerts/>
     <PhysicalAcceptance/>
     <MamonPeriodReport/>
+    <LocalTravelPlanning/>
+    <LocalVehicleCompare/>
     <div style={{display:"grid",gap:6}}>
      <strong>Transcrição de áudio local</strong>
      <p className="small muted">{status.voice.ready?"Arquivos do motor encontrados":"Motor local não instalado"} · {status.voice.paused?"Novos trabalhos pausados":"Fila habilitada"} · {status.voice.automatic?"Novos áudios automáticos":"Inclusão manual"}</p>
@@ -128,6 +130,47 @@ function MamonPeriodReport(){
    {report.currencies.map(c=><article className="panel" style={{padding:8}} key={c.currency}><strong>{c.currency} · {c.accountCount} contas</strong><p>Ativos registrados: {money(c.assets,c.currency)} · passivos: {money(c.liabilities,c.currency)}</p><p>Diferença dos saldos cadastrados: {money(c.recordedNet,c.currency)}</p><p className="small muted">Datas dos saldos: {c.oldestBalance} a {c.newestBalance}</p><p>Extratos: entradas {money(c.credits,c.currency)} · saídas {money(c.debits,c.currency)} · líquido {money(c.flow,c.currency)}</p></article>)}
    <details><summary>Detalhamento por conta</summary>{report.accounts.map(a=><p className="small" key={a.id}><strong>{a.name}</strong> · {a.kind} · {money(a.balanceCents,a.currency)} em {a.asOf} · {a.count} movimentos · líquido {money(a.net,a.currency)}</p>)}</details>
    <button className="btn" onClick={exportReport}>Exportar relatório privado JSON</button></>}
+ </details>;
+}
+type PlaceOption={id:number;name:string;latitude:number|null;longitude:number|null};
+type GeoResult={method:string;distanceType:string;stops:{id:number;name:string;latitude:number;longitude:number}[];legs:{fromId:number;toId:number;km:number}[];totalKm:number};
+type VehicleOption={id:number;title:string;kind:string;status:string};
+type VehicleItem={id:number;title:string;kind:string;make:string;model:string;year:number|null;odometerKm:number|null;originalOdometer:number|null;originalUnit:string;amountCents:number|null;currency:string;date:string;status:string;relatedCount:number;knownCosts:{currency:string;kind:string;status:string;amountCents:number;count:number}[]};
+function useLocalPlanning<T,R>(listPath:string,route:string){
+ const [items,setItems]=useState<T[]>([]),[result,setResult]=useState<R|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const operation=useRef<AbortController|null>(null);useEffect(()=>()=>operation.current?.abort(),[]);
+ async function run(body?:unknown){if(operation.current)return;const c=new AbortController();operation.current=c;setBusy(true);setError("");setResult(null);
+  try{if(body===undefined){const r=await localRequest<T[]>(listPath,c.signal);if(!c.signal.aborted)setItems(r);}else{const r=await localRequest<R>(route,c.signal,body);if(!c.signal.aborted)setResult(r);}}
+  catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Consulta indisponível");}
+  finally{if(operation.current===c){operation.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ return {items,result,setResult,busy,error,run};
+}
+function LocalTravelPlanning(){
+ const {items,result,setResult,busy,error,run}=useLocalPlanning<PlaceOption,GeoResult>("/api/geoPlaces","/api/geo-plan");
+ const [ids,setIds]=useState<number[]>([]),[optimize,setOptimize]=useState(false),[roundTrip,setRoundTrip]=useState(false);
+ const available=items.filter(p=>p.latitude!==null&&p.longitude!==null);
+ function change(next:number[]){setIds(next);setResult(null);}
+ return <details className="panel" style={{padding:8}}><summary>Mapa — planejamento local de paradas</summary>
+  <p className="small muted">Usa locais já cadastrados com coordenadas, sem internet. Distância em linha geodésica, não rota rodoviária, tempo de viagem ou navegação. A ordenação por proximidade é aproximada.</p>
+  <button className="btn" disabled={busy} onClick={()=>{change([]);void run();}}>Carregar locais</button>
+  {available.map(p=><label key={p.id} style={{display:"block"}}><input type="checkbox" checked={ids.includes(p.id)} disabled={busy||!ids.includes(p.id)&&ids.length>=20} onChange={e=>change(e.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/> {p.name}{ids.includes(p.id)?" · parada "+(ids.indexOf(p.id)+1):""}</label>)}
+  <label style={{display:"block"}}><input type="checkbox" checked={optimize} disabled={busy} onChange={e=>{setOptimize(e.target.checked);setResult(null);}}/> Ordenar por vizinho mais próximo (mantém a primeira parada)</label>
+  <label style={{display:"block"}}><input type="checkbox" checked={roundTrip} disabled={busy} onChange={e=>{setRoundTrip(e.target.checked);setResult(null);}}/> Retornar ao primeiro local</label>
+  <button className="btn" disabled={busy||ids.length<2} onClick={()=>void run({ids,optimize,returnToStart:roundTrip})}>Calcular percurso aproximado</button>
+  {error&&<p role="alert">{error}</p>}
+  {result&&<><strong>{result.totalKm.toLocaleString("pt-BR")} km em linha geodésica</strong><ol>{result.stops.map((p,i)=><li key={i}>{p.name}{i>0?" · "+result.legs[i-1].km.toLocaleString("pt-BR")+" km":""}</li>)}</ol></>}
+ </details>;
+}
+function LocalVehicleCompare(){
+ const {items,result,setResult,busy,error,run}=useLocalPlanning<VehicleOption,{items:VehicleItem[]}>("/api/vehicleRecords","/api/vehicle-compare");
+ const [ids,setIds]=useState<number[]>([]);function change(next:number[]){setIds(next);setResult(null);}
+ return <details className="panel" style={{padding:8}}><summary>Veículos — comparação de registros</summary>
+  <p className="small muted">Compare seus veículos e anúncios cadastrados. Valores são registros manuais, não preços de mercado atuais. Custos vinculados são separados por moeda, tipo e status; não representam custo total de propriedade.</p>
+  <button className="btn" disabled={busy} onClick={()=>{change([]);void run();}}>Carregar registros</button>
+  {items.filter(r=>["veiculo","anuncio"].includes(r.kind)).map(r=><label style={{display:"block"}} key={r.id}><input type="checkbox" disabled={busy||!ids.includes(r.id)&&ids.length>=10} checked={ids.includes(r.id)} onChange={e=>change(e.target.checked?[...ids,r.id]:ids.filter(id=>id!==r.id))}/> {r.title} · {r.kind} · {r.status}</label>)}
+  <button className="btn" disabled={busy||ids.length<2} onClick={()=>void run({ids})}>Comparar selecionados</button>
+  {error&&<p role="alert">{error}</p>}{result?.items.map(r=><article className="panel" style={{padding:8}} key={r.id}><strong>{r.title}</strong><p>{r.make} {r.model} {r.year??""} · {r.status}</p><p>Valor registrado: {r.amountCents===null?"não informado":money(r.amountCents,r.currency)}{r.date?" · "+r.date:""}</p><p>Odômetro: {r.odometerKm===null?"não informado":r.originalOdometer+" "+r.originalUnit+" (≈ "+r.odometerKm+" km)"}</p><p className="small muted">{r.relatedCount} registros associados não arquivados</p>{r.knownCosts.map((c,i)=><p className="small" key={i}>{c.kind} · {c.status} · {c.count} registro(s) · {money(c.amountCents,c.currency)}</p>)}</article>)}
  </details>;
 }
 const physicalSteps:Record<string,[string,string]>={

@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.85";
+const VERSION = "2.1-desktop-alpha.86";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -211,6 +211,35 @@ const memoryDigest=r=>createHash("sha256").update(JSON.stringify([r.id,r.title,r
 function memoryExcerpt(row,start){
  const r={id:row.id,title:row.title,source:row.source,start,excerpt:row.text.slice(start,start+1800)};
  return {...r,digest:memoryDigest(r)};
+}
+// Local geographic planning: great-circle distances, not driving directions.
+function airKm(a,b){
+ const rad=n=>n*Math.PI/180,lat=rad(b.latitude-a.latitude),lon=rad(b.longitude-a.longitude);
+ const h=Math.sin(lat/2)**2+Math.cos(rad(a.latitude))*Math.cos(rad(b.latitude))*Math.sin(lon/2)**2;
+ return 6371.0088*2*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));
+}
+function geoPlan(store,b){
+ if(!plain(b)||Object.keys(b).sort().join(",")!=="ids,optimize,returnToStart"||!Array.isArray(b.ids)||b.ids.length<2||b.ids.length>20||b.ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(b.ids).size!==b.ids.length||typeof b.optimize!=="boolean"||typeof b.returnToStart!=="boolean")fail(400,"Selecione de 2 a 20 locais distintos");
+ const places=b.ids.map(id=>store.requireRecord("geoPlaces",id));
+ if(places.some(p=>typeof p.latitude!=="number"||!Number.isFinite(p.latitude)||typeof p.longitude!=="number"||!Number.isFinite(p.longitude)||Math.abs(p.latitude)>90||Math.abs(p.longitude)>180))fail(400,"Todos os locais precisam de coordenadas");
+ const ordered=[places[0]],remaining=places.slice(1);
+ if(b.optimize)while(remaining.length){let best=0;for(let i=1;i<remaining.length;i++)if(airKm(ordered.at(-1),remaining[i])<airKm(ordered.at(-1),remaining[best]))best=i;ordered.push(remaining.splice(best,1)[0]);}
+ else ordered.push(...remaining);
+ if(b.returnToStart)ordered.push(ordered[0]);
+ const legs=[];let total=0;for(let i=1;i<ordered.length;i++){const km=airKm(ordered[i-1],ordered[i]);total+=km;legs.push({fromId:ordered[i-1].id,toId:ordered[i].id,km:Math.round(km*1000)/1000});}
+ return {method:b.optimize?"nearest-neighbor":"selected-order",distanceType:"great-circle",stops:ordered.map(({id,name,latitude,longitude})=>({id,name,latitude,longitude})),legs,totalKm:Math.round(total*1000)/1000};
+}
+function vehicleCompare(store,b){
+ if(!plain(b)||Object.keys(b).join(",")!=="ids"||!Array.isArray(b.ids)||b.ids.length<2||b.ids.length>10||b.ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(b.ids).size!==b.ids.length)fail(400,"Selecione de 2 a 10 veículos ou anúncios distintos");
+ const all=store.list("vehicleRecords");
+ return {items:b.ids.map(id=>{
+  const r=store.requireRecord("vehicleRecords",id);
+  if(!["veiculo","anuncio"].includes(r.kind))fail(400,"Selecione veículo ou anúncio");
+  const related=all.filter(x=>x.vehicleId===id&&x.status!=="arquivado");
+  const groups=new Map();
+  for(const x of related){if(x.amountCents===null)continue;const key=x.currency+":"+x.kind+":"+x.status;const g=groups.get(key)??{currency:x.currency,kind:x.kind,status:x.status,amountCents:0,count:0};g.amountCents+=x.amountCents;if(!Number.isSafeInteger(g.amountCents))fail(409,"Soma excede precisão segura");g.count++;groups.set(key,g);}
+  return {id:r.id,title:r.title,kind:r.kind,make:r.make,model:r.model,year:r.year,odometerKm:r.odometer===null?null:Math.round(r.odometer*(r.unit==="mi"?1.609344:1)),originalOdometer:r.odometer,originalUnit:r.unit,amountCents:r.amountCents,currency:r.currency,date:r.date,status:r.status,relatedCount:related.length,knownCosts:[...groups.values()]};
+ })};
 }
 function createStore(dataDir) {
   mkdirSync(dataDir,{recursive:true});
@@ -952,6 +981,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         fail(400,"Operação Autopilot inválida");
       }
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="geo-plan"||kind==="vehicle-compare"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de planejamento inválida");
+        const b=await jsonBody(req);return json(res,kind==="geo-plan"?geoPlan(s,b):vehicleCompare(s,b));
+      }
       if(kind==="mamon-report"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de relatório inválida");
         return json(res,financePeriodReport(s.list("financeAccounts"),s.list("financeMovements"),await jsonBody(req)));

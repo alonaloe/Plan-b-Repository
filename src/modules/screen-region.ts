@@ -12,3 +12,12 @@ export function regionFromPoints(a:Point,b:Point,sourceWidth:number,sourceHeight
  const r={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y),sourceWidth,sourceHeight};
  return validRegion(r)?r:null;
 }
+
+// Convert native window-relative bounds into the downscaled captured image.
+export function elementRegion(b:{x:number;y:number;width:number;height:number},nativeWidth:number,nativeHeight:number,imageWidth:number,imageHeight:number):ScreenRegion|null{
+ if(!validRegion({...b,sourceWidth:nativeWidth,sourceHeight:nativeHeight})||![imageWidth,imageHeight].every(Number.isSafeInteger)||imageWidth<1||imageHeight<1||imageWidth>nativeWidth||imageHeight>nativeHeight||Math.max(imageWidth,imageHeight)>1920)return null;
+ const x=Math.floor(b.x*imageWidth/nativeWidth),y=Math.floor(b.y*imageHeight/nativeHeight);
+ const right=Math.ceil((b.x+b.width)*imageWidth/nativeWidth),bottom=Math.ceil((b.y+b.height)*imageHeight/nativeHeight);
+ const r={x,y,width:right-x,height:bottom-y,sourceWidth:imageWidth,sourceHeight:imageHeight};
+ return validRegion(r)?r:null;
+}

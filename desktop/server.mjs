@@ -10,7 +10,7 @@ import {createMobileGateway} from "./mobile-gateway.mjs";
 import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} from "./quick-capture.mjs";
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
-import { createAutoControl, autoControlSummary, validateScreenCapture, validWindowTarget, validateWindowElements } from "./autocontrol.mjs";
+import { createAutoControl, autoControlSummary, validateScreenCapture, validWindowTarget, validateWindowElements, validateWindowVisual } from "./autocontrol.mjs";
 import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport} from "./mamon-bridge.mjs";
 import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.104";
+const VERSION = "2.1-desktop-alpha.105";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -514,9 +514,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   try{s=createStore(resolve(dataDir));memoryLinks=createMemoryLinks(s);}catch(e){s?.db.close();releaseLock();throw e;}
   const ownerAccess=createOwnerAccess(s);
   const auditDir=join(resolve(dataDir),"AutoControl");
-  const autoControl=createAutoControl({auditDir,...(windowCaptureEngine?{windowCapture:windowCaptureEngine.capture,inventoryProvider:windowCaptureEngine.inventory,...(windowCaptureEngine.elements?{elementReader:windowCaptureEngine.elements}:{})}:{})});
+  const autoControl=createAutoControl({auditDir,...(windowCaptureEngine?{windowCapture:windowCaptureEngine.capture,inventoryProvider:windowCaptureEngine.inventory,...(windowCaptureEngine.elements?{elementReader:windowCaptureEngine.elements}:{}),...(windowCaptureEngine.visual?{visualReader:windowCaptureEngine.visual}:{})}:{})});
   const windowAvailable=windowCaptureEngine?windowCaptureEngine.available===true:process.platform==="win32";
   const windowTickets=new Map();
+  const visualAvailable=windowCaptureEngine?typeof windowCaptureEngine.visual==="function"&&windowAvailable:windowAvailable;
   const elementsAvailable=windowCaptureEngine?typeof windowCaptureEngine.elements==="function"&&windowAvailable:windowAvailable;
   let origin;
   let aiRunning=false,backupWorker=null;
@@ -1516,7 +1517,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="autocontrol"){
         if(parts.length!==3||q.size)fail(404,"Operação não encontrada");
         if(parts[2]==="status"&&method==="GET")return json(res,await autoControlSummary(auditDir));
-        if(parts[2]==="screen-ocr-status"&&method==="GET")return json(res,{captureAvailable:process.platform==="win32",windowCaptureAvailable:windowAvailable,windowElementsAvailable:elementsAvailable,ocrAvailable:documentOcrEngine.status().available,languages:OCR_LANGUAGES});
+        if(parts[2]==="screen-ocr-status"&&method==="GET")return json(res,{captureAvailable:process.platform==="win32",windowCaptureAvailable:windowAvailable,windowElementsAvailable:elementsAvailable,windowVisualAvailable:visualAvailable,ocrAvailable:documentOcrEngine.status().available,languages:OCR_LANGUAGES});
         if(parts[2]==="window-list"&&method==="POST"){
           const b=await jsonBody(req);if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a listagem local de janelas");
           if(!windowAvailable)fail(501,"Disponível somente no Windows");
@@ -1533,6 +1534,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             items.push({ticket,name:r.name.slice(0,200),title:r.title.slice(0,300)});
           }
           return json(res,{items,expiresAt:new Date(expires).toISOString()});
+        }
+        if(parts[2]==="window-visual"&&method==="POST"){
+          const b=await jsonBody(req);if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,ticket"||b.confirmed!==true||typeof b.ticket!=="string")fail(400,"Confirme leitura visual da janela");
+          if(!visualAvailable)fail(501,"Leitura visual disponível somente no Windows");
+          if(autoControl.status().active)fail(409,"Consulta AutoControl em andamento");
+          const t=windowTickets.get(b.ticket);if(!t||t.expires<=Date.now())fail(409,"Lista de janelas expirada; atualize");
+          windowTickets.delete(b.ticket);
+          const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const result=validateWindowVisual(await autoControl.inspectVisual(t.target,true,controller.signal));
+            if(controller.signal.aborted||res.destroyed)return;
+            if(ownerAccess.enabled()&&!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+            const at=now();return json(res,{image:{...result.image,at,captureKind:"window"},elements:{...result.elements,at},at});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;if(e.status)throw e;fail(503,"Leitura combinada indisponível: confira foco, geometria e compatibilidade");}finally{res.off("close",cancel);}
         }
         if(parts[2]==="window-elements"&&method==="POST"){
           const b=await jsonBody(req);if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,ticket"||b.confirmed!==true||typeof b.ticket!=="string")fail(400,"Confirme a janela e leitura de elementos");

@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState,type PointerEvent} from "react";
-import {imagePoint,regionFromPoints,validRegion,type ScreenRegion,type Point} from "./screen-region";
+import {elementRegion,imagePoint,regionFromPoints,validRegion,type ScreenRegion,type Point} from "./screen-region";
 import {ScanText} from "lucide-react";
 import {useApp} from "../store";
 
 type Capture={width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string;captureKind?:"window"};
-type Status={captureAvailable:boolean;windowCaptureAvailable:boolean;windowElementsAvailable:boolean;ocrAvailable:boolean;languages:string[]};
+type Status={captureAvailable:boolean;windowCaptureAvailable:boolean;windowElementsAvailable:boolean;windowVisualAvailable:boolean;ocrAvailable:boolean;languages:string[]};
 type WindowChoice={ticket:string;name:string;title:string};
 type WindowElement={role:string;name:string;enabled:boolean;depth:number;bounds:{x:number;y:number;width:number;height:number}};
 type ElementSnapshot={items:WindowElement[];scanned:number;truncated:boolean;at:string};
@@ -17,7 +17,7 @@ export default function CentralScreenOcr(){
  const {bump}=useApp(),[status,setStatus]=useState<Status|null>(null),[image,setImage]=useState<Capture|null>(null),[preview,setPreview]=useState<Preview|null>(null),[text,setText]=useState(""),[title,setTitle]=useState(""),[language,setLanguage]=useState("por+eng"),[busy,setBusy]=useState(""),[note,setNote]=useState("");
  const op=useRef<AbortController|null>(null),live=useRef(false),imgRef=useRef<HTMLImageElement|null>(null),drag=useRef<{id:number;start:Point}|null>(null);
  const [windows,setWindows]=useState<WindowChoice[]>([]),[selectedWindow,setSelectedWindow]=useState(""),[windowExpiry,setWindowExpiry]=useState("");
- const [elements,setElements]=useState<ElementSnapshot|null>(null),[elementFilter,setElementFilter]=useState("");
+ const [elements,setElements]=useState<ElementSnapshot|null>(null),[elementFilter,setElementFilter]=useState(""),[aligned,setAligned]=useState(false);
  const [region,setRegion]=useState<ScreenRegion|null>(null),[selecting,setSelecting]=useState(false);
  function invalidatePreview(){void discard(preview);setPreview(null);setText("");setTitle("");}
  function chooseRegion(r:ScreenRegion|null){invalidatePreview();setRegion(r);}
@@ -39,22 +39,35 @@ export default function CentralScreenOcr(){
   try{await fn(c);}catch(e){if(live.current&&!c.signal.aborted)setNote(e instanceof Error?e.message:"Operação não concluída.");}
   finally{if(op.current===c){op.current=null;if(live.current){setBusy("");if(c.signal.aborted)setNote("Operação cancelada.");}}}
  }
- function clear(){void discard(preview);setImage(null);setPreview(null);setText("");setTitle("");setRegion(null);setSelecting(false);drag.current=null;}
+ function clear(){setAligned(false);setElements(null);setElementFilter("");void discard(preview);setImage(null);setPreview(null);setText("");setTitle("");setRegion(null);setSelecting(false);drag.current=null;}
  async function capture(){
   if(!window.confirm("Capturar uma vez o monitor principal? Feche dados pessoais e senhas. Você tem 3 segundos para trocar de janela; F12 cancela."))return;
   clear();await run("Capturando…",async c=>{const r=await request<Capture>("capture",c.signal,{confirmed:true});if(!c.signal.aborted&&live.current){setImage(r);setNote("Confira a imagem antes de reconhecer o texto.");}});
  }
  async function listWindows(){
   if(!window.confirm("Listar nomes e títulos de janelas locais? Eles podem conter informações pessoais. Não serão arquivados."))return;
-  setWindows([]);setSelectedWindow("");setWindowExpiry("");setElements(null);setElementFilter("");
+  setWindows([]);setSelectedWindow("");setWindowExpiry("");setElements(null);setElementFilter("");setAligned(false);
   await run("Consultando janelas…",async c=>{const r=await request<{items:WindowChoice[];expiresAt:string}>("window-list",c.signal,{confirmed:true});if(live.current&&!c.signal.aborted){setWindows(r.items);setSelectedWindow(r.items[0]?.ticket||"");setWindowExpiry(r.expiresAt);setNote(r.items.length?"Selecione a janela. A lista vale por dois minutos.":"Nenhuma janela principal disponível.");}});
  }
  async function inspectChosenWindow(){
   const chosen=windows.find(w=>w.ticket===selectedWindow);if(!chosen)return;
   if(Date.parse(windowExpiry)<=Date.now()){setWindows([]);setSelectedWindow("");setWindowExpiry("");setNote("Lista expirada; consulte novamente.");return;}
   if(!window.confirm("Identificar controles acessíveis desta janela? Nomes de botões e rótulos podem conter dados pessoais. Troque para a janela em 3 segundos; F12 cancela. Não serão executadas ações nem gravados os resultados."))return;
-  setElements(null);setElementFilter("");setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
+  clear();setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
   await run("Identificando elementos…",async c=>{const r=await request<ElementSnapshot>("window-elements",c.signal,{ticket:chosen.ticket,confirmed:true});if(live.current&&!c.signal.aborted){setElements(r);setNote(r.items.length?"Leitura de elementos concluída. Os resultados são descritivos e podem mudar.":"Nenhum elemento acessível visível encontrado.");}});
+ }
+ async function inspectVisualWindow(){
+  const chosen=windows.find(w=>w.ticket===selectedWindow);if(!chosen)return;
+  if(Date.parse(windowExpiry)<=Date.now()){setWindows([]);setSelectedWindow("");setWindowExpiry("");setNote("Lista expirada; consulte novamente.");return;}
+  if(!window.confirm("Capturar imagem e elementos da mesma janela? Feche senhas e dados privados. Alterne para a janela em 3 segundos; F12 cancela. Nada será arquivado automaticamente."))return;
+  clear();setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
+  await run("Relacionando imagem e elementos…",async c=>{const r=await request<{image:Capture;elements:ElementSnapshot}>("window-visual",c.signal,{ticket:chosen.ticket,confirmed:true});if(live.current&&!c.signal.aborted){setImage(r.image);setElements(r.elements);setAligned(true);setNote("Selecione um elemento para destacar sua região e, se desejar, reconhecer o texto. Confira a correspondência visual.");}});
+ }
+ function chooseElement(x:WindowElement){
+  if(!aligned||!image)return;
+  const r=elementRegion(x.bounds,image.screenWidth,image.screenHeight,image.width,image.height);
+  if(!r){setNote("Região incompatível com a imagem.");return;}
+  chooseRegion(r);setSelecting(true);setNote("Região selecionada. Confira a imagem antes de reconhecer o texto.");
  }
  async function captureChosenWindow(){
   const chosen=windows.find(w=>w.ticket===selectedWindow);if(!chosen)return;
@@ -70,7 +83,7 @@ export default function CentralScreenOcr(){
  }
  async function save(){
   if(!preview||!title.trim()||!text.trim()||!window.confirm("Arquivar somente o título e o texto revisado na memória local? A imagem não será armazenada."))return;
-  await run("Arquivando…",async c=>{const r=await request<{id:number;duplicate:boolean}>("screen-ocr-save",c.signal,{ticket:preview.ticket,title,text,confirmed:true});if(live.current&&!c.signal.aborted){setPreview(null);setImage(null);setText("");setTitle("");setRegion(null);setSelecting(false);setNote(r.duplicate?"Texto já arquivado.":"Texto arquivado na memória local (#"+r.id+").");bump();}});
+  await run("Arquivando…",async c=>{const r=await request<{id:number;duplicate:boolean}>("screen-ocr-save",c.signal,{ticket:preview.ticket,title,text,confirmed:true});if(live.current&&!c.signal.aborted){clear();setNote(r.duplicate?"Texto já arquivado.":"Texto arquivado na memória local (#"+r.id+").");bump();}});
  }
  return <section className="panel">
   <header className="panel-head"><h3><ScanText size={16}/> AutoControl · leitura visual da tela</h3></header>
@@ -86,14 +99,14 @@ export default function CentralScreenOcr(){
    </div>
    {windows.length>0&&<div style={{display:"grid",gap:8}}>
     <label>Janela <select className="input" style={{maxWidth:"100%"}} disabled={!!busy} value={selectedWindow} onChange={e=>setSelectedWindow(e.target.value)}><option value="">Escolha uma janela</option>{windows.map(w=><option key={w.ticket} value={w.ticket}>{w.name} — {w.title||"Sem título"}</option>)}</select></label>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn btn-accent" disabled={!!busy||!selectedWindow} onClick={()=>void captureChosenWindow()}>Capturar janela escolhida</button><button className="btn" disabled={!!busy||!selectedWindow||!status?.windowElementsAvailable} onClick={()=>void inspectChosenWindow()}>Identificar elementos</button><button className="btn" disabled={!!busy} onClick={()=>{setWindows([]);setSelectedWindow("");setWindowExpiry("");setElements(null);setElementFilter("");}}>Limpar lista</button></div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn btn-accent" disabled={!!busy||!selectedWindow} onClick={()=>void captureChosenWindow()}>Capturar janela escolhida</button><button className="btn" disabled={!!busy||!selectedWindow||!status?.windowElementsAvailable} onClick={()=>void inspectChosenWindow()}>Identificar elementos</button><button className="btn" disabled={!!busy||!selectedWindow||!status?.windowVisualAvailable} onClick={()=>void inspectVisualWindow()}>Imagem + elementos</button><button className="btn" disabled={!!busy} onClick={()=>{setWindows([]);setSelectedWindow("");setWindowExpiry("");setElements(null);setElementFilter("");setAligned(false);}}>Limpar lista</button></div>
     <p className="small muted">Mantenha a janela em primeiro plano após confirmar. A captura pode falhar em aplicativos incompatíveis; não há substituição por captura de monitor.</p>
    </div>}
    {elements&&<div style={{display:"grid",gap:8,border:"1px solid var(--line, #46534e)",padding:10,borderRadius:6}}>
-    <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>Elementos da interface · somente leitura</strong><button className="btn" disabled={!!busy} onClick={()=>{setElements(null);setElementFilter("");}}>Descartar elementos</button></div>
-    <p className="small muted">{elements.items.length} controles visíveis identificados · {elements.scanned} examinados{elements.truncated?" · lista parcial":""}. Posições relativas à janela, não são coordenadas para clicar. Campos editáveis não exibem seus valores.</p>
+    <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>Elementos da interface · somente leitura</strong><button className="btn" disabled={!!busy} onClick={()=>{setElements(null);setElementFilter("");setAligned(false);}}>Descartar elementos</button></div>
+    <p className="small muted">{elements.items.length} controles visíveis identificados · {elements.scanned} examinados{elements.truncated?" · lista parcial":""}. Posições relativas à janela, não são coordenadas para clicar. Campos editáveis não exibem seus valores na lista. {aligned?"Imagem e elementos obtidos em sequência na mesma janela; a interface pode mudar. O OCR pode ler texto visível.":""}</p>
     <input className="input" placeholder="Filtrar nome ou tipo" aria-label="Filtrar elementos" value={elementFilter} onChange={e=>setElementFilter(e.target.value)}/>
-    <div style={{maxHeight:300,overflow:"auto"}}>{elements.items.filter(x=>(x.role+" "+x.name).toLocaleLowerCase().includes(elementFilter.toLocaleLowerCase())).map((x,i)=><div key={i} style={{padding:"7px 0",borderBottom:"1px solid var(--line, #46534e)"}}><strong>{x.name||"Sem rótulo"}</strong> <span className="small muted">{x.role} · {x.enabled?"habilitado":"desabilitado"}</span><div className="small muted">x {x.bounds.x}, y {x.bounds.y} · {x.bounds.width} × {x.bounds.height} px</div></div>)}</div>
+    <div style={{maxHeight:300,overflow:"auto"}}>{elements.items.filter(x=>(x.role+" "+x.name).toLocaleLowerCase().includes(elementFilter.toLocaleLowerCase())).map((x,i)=><div key={i} style={{padding:"7px 0",borderBottom:"1px solid var(--line, #46534e)"}}><strong>{x.name||"Sem rótulo"}</strong> <span className="small muted">{x.role} · {x.enabled?"habilitado":"desabilitado"}</span><div className="small muted">x {x.bounds.x}, y {x.bounds.y} · {x.bounds.width} × {x.bounds.height} px</div>{aligned&&image&&<button className="btn" disabled={!!busy} onClick={()=>chooseElement(x)}>Destacar região</button>}</div>)}</div>
    </div>}
    {image&&<>
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>

@@ -71,7 +71,7 @@ export async function windowsInventory(kind,signal){
  }));
 }
 
-export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory,elementReader=readWindowElements,elementInvoker=invokeWindowElement}){
+export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory,elementReader=readWindowElements,elementInvoker=invokeWindowElement,visualReader=readWindowVisual}){
  let root=null,controller=null,revision=0,stopped=false,controlEnabled=false;
  const id=randomUUID();
  const audit=async(operation,status,count)=>{
@@ -151,6 +151,7 @@ export function createAutoControl({auditDir,windowCapture=captureWindow,inventor
   },
   async capture(confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run("screen_capture",signal=>captureScreen(signal));},
   async captureWindow(target,confirmed,externalSignal){if(confirmed!==true||!validWindowTarget(target))throw Error("Janela e confirmação obrigatórias");return run("window_capture",signal=>windowCapture(target,externalSignal?AbortSignal.any([signal,externalSignal]):signal));},
+  async inspectVisual(target,confirmed,externalSignal){if(confirmed!==true||!validWindowTarget(target))throw Error("Janela e confirmação obrigatórias");return run("window_visual",signal=>visualReader(target,externalSignal?AbortSignal.any([signal,externalSignal]):signal));},
   async inspectWindow(target,confirmed,externalSignal){if(confirmed!==true||!validWindowTarget(target))throw Error("Janela e confirmação obrigatórias");return run("window_elements",signal=>elementReader(target,externalSignal?AbortSignal.any([signal,externalSignal]):signal));},
   async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="targets"?"targets":kind==="windows"?"windows":"processes",signal=>inventoryProvider(kind,signal));}
  };
@@ -158,7 +159,7 @@ export function createAutoControl({auditDir,windowCapture=captureWindow,inventor
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture","window_elements","control_invoke_button"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture","window_elements","control_invoke_button","window_visual"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -475,6 +476,12 @@ export function selectWindowButton(raw,index){
  const {role,name,depth,bounds}=item;
  return validateElementSelector({role,name,depth,bounds});
 }
+// Both data sources must share the native window rectangle. No screen fallback.
+export function validateWindowVisual(raw){
+ const image=validateScreenCapture(raw?.image),elements=validateWindowElements(raw?.elements),b=raw?.rootBounds;
+ if(!b||![b.width,b.height].every(Number.isSafeInteger)||b.width!==image.screenWidth||b.height!==image.screenHeight||image.x!==0||image.y!==0||elements.items.some(({bounds})=>bounds.x+bounds.width>b.width||bounds.y+bounds.height>b.height))throw Error("Geometria visual incompatível");
+ return {image,elements};
+}
 const windowElementsScript=String.raw`
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
@@ -484,6 +491,9 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class PBElements {
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
@@ -497,6 +507,8 @@ public static class PBElements {
 $t=$env:PLANB_WINDOW_ELEMENTS | ConvertFrom-Json
 $invoke=$null
 if($env:PLANB_WINDOW_INVOKE){$invoke=$env:PLANB_WINDOW_INVOKE | ConvertFrom-Json}
+$combined=$env:PLANB_WINDOW_COMBINED -eq '1'
+if($combined -and $null -ne $invoke){throw 'Incompatible modes'}
 $matchesFound=New-Object System.Collections.ArrayList
 function Check-Target {
  $p=Get-Process -Id ([int]$t.pid) -ErrorAction Stop
@@ -514,6 +526,13 @@ $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
 if($null -eq $root -or $root.Current.ProcessId -ne [int]$t.pid -or $root.Current.IsPassword){throw 'UI Automation root unavailable'}
 $rb=$root.Current.BoundingRectangle
 if($rb.IsEmpty -or $rb.Width -le 0 -or $rb.Height -le 0 -or $rb.Width -gt 8192 -or $rb.Height -gt 8192){throw 'Invalid window bounds'}
+function Check-Geometry {
+ [void](Check-Target)
+ if(([PBElements]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+ $r=New-Object PBElements+RECT
+ if(-not [PBElements]::GetWindowRect($h,[ref]$r) -or $root.Current.BoundingRectangle -ne $rb -or $r.Left -ne $rb.Left -or $r.Top -ne $rb.Top -or $r.Right -ne $rb.Right -or $r.Bottom -ne $rb.Bottom){throw 'UI Automation and window bounds do not match'}
+}
+if($combined){Check-Geometry}
 $walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
 $named=@('Button','CheckBox','ComboBox','Hyperlink','ListItem','MenuItem','RadioButton','TabItem','TreeItem','Slider','Spinner','ToolBar','Group','Menu','MenuBar','Tab','List','Tree','DataItem','HeaderItem','SplitButton','ToggleButton')
 $unnamed=@('Edit','Document','Text','Pane','Custom','Table','DataGrid','Image','ProgressBar','ScrollBar','Separator','StatusBar','Header','TitleBar','Window')
@@ -579,16 +598,35 @@ if($null -ne $invoke){
  if($root.Current.BoundingRectangle -ne $rb -or $node.Current.BoundingRectangle -ne $rect -or $node.Current.IsOffscreen -or -not $node.Current.IsEnabled -or $node.Current.IsPassword -or [string]$node.Current.Name -cne [string]$invoke.name -or ([PBElements]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'Button changed or cancelled'}
  $pattern.Invoke()
  @{ok=$true;kind='invoke-button'}|ConvertTo-Json -Compress
+ }elseif($combined){
+ Add-Type -AssemblyName System.Drawing
+ Check-Geometry
+ $width=[int]$rb.Width;$height=[int]$rb.Height
+ if(([long]$width*[long]$height) -gt 33554432){throw 'Window size unavailable'}
+ $bitmap=$null;$g=$null;$scaled=$null;$sg=$null;$stream=$null
+ try{
+  $bitmap=New-Object System.Drawing.Bitmap($width,$height)
+  $g=[System.Drawing.Graphics]::FromImage($bitmap);$dc=$g.GetHdc()
+  try{if(-not [PBElements]::PrintWindow($h,$dc,2)){throw 'Window did not provide image'}}finally{$g.ReleaseHdc($dc)}
+  Check-Geometry
+  $factor=[Math]::Min(1.0,1920.0/[Math]::Max($width,$height))
+  $w=[Math]::Max(1,[int][Math]::Round($width*$factor));$hh=[Math]::Max(1,[int][Math]::Round($height*$factor))
+  $scaled=New-Object System.Drawing.Bitmap($w,$hh)
+  $sg=[System.Drawing.Graphics]::FromImage($scaled);$sg.DrawImage($bitmap,0,0,$w,$hh)
+  $stream=New-Object System.IO.MemoryStream;$scaled.Save($stream,[System.Drawing.Imaging.ImageFormat]::Png)
+  Check-Geometry
+  @{image=@{width=$w;height=$hh;screenWidth=$width;screenHeight=$height;x=0;y=0;png=[Convert]::ToBase64String($stream.ToArray())};rootBounds=@{width=$width;height=$height};elements=@{items=@($items.ToArray());scanned=$scanned;truncated=$truncated}}|ConvertTo-Json -Compress -Depth 7
+ }finally{if($stream){$stream.Dispose()};if($sg){$sg.Dispose()};if($scaled){$scaled.Dispose()};if($g){$g.Dispose()};if($bitmap){$bitmap.Dispose()}}
 }else{
  @{items=@($items.ToArray());scanned=$scanned;truncated=$truncated}|ConvertTo-Json -Compress -Depth 5
 }
 `;
-async function runWindowElements(target,signal,selector){
+async function runWindowElements(target,signal,selector,combined=false){
  if(!validWindowTarget(target))throw Error("Janela inválida");
  if(process.platform!=="win32")throw Error("Elementos disponíveis somente no Windows");
  signal?.throwIfAborted();
  const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
- const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowElementsScript,"utf16le").toString("base64")],{windowsHide:true,timeout:25000,maxBuffer:256*1024,signal,env:{...process.env,PLANB_WINDOW_ELEMENTS:JSON.stringify(target),PLANB_WINDOW_INVOKE:selector?JSON.stringify(selector):""},encoding:"utf8"});
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowElementsScript,"utf16le").toString("base64")],{windowsHide:true,timeout:combined?35000:25000,maxBuffer:combined?25*1024*1024:256*1024,signal,env:{...process.env,PLANB_WINDOW_ELEMENTS:JSON.stringify(target),PLANB_WINDOW_INVOKE:selector?JSON.stringify(selector):"",PLANB_WINDOW_COMBINED:combined?"1":""},encoding:"utf8"});
  signal?.throwIfAborted();
  return JSON.parse(stdout.trim());
 }
@@ -599,3 +637,5 @@ export async function invokeWindowElement(target,selector,signal){
  if(r?.ok!==true||r.kind!=="invoke-button")throw Error("Resposta de invocação inválida");
  return {ok:true,kind:"invoke-button",completed:1};
 }
+
+export async function readWindowVisual(target,signal){return runWindowElements(target,signal,null,true);}

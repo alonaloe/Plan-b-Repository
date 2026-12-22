@@ -1,5 +1,5 @@
 // Local monitoring and review metadata. No network, commands or writes to user records.
-import {createHash} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 const intervals=[5,15,60];
 const defaults={enabled:false,intervalMinutes:15};
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -25,7 +25,13 @@ export function currentAlerts(list,at,rules=defaultRules()){
   out.push({key,digest,kind,id:r.id,condition,title:String(title||"Registro sem título").slice(0,200),when});
  };
  for(const r of list("cards")){
-  if(r.status!=="aberta"||!["tarefa","evento"].includes(r.type)||typeof r.dueAt!=="string")continue;
+  if(r.status!=="aberta"||!["tarefa","evento"].includes(r.type))continue;
+  const allDay=r.data?.calendarFile?.allDay===true?r.data.calendarFile:r.data?.googleCalendar?.allDay===true?r.data.googleCalendar:null;
+  if(allDay&&day(allDay.start)&&day(allDay.end)){
+   if(allDay.start<=week)add("cards",r,allDay.end<=today?"overdue":"dueSoon",r.title,allDay.start);
+   continue;
+  }
+  if(typeof r.dueAt!=="string")continue;
   const due=Date.parse(r.dueAt);
   if(Number.isFinite(due)&&due<=at+rules.days*86400000)add("cards",r,due<at?"overdue":"dueSoon",r.title,r.dueAt);
  }
@@ -37,6 +43,9 @@ export function currentAlerts(list,at,rules=defaultRules()){
  return out.sort((a,b)=>priority[a.condition]-priority[b.condition]||String(a.when??"").localeCompare(String(b.when??""))||a.id-b.id);
 }
 const durations=[60,1440,10080];
+// Date-only recurrence stays on civil dates, with no timezone conversion of the schedule.
+const addDays=(date,days)=>new Date(Date.parse(date)+days*86400000).toISOString().slice(0,10);
+const validRecurrenceId=id=>typeof id==="string"&&/^[0-9a-f-]{36}$/.test(id);
 const validDigest=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
  let config={...defaults,...store.meta("autopilotConfig")};
@@ -66,6 +75,51 @@ export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
   store.setMeta("autopilotSnoozes",saved);
   return {key:item.key,snoozedUntil:input.minutes?new Date(at+input.minutes*60000).toISOString():null};
  }
+ const recurringKey="autopilotRecurring";
+ function recurring(){
+  const raw=store.meta(recurringKey);if(!Array.isArray(raw))return [];
+  return raw;
+ }
+ function recurrenceList(){return {items:recurring(),autoEnabled:config.enabled,today:localDay(new Date(clock()))};}
+ function recurrenceCreate(b){
+  if(!b||Object.keys(b).sort().join(",")!=="confirmed,firstDate,intervalDays,spaceId,title"||b.confirmed!==true||typeof b.title!=="string"||!b.title.trim()||b.title.length>160||!Number.isSafeInteger(b.spaceId)||b.spaceId<1||!day(b.firstDate)||b.firstDate<localDay(new Date(clock()))||![1,7,14,30].includes(b.intervalDays))fail(400,"Confirme título, mapa, data inicial a partir de hoje e intervalo");
+  store.requireRecord("spaces",b.spaceId);
+  const rows=recurring();if(rows.length>=50)fail(409,"Limite de 50 rotinas; remova uma rotina pausada");
+  const r={id:randomUUID(),title:b.title.trim(),spaceId:b.spaceId,intervalDays:b.intervalDays,nextDate:b.firstDate,enabled:true,revision:0,lastCreated:null};
+  store.setMeta(recurringKey,[...rows,r]);return recurrenceList();
+ }
+ function recurrenceChange(b){
+  if(!b||Object.keys(b).sort().join(",")!=="action,confirmed,id,revision"||b.confirmed!==true||!validRecurrenceId(b.id)||!Number.isSafeInteger(b.revision)||!["pause","resume","remove"].includes(b.action))fail(400,"Confirme a operação de rotina");
+  const rows=recurring(),r=rows.find(x=>x.id===b.id);
+  if(!r||r.revision!==b.revision)fail(409,"Rotina alterada; atualize a lista");
+  if(b.action==="remove"){if(r.enabled)fail(409,"Pause a rotina antes de remover");store.setMeta(recurringKey,rows.filter(x=>x.id!==b.id));}
+  else{r.enabled=b.action==="resume";r.revision++;store.setMeta(recurringKey,rows);}
+  return recurrenceList();
+ }
+ function recurrenceRun({confirmed}={}){
+  if(confirmed!==true)fail(400,"Confirme a geração de obrigações locais");
+  const today=localDay(new Date(clock()));
+  if(!recurring().some(r=>r.enabled&&r.nextDate<=today))return {...recurrenceList(),created:0,advanced:0,blocked:[],remaining:0};
+  return store.transaction(()=>{
+   const rows=recurring(),spaces=new Set(store.list("spaces").map(x=>x.id));
+   const prior=new Set(store.list("cards").map(c=>c.data?.autopilotRecurrence).filter(Boolean).map(x=>x.id+":"+x.date));
+   let created=0,advanced=0;const blocked=[];
+   for(const r of rows){
+    if(!r.enabled||r.nextDate>today)continue;
+    if(!spaces.has(r.spaceId)){blocked.push({id:r.id,reason:"mapa excluído"});continue;}
+    // Bound catch-up after downtime. No guessed skipped occurrences.
+    while(r.nextDate<=today&&advanced<30){
+     const date=r.nextDate,k=r.id+":"+date;
+     if(!prior.has(k)){
+      const due=new Date(date+"T12:00:00");store.add("cards",{spaceId:r.spaceId,type:"tarefa",title:r.title,body:"Obrigação recorrente local · "+date,dueAt:due.toISOString(),data:{autopilotRecurrence:{id:r.id,date}}});prior.add(k);created++;
+     }
+     r.lastCreated=date;r.nextDate=addDays(date,r.intervalDays);r.revision++;advanced++;
+    }
+   }
+   store.setMeta(recurringKey,rows);
+   return {...recurrenceList(),created,advanced,blocked,remaining:rows.filter(r=>r.enabled&&r.nextDate<=today&&spaces.has(r.spaceId)).length};
+  });
+ }
  function getRules(){return {rules,digest:rulesDigest(rules)};}
  function configureRules(b){
   if(!b||Object.keys(b).sort().join(",")!=="confirmed,digest,rules"||b.confirmed!==true||!validDigest(b.digest)||!validRules(b.rules))fail(400,"Confirme as prioridades e a antecedência");
@@ -89,6 +143,6 @@ export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
   store.setMeta("autopilotConfig",newConfig);config=newConfig;deferred=null;next=config.enabled?clock():null;
   return status();
  }
- function tick(){if(next!==null&&clock()>=next){try{const reasons=pressure();if(reasons.length){deferred={at:new Date(clock()).toISOString(),reasons};next=clock()+60000;return;}run("scheduled");}catch{lastError="Última verificação programada falhou.";next=clock()+config.intervalMinutes*60000;}}}
- return {status,run,configure,tick,alerts,review,getRules,configureRules};
+ function tick(){if(next!==null&&clock()>=next){try{const reasons=pressure();if(reasons.length){deferred={at:new Date(clock()).toISOString(),reasons};next=clock()+60000;return;}recurrenceRun({confirmed:true});run("scheduled");}catch{lastError="Última verificação programada falhou.";next=clock()+config.intervalMinutes*60000;}}}
+ return {status,run,configure,tick,alerts,review,getRules,configureRules,recurrenceList,recurrenceCreate,recurrenceChange,recurrenceRun};
 }

@@ -2097,3 +2097,35 @@ test("Acesso proprietário opcional: API protegida, cookies, reinício, limite d
   await req(p+"/disable",{...creds,confirmed:true});assert.deepEqual(await req(p+"/status"),{enabled:false,unlocked:true});assert.equal((await req("/api/cards",undefined,200,false)).length,1);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Autopilot recorrente: criação única, persistência, pausa e exclusão preservam obrigações",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-recurring-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0});run=await start();
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const p="/api/autopilot-recurring",initial=await req(p+"/list"),spaceId=(await req("/api/spaces"))[0].id;
+  const input={title:"Rotina fictícia",firstDate:initial.today,intervalDays:7,spaceId,confirmed:true};
+  await req(p+"/create",{...input,confirmed:false},400);await req(p+"/create",{...input,intervalDays:0},400);
+  const created=await req(p+"/create",input,201);assert.equal(created.items.length,1);assert.equal((await req("/api/cards")).length,0);
+  await req(p+"/run",{confirmed:false},400);const r=await req(p+"/run",{confirmed:true});assert.equal(r.created,1);assert.equal((await req(p+"/run",{confirmed:true})).created,0);
+  let item=r.items[0];assert.notEqual(item.nextDate,initial.today);
+  await req(p+"/change",{id:item.id,revision:0,action:"pause",confirmed:true},409);
+  await run.close();run=await start();assert.equal((await req(p+"/list")).items[0].nextDate,item.nextDate);
+  await req(p+"/change",{id:item.id,revision:item.revision,action:"remove",confirmed:true},409);
+  item=(await req(p+"/change",{id:item.id,revision:item.revision,action:"pause",confirmed:true})).items[0];
+  await req(p+"/change",{id:item.id,revision:item.revision,action:"remove",confirmed:true});assert.equal((await req(p+"/list")).items.length,0);assert.equal((await req("/api/cards")).length,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Rotinas do Autopilot recuperam atrasos em lotes de 30, respeitam pausa e alertam dia inteiro",async()=>{
+ const {createAutopilot,currentAlerts}=await import("../desktop/autopilot.mjs");
+ let at=new Date(2026,0,1,12).getTime();const meta=new Map(),cards=[],spaces=[{id:1,name:"Teste"}];const store={meta:k=>meta.get(k),setMeta:(k,v)=>meta.set(k,structuredClone(v)),list:k=>k==="spaces"?spaces:k==="cards"?cards:[],requireRecord:(k,id)=>spaces.find(s=>s.id===id),transaction:fn=>fn(),add:(k,r)=>{const item={...r,id:cards.length+2,status:"aberta"};cards.push(item);return item;}};
+ const p=createAutopilot({store,clock:()=>at});
+ p.recurrenceCreate({title:"Rotina diária fictícia",spaceId:1,firstDate:"2026-01-01",intervalDays:1,confirmed:true});
+ at=new Date(2026,1,10,12).getTime();p.configure({enabled:true,intervalMinutes:5,confirmed:true});p.tick();assert.equal(cards.length,30);
+ at+=5*60000;p.tick();assert.equal(cards.length,41);assert.equal(new Set(cards.map(c=>c.data.autopilotRecurrence.date)).size,41);
+ const current=p.recurrenceList().items[0];p.recurrenceChange({id:current.id,revision:current.revision,action:"pause",confirmed:true});at+=2*86400000;p.tick();assert.equal(cards.length,41);
+ cards.push({id:100,title:"Dia inteiro fictício",type:"evento",status:"aberta",dueAt:null,data:{calendarFile:{allDay:true,start:"2026-02-12",end:"2026-02-13"}}});
+ assert.equal(currentAlerts(store.list,at).find(a=>a.id===100).condition,"dueSoon");
+ at+=86400000;assert.equal(currentAlerts(store.list,at).find(a=>a.id===100).condition,"overdue");
+});

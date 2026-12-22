@@ -78,6 +78,7 @@ export default function CentralWork(){
    {status&&<>
     <div style={{display:"flex",gap:10,flexWrap:"wrap"}}><span className="chip">{status.historyIndexActive?"Indexação em processamento":running||status.triageActive?"Triagem em processamento":status.localAiBusy?"IA local ocupada":"IA local livre"}</span><span className="chip">{status.voiceActive?"Voz em transcrição":"Voz sem transcrição ativa"}</span><button className="chip" disabled={running||indexRunning||voiceBusy} onClick={()=>go({module:"autopilot"})}>{status.autopilot.enabled?"Autopilot ativo":"Autopilot desativado"}{status.autopilot.deferred?" · adiado":""} <ArrowUpRight size={12}/></button></div>
     <AutopilotAlerts/>
+    <RecurringObligations/>
     <PhysicalAcceptance/>
     <MamonPeriodReport/>
     <LocalTravelPlanning/>
@@ -107,6 +108,38 @@ export default function CentralWork(){
  </section>;
 }
 
+type RecurringItem={id:string;title:string;spaceId:number;intervalDays:number;nextDate:string;enabled:boolean;revision:number;lastCreated:string|null};
+type RecurringResult={items:RecurringItem[];autoEnabled:boolean;today:string;created?:number;remaining?:number;blocked?:{id:string;reason:string}[]};
+function RecurringObligations(){
+ const [result,setResult]=useState<RecurringResult|null>(null),[spaces,setSpaces]=useState<{id:number;name:string}[]>([]),[title,setTitle]=useState(""),[spaceId,setSpaceId]=useState(0),[firstDate,setFirstDate]=useState(""),[interval,setIntervalDays]=useState(7),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const op=useRef<AbortController|null>(null);useEffect(()=>()=>op.current?.abort(),[]);
+ async function run(action:string,b?:unknown){
+  if(op.current)return;
+  const c=new AbortController();op.current=c;setBusy(true);setError("");setNotice("");
+  try{const r=await localRequest<RecurringResult>("/api/autopilot-recurring/"+action,c.signal,b);if(c.signal.aborted)return;setResult(r);
+   if(action==="list"){const p=await localRequest<{id:number;name:string}[]>("/api/spaces",c.signal);if(!c.signal.aborted){setSpaces(p);setSpaceId(p[0]?.id??0);setFirstDate(r.today);}}
+   if(action==="create")setTitle("");
+   if(action==="run")setNotice((r.created??0)+" obrigações criadas · "+(r.remaining??0)+" rotina(s) ainda com datas pendentes"+(r.blocked?.length?" · "+r.blocked.length+" sem mapa válido":""));
+  }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Rotinas indisponíveis");}
+  finally{if(op.current===c){op.current=null;if(!c.signal.aborted)setBusy(false);}}
+ }
+ function change(r:RecurringItem,action:string){if(!window.confirm(action==="remove"?"Remover a rotina? Obrigações anteriores serão preservadas.":action==="pause"?"Pausar a rotina?":"Retomar a rotina? Datas pendentes poderão ser geradas."))return;void run("change",{id:r.id,revision:r.revision,action,confirmed:true});}
+ return <details className="panel" style={{padding:8}}><summary>Autopilot — obrigações recorrentes</summary>
+  <p className="small muted">Cria tarefas locais ao meio-dia da data prevista. Intervalos em dias (30 dias não é mês civil). Com Autopilot programado ativo, gera vencimentos enquanto o servidor estiver em execução; após desligamento, recupera datas pendentes em lotes de até 30. Não efetua pagamentos nem outras ações externas.</p>
+  <button className="btn" disabled={busy} onClick={()=>void run("list")}>Carregar rotinas</button>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {result&&<><p className="small">{result.autoEnabled?"Monitoramento programado ativo":"Monitoramento programado desligado; geração manual disponível"}</p>
+   <form style={{display:"grid",gap:6}} onSubmit={e=>{e.preventDefault();if(window.confirm("Autorizar esta rotina a criar obrigações locais?"))void run("create",{title,spaceId,firstDate,intervalDays:interval,confirmed:true});}}>
+    <label>Título<input className="input" maxLength={160} required disabled={busy} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+    <label>Mapa<select className="input" disabled={busy} value={spaceId} onChange={e=>setSpaceId(Number(e.target.value))}>{spaces.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+    <label>Primeira data<input className="input" type="date" min={result.today} required value={firstDate} disabled={busy} onChange={e=>setFirstDate(e.target.value)}/></label>
+    <label>Repetir a cada<select className="input" value={interval} disabled={busy} onChange={e=>setIntervalDays(Number(e.target.value))}>{[1,7,14,30].map(n=><option key={n} value={n}>{n} dia(s)</option>)}</select></label>
+    <button type="submit" className="btn" disabled={busy||!title.trim()||!spaceId||!firstDate}>Criar rotina</button>
+   </form>
+   {result.items.map(r=><article className="panel" style={{padding:8}} key={r.id}><strong>{r.title}</strong><p className="small">A cada {r.intervalDays} dias · próxima {r.nextDate} · {r.enabled?"ativa":"pausada"}</p><button className="btn" disabled={busy} onClick={()=>change(r,r.enabled?"pause":"resume")}>{r.enabled?"Pausar":"Retomar"}</button>{!r.enabled&&<button className="btn" disabled={busy} onClick={()=>change(r,"remove")}>Remover rotina</button>}</article>)}
+   <button className="btn" disabled={busy||!result.items.some(r=>r.enabled)} onClick={()=>{if(window.confirm("Gerar até 30 ocorrências pendentes?"))void run("run",{confirmed:true});}}>Gerar vencimentos agora</button></>}
+ </details>;
+}
 type FinanceCurrency={currency:string;assets:number;liabilities:number;recordedNet:number;credits:number;debits:number;flow:number;accountCount:number;oldestBalance:string|null;newestBalance:string|null};
 type FinanceAccountReport={id:number;name:string;currency:string;kind:string;balanceCents:number;asOf:string;count:number;credits:number;debits:number;net:number};
 type FinanceReport={from:string;to:string;currencies:FinanceCurrency[];accounts:FinanceAccountReport[]};

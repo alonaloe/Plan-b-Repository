@@ -3,7 +3,7 @@ import {createServer} from "node:http";
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
-import {saveCapture,normalizeCapture} from "./quick-capture.mjs";
+import {saveCapture,normalizeCapture,saveDocumentCapture} from "./quick-capture.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const token=()=>randomBytes(32).toString("base64url");
@@ -58,7 +58,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
     const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
     res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
    }
-   if(req.method!=="POST"||!["/pair","/capture","/check","/chat","/memory-search","/memory-chat","/transcribe","/archive-chat","/archive-search","/archive-read","/alerts"].includes(u.pathname))fail(404,"Somente captura móvel");
+   if(req.method!=="POST"||!["/pair","/capture","/document","/check","/chat","/memory-search","/memory-chat","/transcribe","/archive-chat","/archive-search","/archive-read","/alerts"].includes(u.pathname))fail(404,"Somente captura móvel");
    if(![localOrigin,externalOrigin].filter(Boolean).includes(req.headers.origin))fail(403,"Origem não autorizada");
    if(u.pathname==="/pair"){
     const now=clock();failures=failures.filter(t=>t>now-60000);if(failures.length>=8)fail(429,"Aguarde um minuto");
@@ -79,6 +79,13 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    try{
     const b=await body(req,["/check","/archive-search","/archive-read","/alerts"].includes(u.pathname)?2048:u.pathname==="/archive-chat"?2*1024*1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?65536:8*1024*1024);
     if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
+    if(u.pathname==="/document"){
+     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join(",")!=="document,instance"||b.instance!==store.meta("instance"))fail(400,"Computador ou pedido inválido");
+     saveDocumentCapture(store,b.document);
+     device.lastSeen=new Date(clock()).toISOString();device.lastContact=device.lastSeen;
+     // Uniform minimal receipt: do not disclose existing card ids, notes or duplicate status.
+     return json(res,{instance:store.meta("instance"),saved:true});
+    }
     if(u.pathname==="/check"){
      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");
      device.lastContact=new Date(clock()).toISOString();

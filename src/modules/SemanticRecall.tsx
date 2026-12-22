@@ -30,10 +30,11 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [historyLinks,setHistoryLinks]=useState<SavedHistoryLinks|null>(null),[linkReview,setLinkReview]=useState<{item:RelatedItem;preview:HistoryPreview}|null>(null),[linkMessage,setLinkMessage]=useState("");
  const [historyPaths,setHistoryPaths]=useState<HistoryPaths|null>(null),[pathDepth,setPathDepth]=useState(2);
  const [pathReview,setPathReview]=useState<PathReview|null>(null);
+ const [queuePages,setQueuePages]=useState(8),[queueNotice,setQueueNotice]=useState("");
  const [historyIndex,setHistoryIndex]=useState<HistoryIndexResult|null>(null),[indexPages,setIndexPages]=useState(1);
  const [historyCache,setHistoryCache]=useState(false);
  const [historyQuery,setHistoryQuery]=useState(""),[historyPage,setHistoryPage]=useState(1),[historyConsent,setHistoryConsent]=useState(false),[historyResults,setHistoryResults]=useState<PassageResult|null>(null),[historySelected,setHistorySelected]=useState<HistoricalPassage[]>([]);
- function resetPassages(){setHistoryIndex(null);setHistoryResults(null);setHistorySelected([]);setHistoryConsent(false);setResumeConfirm(false);setResumeAnswer(null);}
+ function resetPassages(){setQueueNotice("");setHistoryIndex(null);setHistoryResults(null);setHistorySelected([]);setHistoryConsent(false);setResumeConfirm(false);setResumeAnswer(null);}
 
  useEffect(()=>{setRelated(null);setRelatedPage(1);setRelatedConsent(false);setHistoryLinks(null);setHistoryPaths(null);setPathReview(null);setResumeConfirm(false);setLinkReview(null);setLinkMessage("");resetPassages();setHistoryPage(1);},[historyPreviews,model]);
  const [cache,setCache]=useState(false),[cacheStatus,setCacheStatus]=useState<{count:number;bytes:number}|null>(null);
@@ -95,6 +96,16 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
    const r=await fetch("/api/local-ai/semantic-history-index",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model,historyRefs:historyPreviews.map(({id,digest})=>({id,digest})),page:historyPage,pageCount:indexPages,confirmed:true,localOnlyConfirmed:true})});
    const data=await r.json();if(!r.ok)throw Error(data.error||"Indexação indisponível");if(!c.signal.aborted)setHistoryIndex(data);
   }catch(e){setError(c.signal.aborted?"Indexação cancelada.":e instanceof Error?e.message:"Indexação indisponível");}
+  finally{controller.current=null;guard.current=false;setBusy(false);}
+ }
+ async function createIndexQueue(){
+  if(guard.current||!model||!historyConsent||!historyCache||!historyPreviews.length)return;
+  guard.current=true;setBusy(true);setError("");setQueueNotice("");setHistoryConsent(false);
+  const c=new AbortController();controller.current=c;
+  try{
+   const r=await fetch("/api/history-index-queue/create",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model,historyRefs:historyPreviews.map(({id,digest})=>({id,digest})),page:historyPage,pageCount:queuePages,confirmed:true,localOnlyConfirmed:true})});
+   const data=await r.json();if(!r.ok)throw Error(data.error||"Fila indisponível");if(!c.signal.aborted)setQueueNotice("Fila salva: "+data.queue.total+" página(s). Abra a Central de Comando para retomar.");
+  }catch(e){setError(c.signal.aborted?"Criação cancelada.":e instanceof Error?e.message:"Fila indisponível");}
   finally{controller.current=null;guard.current=false;setBusy(false);}
  }
  function toggleHistoryPassage(p:HistoricalPassage,checked:boolean){
@@ -217,6 +228,9 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
        <p className="small muted">Sem pergunta: calcula somente os vetores ausentes das consultas escolhidas. Marque a autorização e o cache acima. Cada lote prepara até 24 trechos por arquivo (72 no total); pode cancelar. Não altera os textos.</p>
        <label>Páginas no lote <select className="input" disabled={busy} value={indexPages} onChange={e=>{setIndexPages(Number(e.target.value));setHistoryIndex(null);setHistoryConsent(false);}}><option value={1}>1</option><option value={2} disabled={historyPage===1000}>2</option></select></label>
        <button className="btn" disabled={busy||!model||!historyConsent||!historyCache||historyPage+indexPages-1>1000} onClick={()=>void prepareHistoryIndex()}>Preparar lote sem pesquisa</button>
+       <label>Páginas da fila (1–32) <input type="number" className="input" min={1} max={32} value={queuePages} disabled={busy} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=32){setQueuePages(n);setHistoryConsent(false);}}}/></label>
+       <button className="btn" disabled={busy||!model||!historyConsent||!historyCache} onClick={()=>void createIndexQueue()}>Salvar fila de preparação</button>
+       {queueNotice&&<p role="status">{queueNotice}</p>}
        {historyIndex&&<><p role="status">Páginas {historyIndex.page}–{historyIndex.pageEnd} de {historyIndex.maxPage} · {historyIndex.scanned} trechos · {historyIndex.computed} novos · {historyIndex.reused} já preparados.</p>{historyIndex.nextPage!==null&&<button className="btn" disabled={busy} onClick={()=>{setHistoryPage(historyIndex.nextPage!);resetPassages();if(historyIndex.nextPage===1000)setIndexPages(1);}}>Selecionar próximo lote</button>}</>}
       </div>
       <button className="btn" disabled={busy||!model||!historyConsent||!historyQuery.trim()} onClick={()=>void findHistoryPassages()}>Pesquisar trechos históricos</button>

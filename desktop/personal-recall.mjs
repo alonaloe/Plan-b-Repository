@@ -372,6 +372,42 @@ export async function searchHistoryPassages(store,b,embed,signal,cacheOptions,pr
  return {...coverage,items,reused,computed:misses.length};
 }
 
+// Durable cursor for owner-selected historical indexing. No text, query, or vector in queue metadata.
+export function createHistoryIndexQueue(store){
+ const key="historyIndexQueueV1",read=()=>store.meta(key)??null,write=q=>store.setMeta(key,q);
+ const exact=(b,keys)=>b&&typeof b==="object"&&!Array.isArray(b)&&Object.keys(b).sort().join(",")===keys;
+ const summary=()=>{const q=read();return q?{id:q.id,revision:q.revision,model:q.model,createdAt:q.createdAt,sourceCount:q.refs.length,startPage:q.startPage,endPage:q.endPage,nextPage:q.nextPage,total:q.endPage-q.startPage+1,done:q.nextPage-q.startPage,pending:q.endPage-q.nextPage+1,computed:q.computed,reused:q.reused}:null;};
+ function create(b,identity){
+  if(!exact(b,"confirmed,historyRefs,localOnlyConfirmed,model,page,pageCount")||b.confirmed!==true||b.localOnlyConfirmed!==true||!Number.isSafeInteger(b.page)||b.page<1||b.page>1000||!Number.isSafeInteger(b.pageCount)||b.pageCount<1||b.pageCount>32||typeof identity!=="string"||!/^[a-f0-9]{64}$/.test(identity))fail(400,"Confirme a fila local de até 32 páginas");
+  if(read())fail(409,"Já existe fila salva; descarte-a explicitamente antes de criar outra");
+  const previews=resolveSemanticHistories(store,b.historyRefs);
+  const maxPage=Math.min(1000,Math.max(...previews.map(p=>Math.ceil(historyCount(store.get("conversationArchives",p.id).text.length)/historyPageSize))));
+  if(b.page>maxPage)fail(400,"Página inicial além das fontes selecionadas");
+  write({id:randomUUID(),revision:0,model:b.model,identity,createdAt:new Date().toISOString(),refs:previews.map(({id,digest})=>({id,digest})),startPage:b.page,endPage:Math.min(maxPage,b.page+b.pageCount-1),nextPage:b.page,computed:0,reused:0});
+  return summary();
+ }
+ function requireQueue(b){
+  const q=read();if(!q||q.id!==b?.id||q.revision!==b?.revision)fail(409,"Fila mudou; atualize o painel");
+  return q;
+ }
+ function prepare(b){
+  if(!exact(b,"confirmed,id,localOnlyConfirmed,revision")||b.confirmed!==true||b.localOnlyConfirmed!==true)fail(400,"Confirme a execução local");
+  const q=requireQueue(b);if(q.nextPage>q.endPage)fail(409,"Fila concluída");
+  resolveSemanticHistories(store,q.refs);
+  return {queue:q,request:{model:q.model,historyRefs:q.refs,page:q.nextPage,pageCount:Math.min(2,q.endPage-q.nextPage+1),confirmed:true,localOnlyConfirmed:true}};
+ }
+ function finish(q,result){
+  const current=requireQueue(q);resolveSemanticHistories(store,current.refs);
+  if(result.page!==current.nextPage||result.pageEnd<current.nextPage||result.pageEnd>current.endPage)fail(409,"Resultado de indexação incompatível");
+  current.nextPage=result.pageEnd+1;current.computed+=result.computed;current.reused+=result.reused;current.revision++;write(current);return summary();
+ }
+ function clear(b){
+  if(!exact(b,"confirmed,id,revision")||b.confirmed!==true)fail(400,"Confirme o descarte da fila");
+  requireQueue(b);write(null);return null;
+ }
+ return {summary,create,prepare,finish,clear};
+}
+
 // Compare bounded archive samples locally; no writes, no automatic selection, no profile.
 export async function discoverSemanticHistories(store,body,embed,signal){
  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["model","historyRefs","page","confirmed","localOnlyConfirmed"].includes(k))||body.confirmed!==true||body.localOnlyConfirmed!==true)fail(400,"Confirme a comparação local de consultas arquivadas");

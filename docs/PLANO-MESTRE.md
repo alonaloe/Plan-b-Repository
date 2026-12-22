@@ -178,3 +178,6 @@ Launcher opção 13 verifica snapshot sem restaurar, com inventário de registro
 
 ### Alpha 57 — Backups na Central de Comando
 Catálogo de snapshots da própria instalação, verificação em worker e resumo sem conteúdo pessoal. Operações de criação e restauração continuam no Launcher com servidor encerrado. Ver CENTRAL-BACKUP-001.md.
+
+### Alpha 58 — Personalização da pesquisa e retomada
+Perfil local opcional em consultas sobre fontes e retomadas de arquivo. Consentimento separado por consulta, revisão de digest antes e depois da inferência, sem incorporação do perfil aos embeddings. Ver SEMANTIC-PROFILE-001.md.

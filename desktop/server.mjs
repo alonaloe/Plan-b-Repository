@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.57";
+const VERSION = "2.1-desktop-alpha.58";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -776,17 +776,19 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(parts[2]==="semantic-continue"&&method==="POST"){
           const b=await jsonBody(req);
-          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","historyRef","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme a consulta anterior e o modelo local");
+          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","historyRef","confirmed","localOnlyConfirmed","profileDigest"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme a consulta anterior e o modelo local");
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
           if(typeof ollama.chat!=="function")fail(503,"Modelo conversacional indisponível");
           const previous=resolveSemanticHistory(s,b.historyRef);
+          const profile=profileContext(s,b.profileDigest);
           aiRunning=true;const controller=new AbortController();
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
-            const answer=await ollama.chat({model:b.model,prompt:b.prompt,archivedContext:{title:previous.title,text:previous.text,truncated:previous.truncated}},controller.signal);
+            const answer=await ollama.chat({model:b.model,prompt:b.prompt,profile,archivedContext:{title:previous.title,text:previous.text,truncated:previous.truncated}},controller.signal);
             if(controller.signal.aborted||res.destroyed)return;
+            profileContext(s,b.profileDigest);
             resolveSemanticHistory(s,b.historyRef);
-            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated,context:[],history:{id:previous.id,title:previous.title,truncated:previous.truncated},archiveTicket:semanticArchive.issue({historyRef:b.historyRef,prompt:b.prompt,answer})});
+            return json(res,{profileApplied:!!profile,model:answer.model,text:answer.text,truncated:answer.truncated,context:[],history:{id:previous.id,title:previous.title,truncated:previous.truncated},archiveTicket:semanticArchive.issue({historyRef:b.historyRef,prompt:b.prompt,answer})});
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="semantic-archive"&&method==="POST"){
@@ -794,18 +796,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         if(parts[2]==="semantic-chat"&&method==="POST"){
           const b=await jsonBody(req);
-          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","ticket","selected","confirmed","localOnlyConfirmed"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o modelo local, a pergunta e os trechos selecionados");
+          if(!plain(b)||Object.keys(b).some(k=>!["model","prompt","ticket","selected","confirmed","localOnlyConfirmed","profileDigest"].includes(k))||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000)fail(400,"Confirme o modelo local, a pergunta e os trechos selecionados");
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
           if(typeof ollama.chat!=="function")fail(503,"Modelo conversacional indisponível");
           const refs=semanticEvidence.resolve(b.ticket,b.selected);
+          const profile=profileContext(s,b.profileDigest);
           aiRunning=true;const controller=new AbortController();
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
-            const answer=await ollama.chat({model:b.model,prompt:b.prompt,references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},controller.signal);
+            const answer=await ollama.chat({model:b.model,prompt:b.prompt,profile,references:refs.map(({id,title,source,excerpt})=>({id,title,source,excerpt}))},controller.signal);
             if(controller.signal.aborted||res.destroyed)return;
+            profileContext(s,b.profileDigest);
             // Revalidate after inference, so a concurrent edit cannot leave an apparently current citation.
             const current=semanticEvidence.resolve(b.ticket,b.selected);
-            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated,context:current,archiveTicket:semanticArchive.issue({ticket:b.ticket,selected:b.selected,prompt:b.prompt,answer})});
+            return json(res,{profileApplied:!!profile,model:answer.model,text:answer.text,truncated:answer.truncated,context:current,archiveTicket:semanticArchive.issue({ticket:b.ticket,selected:b.selected,prompt:b.prompt,answer})});
           }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
         }
         if(parts[2]==="personal-chat"&&method==="POST"){

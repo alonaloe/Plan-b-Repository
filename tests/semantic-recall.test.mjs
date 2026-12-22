@@ -964,3 +964,52 @@ test("Central de backups: catálogo local, verificação em worker, privacidade 
   assert.deepEqual(await req("/api/backup-catalog"),{available:false,total:0,items:[]});
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Perfil opcional em consulta semântica e retomada: consentimento, isolamento e concorrência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-semantic-profile-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,seen=[],embeddings=[],mutate;
+ const ollama={embed:async(m,input)=>{embeddings.push(input);return input.map(()=>[1,0]);},chat:async input=>{seen.push(input);if(mutate){const fn=mutate;mutate=null;await fn();}return {model:input.model,text:"Resposta fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200)=>{
+   const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const profile={format:"plan-b-profile-v1",language:"en-US",style:"concise",preferences:["Preferência fictícia exclusiva"]};
+  const save=(p,d)=>req("/api/personal-profile",{profile:p,confirmed:true,expectedDigest:d});
+  let stored=await save(profile,null);
+  await req("/api/cards",{type:"nota",title:"Medidor",body:"Informação técnica"},201);
+  const r=await req("/api/semantic-recall",{model:"test:local",query:"medidor",filters:{query:""},confirmed:true,localOnlyConfirmed:true});
+  assert.doesNotMatch(JSON.stringify(embeddings),/Preferência fictícia exclusiva/);
+  const chat="/api/local-ai/semantic-chat",resume="/api/local-ai/semantic-continue";
+  const b={model:"chat:local",prompt:"Qual a informação?",ticket:r.evidenceTicket,selected:[r.items[0].digest],confirmed:true,localOnlyConfirmed:true};
+  assert.equal((await req(chat,b)).profileApplied,false);assert.equal(seen.at(-1).profile,undefined);
+  await req(chat,{...b,profileDigest:null},400);
+  await req(chat,{...b,profileDigest:"f".repeat(64)},409);
+  assert.equal(seen.length,1);
+  const answer=await req(chat,{...b,profileDigest:stored.digest});
+  assert.equal(answer.profileApplied,true);assert.deepEqual(seen.at(-1).profile,profile);
+  assert.doesNotMatch(JSON.stringify(answer),/Preferência fictícia exclusiva/);
+  const saved=await req("/api/local-ai/semantic-archive",{ticket:answer.archiveTicket,confirmed:true},201);
+  assert.doesNotMatch(JSON.stringify(await req("/api/conversationArchives/"+saved.id)),/Preferência fictícia exclusiva/);
+  const prior=await req("/api/local-ai/semantic-history",{id:saved.id});
+  const c={model:b.model,prompt:"Continue",historyRef:{id:prior.id,digest:prior.digest},confirmed:true,localOnlyConfirmed:true};
+  assert.equal((await req(resume,c)).profileApplied,false);assert.equal(seen.at(-1).profile,undefined);
+  await req(resume,{...c,profileDigest:"bad"},400);
+  const continuation=await req(resume,{...c,profileDigest:stored.digest});
+  assert.equal(continuation.profileApplied,true);assert.deepEqual(seen.at(-1).profile,profile);
+  const old=stored.digest;
+  mutate=async()=>{stored=await save({...profile,style:"detailed"},old);};
+  await req(chat,{...b,profileDigest:old},409);
+  await req(chat,{...b,profileDigest:old},409);
+  await req(resume,{...c,profileDigest:old},409);
+  const second=stored.digest;
+  mutate=async()=>{stored=await save(null,second);};
+  await req(resume,{...c,profileDigest:second},409);
+  assert.equal(stored.profile,null);
+  assert.equal((await req("/api/local-ai/semantic-history")).length,1);
+  assert.equal((await req(resume,c)).profileApplied,false);
+  assert.equal(seen.at(-1).profile,undefined);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

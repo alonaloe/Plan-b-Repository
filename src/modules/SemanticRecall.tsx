@@ -3,15 +3,17 @@ import {Brain} from "lucide-react";
 import {api} from "../api";
 import type {RecallFilters,RecallItem} from "../personalRecall";
 import RecallSource from "./RecallSource";
+import {ProfileConsent} from "./PersonalProfile";
 type Depth="preview"|"deep"|"continuous";
 type Result={evidenceTicket:string|null;sourcePages:number;sourcePageEnd:number;passagePages:number;passagePageEnd:number;sourceCount:number;passagePage:number;maxPassagePage:number;remaining:number;reused:number;computed:number;total:number;scanned:number;passages:number;partial:number;page:number;depth:Depth;truncated:boolean;items:(RecallItem&{score:number;passageStart:number;passageEnd:number;sourceLength:number})[]};
 type HistoryPreview={id:number;title:string;digest:string;text:string;truncated:boolean};
-type Answer={history?:{id:number;title:string;truncated:boolean};archiveTicket:string|null;model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
+type Answer={profileApplied?:boolean;history?:{id:number;title:string;truncated:boolean};archiveTicket:string|null;model:string;text:string;truncated:boolean;context:{id:string;title:string;source:string;excerpt:string;archiveId?:number;cardId:number|null;spaceId:number|null;passageStart:number;passageEnd:number;sourceLength:number}[]};
 const depthKey="plan-b:semantic-depth";
 function preferredDepth():Depth{try{const d=localStorage.getItem(depthKey);return d==="deep"||d==="continuous"?d:"preview";}catch{return "preview";}}
 export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const [models,setModels]=useState<{name:string;size:number}[]>([]),[model,setModel]=useState(""),[query,setQuery]=useState(""),[localOnly,setLocalOnly]=useState(false),[busy,setBusy]=useState(false),[result,setResult]=useState<Result|null>(null),[error,setError]=useState("");
  const [selected,setSelected]=useState<string[]>([]),[chatModel,setChatModel]=useState(""),[prompt,setPrompt]=useState(""),[chatConfirmed,setChatConfirmed]=useState(false),[answer,setAnswer]=useState<Answer|null>(null);
+ const [chatProfileDigest,setChatProfileDigest]=useState<string|null>(null),[resumeProfileDigest,setResumeProfileDigest]=useState<string|null>(null);
  const [archived,setArchived]=useState<{id:number;duplicate:boolean}|null>(null);
  useEffect(()=>setArchived(null),[answer]);
  const [historyList,setHistoryList]=useState<{id:number;title:string;createdAt:string}[]|null>(null),[historyPreview,setHistoryPreview]=useState<HistoryPreview|null>(null),[resumePrompt,setResumePrompt]=useState(""),[resumeModel,setResumeModel]=useState(""),[resumeConfirm,setResumeConfirm]=useState(false),[resumeAnswer,setResumeAnswer]=useState<Answer|null>(null),[resumeSaved,setResumeSaved]=useState<{id:number;duplicate:boolean}|null>(null);
@@ -21,22 +23,22 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  const guard=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
  useEffect(()=>{controller.current?.abort();setPage(1);setPassagePage(1);setSourcePages(1);setPassagePages(1);setResult(null);setLocalOnly(false);},[scopeKey]);
- useEffect(()=>{setSelected([]);setPrompt(query);setChatConfirmed(false);setAnswer(null);},[result?.evidenceTicket]);
+ useEffect(()=>{setSelected([]);setChatProfileDigest(null);setPrompt(query);setChatConfirmed(false);setAnswer(null);},[result?.evidenceTicket]);
  function toggleSource(digest:string,checked:boolean){
   setSelected(prev=>checked?prev.length<5?[...prev,digest]:prev:prev.filter(x=>x!==digest));setChatConfirmed(false);setAnswer(null);
  }
  async function askNucleo(){
   if(guard.current||!result?.evidenceTicket||!chatModel||!chatConfirmed||!prompt.trim()||!selected.length)return;
-  guard.current=true;setBusy(true);setError("");setAnswer(null);setChatConfirmed(false);
+  guard.current=true;setBusy(true);setError("");setAnswer(null);setChatConfirmed(false);setChatProfileDigest(null);
   const c=new AbortController();controller.current=c;
   try{
-   const r=await fetch("/api/local-ai/semantic-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model:chatModel,prompt,ticket:result.evidenceTicket,selected,confirmed:true,localOnlyConfirmed:true})});
+   const r=await fetch("/api/local-ai/semantic-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model:chatModel,prompt,ticket:result.evidenceTicket,selected,confirmed:true,localOnlyConfirmed:true,...(chatProfileDigest?{profileDigest:chatProfileDigest}:{})})});
    const data=await r.json();if(!r.ok)throw Error(data.error||"Resposta não concluída");if(!c.signal.aborted)setAnswer(data as Answer);
   }catch(e){setError(c.signal.aborted?"Consulta cancelada.":e instanceof Error?e.message:"Resposta não concluída");}
   finally{controller.current=null;guard.current=false;setBusy(false);}
  }
  async function saveAnswer(){
-  if(guard.current||!answer?.archiveTicket||archived||!window.confirm("Salvar pergunta, resposta e cópias dos trechos selecionados no arquivo local? As cópias permanecem mesmo se as fontes originais forem apagadas. Incluído nos backups."))return;
+  if(guard.current||!answer?.archiveTicket||archived||!window.confirm("Salvar pergunta, resposta e cópias dos trechos selecionados no arquivo local? As cópias permanecem mesmo se as fontes originais forem apagadas. Incluído nos backups. A resposta pode refletir preferências pessoais."))return;
   guard.current=true;setBusy(true);setError("");
   try{
    const r=await fetch("/api/local-ai/semantic-archive",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({ticket:answer.archiveTicket,confirmed:true})});
@@ -46,7 +48,7 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  }
  async function historyAction(id?:number){
   if(guard.current)return;
-  guard.current=true;setBusy(true);setError("");setHistoryPreview(null);setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);
+  guard.current=true;setBusy(true);setError("");setHistoryPreview(null);setResumeProfileDigest(null);setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);
   try{
    if(id===undefined)setHistoryList(await api.get<{id:number;title:string;createdAt:string}[]>("/api/local-ai/semantic-history"));
    else{
@@ -58,16 +60,16 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
  }
  async function continueHistory(){
   if(guard.current||!historyPreview||!resumeModel||!resumePrompt.trim()||!resumeConfirm)return;
-  guard.current=true;setBusy(true);setError("");setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);
+  guard.current=true;setBusy(true);setError("");setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);setResumeProfileDigest(null);
   const c=new AbortController();controller.current=c;
   try{
-   const r=await fetch("/api/local-ai/semantic-continue",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model:resumeModel,prompt:resumePrompt,historyRef:{id:historyPreview.id,digest:historyPreview.digest},confirmed:true,localOnlyConfirmed:true})});
+   const r=await fetch("/api/local-ai/semantic-continue",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",signal:c.signal,body:JSON.stringify({model:resumeModel,prompt:resumePrompt,historyRef:{id:historyPreview.id,digest:historyPreview.digest},confirmed:true,localOnlyConfirmed:true,...(resumeProfileDigest?{profileDigest:resumeProfileDigest}:{})})});
    const data=await r.json();if(!r.ok)throw Error(data.error||"Continuação indisponível");if(!c.signal.aborted)setResumeAnswer(data);
   }catch(e){setError(c.signal.aborted?"Consulta cancelada.":e instanceof Error?e.message:"Continuação indisponível");}
   finally{controller.current=null;guard.current=false;setBusy(false);}
  }
  async function saveContinuation(){
-  if(guard.current||!resumeAnswer?.archiveTicket||resumeSaved||!window.confirm("Salvar nova pergunta, resposta e referência ao arquivo anterior no histórico local? Não modifica nem duplica o texto do arquivo anterior."))return;
+  if(guard.current||!resumeAnswer?.archiveTicket||resumeSaved||!window.confirm("Salvar nova pergunta, resposta e referência ao arquivo anterior no histórico local? Não modifica nem duplica o texto do arquivo anterior. A resposta pode refletir preferências pessoais."))return;
   guard.current=true;setBusy(true);setError("");
   try{
    const r=await fetch("/api/local-ai/semantic-archive",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({ticket:resumeAnswer.archiveTicket,confirmed:true})});
@@ -105,15 +107,16 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
    {models.length>0&&<select className="input" aria-label="Modelo de embeddings" value={model} disabled={busy} onChange={e=>{setModel(e.target.value);setResult(null);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name} ({(m.size/1e9).toFixed(1)} GB)</option>)}</select>}
    <section className="panel" style={{padding:12,display:"grid",gap:8}}>
     <strong>Retomar consulta arquivada do Núcleo</strong>
-    <p className="small muted">Escolha uma consulta anterior, revise o contexto e continue sem nova busca por embeddings. Apenas a prévia exibida será enviada ao modelo local.</p>
+    <p className="small muted">Escolha uma consulta anterior, revise o contexto e continue sem nova busca por embeddings. A prévia exibida, sua pergunta e, se autorizado, o perfil pessoal serão enviados ao modelo local.</p>
     <button className="btn" disabled={busy} onClick={()=>void historyAction()}>Carregar consultas recentes</button>
-    {historyList&&<>{historyList.length===0?<p>Nenhuma consulta semântica arquivada.</p>:<select aria-label="Consulta anterior" className="input" value={historyPreview?.id??""} disabled={busy} onChange={e=>{if(e.target.value)void historyAction(Number(e.target.value));else{setHistoryPreview(null);setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);}}}><option value="">Escolha uma consulta</option>{historyList.map(h=><option key={h.id} value={h.id}>{h.title} (#{h.id})</option>)}</select>}</>}
+    {historyList&&<>{historyList.length===0?<p>Nenhuma consulta semântica arquivada.</p>:<select aria-label="Consulta anterior" className="input" value={historyPreview?.id??""} disabled={busy} onChange={e=>{if(e.target.value)void historyAction(Number(e.target.value));else{setHistoryPreview(null);setResumeProfileDigest(null);setResumeConfirm(false);setResumeAnswer(null);setResumeSaved(null);}}}><option value="">Escolha uma consulta</option>{historyList.map(h=><option key={h.id} value={h.id}>{h.title} (#{h.id})</option>)}</select>}</>}
     {historyPreview&&<><strong>{historyPreview.title}</strong><div style={{maxHeight:240,overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{historyPreview.text}</div>{historyPreview.truncated&&<p className="small muted">Prévia parcial de até 8.000 caracteres. Abra o arquivo completo para conferir.</p>}<RecallSource archiveId={historyPreview.id} cardId={null} spaceId={null}/>
      <label>Modelo conversacional local <select className="input" value={resumeModel} disabled={busy} onChange={e=>{setResumeModel(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}><option value="">Escolha um modelo</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
      <textarea className="input" rows={3} maxLength={6000} value={resumePrompt} disabled={busy} placeholder="Continue sua conversa com uma nova pergunta" onChange={e=>{setResumePrompt(e.target.value);setResumeConfirm(false);setResumeAnswer(null);}}/>
-     <label><input type="checkbox" checked={resumeConfirm} disabled={busy} onChange={e=>setResumeConfirm(e.target.checked)}/> Autorizo o envio desta prévia histórica e da nova pergunta ao Ollama local, sem nuvem.</label>
+     <ProfileConsent digest={resumeProfileDigest} onChange={d=>{setResumeProfileDigest(d);setResumeConfirm(false);setResumeAnswer(null);}} disabled={busy}/>
+     <label><input type="checkbox" checked={resumeConfirm} disabled={busy} onChange={e=>setResumeConfirm(e.target.checked)}/> Autorizo o envio desta prévia histórica, da nova pergunta e do perfil se selecionado ao Ollama local, sem nuvem.</label>
      <button className="btn btn-accent" disabled={busy||!resumeModel||!resumeConfirm||!resumePrompt.trim()} onClick={()=>void continueHistory()}>Continuar conversa</button>
-     {resumeAnswer&&<><p role="status">Resposta · {resumeAnswer.model}{resumeAnswer.truncated?" · truncada":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{resumeAnswer.text}</div><p className="small muted">Contexto histórico, não confirmação de fatos. A resposta não é salva automaticamente.</p>{resumeSaved?<div role="status">Consulta salva · arquivo #{resumeSaved.id}<RecallSource archiveId={resumeSaved.id} cardId={null} spaceId={null}/></div>:<button className="btn" disabled={busy||!resumeAnswer.archiveTicket} onClick={()=>void saveContinuation()}>Salvar continuação</button>}</>}
+     {resumeAnswer&&<><p role="status">Resposta · {resumeAnswer.model}{resumeAnswer.truncated?" · truncada":""}{resumeAnswer.profileApplied?" · perfil aplicado":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{resumeAnswer.text}</div><p className="small muted">Contexto histórico, não confirmação de fatos. A resposta não é salva automaticamente.</p>{resumeSaved?<div role="status">Consulta salva · arquivo #{resumeSaved.id}<RecallSource archiveId={resumeSaved.id} cardId={null} spaceId={null}/></div>:<button className="btn" disabled={busy||!resumeAnswer.archiveTicket} onClick={()=>void saveContinuation()}>Salvar continuação</button>}</>}
     </>}
    </section>
    <label>Profundidade (preferência deste navegador)<select className="input" value={depth} disabled={busy} onChange={e=>chooseDepth(e.target.value as Depth)}><option value="preview">Rápida — início da fonte</option><option value="deep">Ampliada — até quatro trechos distribuídos</option><option value="continuous">Contínua — páginas de trechos consecutivos</option></select></label>
@@ -137,9 +140,10 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
      <strong>Consultar Núcleo com os trechos selecionados ({selected.length}/5)</strong>
      <label>Modelo conversacional local <select className="input" value={chatModel} disabled={busy} onChange={e=>{setChatModel(e.target.value);setChatConfirmed(false);setAnswer(null);}}><option value="">Escolha um modelo de conversa</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
      <textarea className="input" rows={3} value={prompt} maxLength={6000} disabled={busy} placeholder="Pergunte ao Núcleo sobre os trechos" onChange={e=>{setPrompt(e.target.value);setChatConfirmed(false);setAnswer(null);}}/>
-     <label><input type="checkbox" checked={chatConfirmed} disabled={busy||selected.length===0} onChange={e=>setChatConfirmed(e.target.checked)}/> Autorizo enviar apenas os trechos marcados e a pergunta ao Ollama local, sem nuvem.</label>
+     <ProfileConsent digest={chatProfileDigest} onChange={d=>{setChatProfileDigest(d);setChatConfirmed(false);setAnswer(null);}} disabled={busy}/>
+     <label><input type="checkbox" checked={chatConfirmed} disabled={busy||selected.length===0} onChange={e=>setChatConfirmed(e.target.checked)}/> Autorizo enviar os trechos marcados, a pergunta e o perfil se selecionado ao Ollama local, sem nuvem.</label>
      <button className="btn btn-accent" disabled={busy||!chatModel||!prompt.trim()||!chatConfirmed||selected.length===0} onClick={()=>void askNucleo()}>Consultar Núcleo</button>
-     {answer&&<><p role="status">Resposta do Núcleo · {answer.model}{answer.truncated?" · resposta truncada":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer.text}</div><strong>Fontes selecionadas e conferidas</strong>{answer.context.map(ref=><article key={ref.id} className="panel" style={{padding:8}}><strong>[{ref.id}] {ref.title}</strong><p className="small muted">{ref.source}</p><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{ref.excerpt}</p><RecallSource archiveId={ref.archiveId} cardId={ref.cardId} spaceId={ref.spaceId}/></article>)}<p className="small muted">A IA pode errar ou atribuir conclusões incorretas às fontes; confira as evidências.</p>{archived?<div role="status">{archived.duplicate?"Já estava no histórico":"Salvo no histórico local"} · arquivo #{archived.id}<RecallSource archiveId={archived.id} cardId={null} spaceId={null}/></div>:answer.archiveTicket?<button className="btn" disabled={busy} onClick={()=>void saveAnswer()}>Salvar consulta na memória permanente</button>:<p className="small muted">Resposta indisponível para arquivamento.</p>}</>}
+     {answer&&<><p role="status">Resposta do Núcleo · {answer.model}{answer.truncated?" · resposta truncada":""}{answer.profileApplied?" · perfil aplicado":""}</p><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer.text}</div><strong>Fontes selecionadas e conferidas</strong>{answer.context.map(ref=><article key={ref.id} className="panel" style={{padding:8}}><strong>[{ref.id}] {ref.title}</strong><p className="small muted">{ref.source}</p><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{ref.excerpt}</p><RecallSource archiveId={ref.archiveId} cardId={ref.cardId} spaceId={ref.spaceId}/></article>)}<p className="small muted">A IA pode errar ou atribuir conclusões incorretas às fontes; confira as evidências.</p>{archived?<div role="status">{archived.duplicate?"Já estava no histórico":"Salvo no histórico local"} · arquivo #{archived.id}<RecallSource archiveId={archived.id} cardId={null} spaceId={null}/></div>:answer.archiveTicket?<button className="btn" disabled={busy} onClick={()=>void saveAnswer()}>Salvar consulta na memória permanente</button>:<p className="small muted">Resposta indisponível para arquivamento.</p>}</>}
      <p className="small muted">A seleção expira após dez minutos ou reinício do servidor. Nenhum diálogo é salvo automaticamente. Se desejar, salve antes de a pesquisa expirar; o arquivo pode ser reaberto em Conversas.</p>
     </section>}
     <p className="small muted">Similaridade de -1 a 1, não probabilidade de acerto. Confira as fontes, particularmente conversas históricas. A pesquisa literal continua disponível.</p></>}

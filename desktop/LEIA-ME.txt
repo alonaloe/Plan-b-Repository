@@ -260,3 +260,5 @@ Alpha 87: Central, Agenda — importar arquivo ICS offline. Selecione mapa, arqu
 Alpha 88: botão Acesso local na interface Desktop. Opcional e DESATIVADO de início. Defina usuário e senha de 12–128 caracteres; mantenha backup e senha guardada. Bloquear encerra a sessão e desliga ponte/conectores externos, dados locais permanecem; novo reinício exige login. NÃO criptografa SQLite, arquivos, backups, configurações do navegador ou o Windows; não há recuperação automática. Não publicar dados reais.
 
 Alpha 89: Central, Autopilot — obrigações recorrentes. Escolha mapa, título, início, intervalo de 1/7/14/30 dias. Confirme criação. Rotina ativa no monitor programado cria tarefas locais ao meio-dia, recupera até 30 datas por execução, ou gere manualmente. Pause/remova sem apagar obrigações anteriores. Alertas de agenda de dia inteiro agora usam as datas originais.
+
+Alpha 90: Central — exportação portátil de registros com senha (AES-256-GCM, scrypt). Verifique senha e integridade antes de importar. Não é backup completo nem criptografia do banco SQLite.

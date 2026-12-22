@@ -2129,3 +2129,31 @@ test("Rotinas do Autopilot recuperam atrasos em lotes de 30, respeitam pausa e a
  assert.equal(currentAlerts(store.list,at).find(a=>a.id===100).condition,"dueSoon");
  at+=86400000;assert.equal(currentAlerts(store.list,at).find(a=>a.id===100).condition,"overdue");
 });
+
+test("Portátil protegido: senha, adulteração, prévia e importação transacional sem repetição",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-protected-portable-")),distDir=join(root,"dist");let a,b;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  a=await startDesktop({distDir,dataDir:join(root,"a"),port:0,mobilePort:0});
+  b=await startDesktop({distDir,dataDir:join(root,"b"),port:0,mobilePort:0});
+  const req=async(run,path,body,status=200)=>{const r=await fetch(run.url+path,{method:body===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const passphrase="Senha-ficticia-forte-123!",path="/api/portable-encrypted/";
+  await req(a,"/api/cards",{type:"nota",title:"Registro teste protegido",body:"Texto fictício confidencial"},201);
+  await req(a,path+"export",{passphrase:"curta",confirmed:true,includeProfile:false},400);
+  await req(a,path+"export",{passphrase,confirmed:false,includeProfile:false},400);
+  const envelope=await req(a,path+"export",{passphrase,confirmed:true,includeProfile:false});
+  assert.doesNotMatch(JSON.stringify(envelope),/Texto fictício|Registro teste|Senha-ficticia/);
+  const other=await req(a,path+"export",{passphrase,confirmed:true,includeProfile:false});assert.notEqual(other.salt,envelope.salt);assert.notEqual(other.iv,envelope.iv);
+  const before=await req(b,"/api/cards");
+  await req(b,path+"preview",{envelope,passphrase:"Errada-com-12-caracteres"},400);
+  const tag=Buffer.from(envelope.tag,"base64");tag[0]^=1;
+  await req(b,path+"preview",{envelope:{...envelope,tag:tag.toString("base64")},passphrase},400);
+  const preview=await req(b,path+"preview",{envelope,passphrase});
+  assert.equal(preview.cards,1);assert.equal(preview.profile,false);
+  assert.deepEqual(await req(b,"/api/cards"),before);
+  await req(b,path+"import",{envelope,passphrase,digest:"wrong",confirmed:true,restoreProfile:false},409);
+  await req(b,path+"import",{envelope,passphrase,digest:preview.digest,confirmed:true,restoreProfile:false});
+  assert.equal((await req(b,"/api/cards")).filter(x=>x.title==="Registro teste protegido").length,1);
+  await req(b,path+"import",{envelope,passphrase,digest:preview.digest,confirmed:true,restoreProfile:false},409);
+ }finally{await a?.close();await b?.close();await rm(root,{recursive:true,force:true});}
+});

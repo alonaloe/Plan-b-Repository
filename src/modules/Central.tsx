@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, Clock, Map as MapIcon, Sparkles, Wallet, Briefcase
 import { api, type Card, type Overview } from "../api";
 import { useApp } from "../store";
 import {isDesktop} from "../net";
-import CentralWork, {CentralBackups} from "./CentralWork";
+import CentralWork, {CentralBackups,CentralEncryptedPortable} from "./CentralWork";
 import { CARD_TYPES, ErrorNote, Skeleton, fmtMoney, relDue, useData, useToast } from "../ui";
 
 function greeting(h: number) {
@@ -42,7 +42,7 @@ export default function Central() {
       <section className="hero">
         <div className="hero-time">
           <div className="kicker">{now.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}</div>
-          <h1 className="display">{greeting(now.getHours())}, {settings.userName || "José"}.</h1>
+          <h1 className="display">{greeting(now.getHours())}, {settings.userName || "Proprietário"}.</h1>
           <div className="clock">{now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</div>
         </div>
         <form className="capture" onSubmit={(e) => { e.preventDefault(); if (capture.trim()) { openNucleo(capture.trim()); setCapture(""); } }}>
@@ -52,7 +52,7 @@ export default function Central() {
         </form>
       </section>
 
-      {isDesktop&&<><CentralWork/><CentralBackups/></>}
+      {isDesktop&&<><CentralWork/><CentralBackups/><CentralEncryptedPortable/></>}
       {error && <ErrorNote error={error} onRetry={reload} />}
       {loading && !data ? <Skeleton rows={5} /> : data && (
         <>

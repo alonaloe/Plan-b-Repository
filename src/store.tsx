@@ -42,7 +42,7 @@ export function toHash(n: Nav) {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  userName: "José", assistantName: "Núcleo", accent: "#e0a458", style: "equilibrado", voiceRate: 1.04,
+  userName: "Proprietário", assistantName: "Núcleo", accent: "#e0a458", style: "equilibrado", voiceRate: 1.04,
   hiddenModules: [], model: "maximo", webSearch: true, autoEvolve: true,
 };
 export const MODEL_LABEL: Record<Settings["model"], string> = { maximo: "Opus 5.5", equilibrado: "Sonnet 5.5", rapido: "Haiku 5.5" };

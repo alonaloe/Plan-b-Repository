@@ -250,3 +250,6 @@ Sete condições configuráveis e janela de 1–30 dias. Persistência SQLite, d
 
 ### Alpha 81 — Janela alvo do AutoControl
 Console lista e seleciona janela, tenta colocar em primeiro plano e revalida identidade/foco antes de digitar ou enviar atalho, com contagem F12 e auditoria sanitizada. Ver AUTO-TARGET-001.md.
+
+### Alpha 82 — Validação física versionada
+Roteiro de doze testes de aceitação, observações automáticas separadas, marcação explícita pelo proprietário, persistência por versão e relatório JSON privado sem dados de conteúdo. Ver PHYSICAL-ACCEPTANCE-001.md.

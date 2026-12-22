@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.81";
+const VERSION = "2.1-desktop-alpha.82";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -447,6 +447,29 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       return memory?{...answer,sources:refs.map(({id,title,source})=>({id,title,source}))}:answer;
     }finally{aiRunning=false;}
   }});
+  // User-reported physical acceptance, version-bound and intentionally without notes or device identity.
+  const physicalIds=["install","offlineRestart","upgrade","backupRestore","localChat","semanticRecall","voice","mobileCapture","mobileChat","mobileAlerts","windowControl","onlineOffline"];
+  const acceptanceKey="physicalAcceptance:"+VERSION;
+  function acceptanceStatus(){
+    const saved=s.meta(acceptanceKey),revision=Number.isSafeInteger(saved?.revision)&&saved.revision>=0?saved.revision:0;
+    const items=physicalIds.map(id=>{
+      const r=saved?.items?.[id];
+      return {id,state:["passed","failed"].includes(r?.state)?r.state:"not_tested",at:typeof r?.at==="string"?r.at:null};
+    });
+    let databaseReadable=false;try{databaseReadable=s.db.prepare("SELECT 1 AS ok").get().ok===1;}catch{}
+    return {version:VERSION,revision,items,observations:{platform:process.platform,networkMode,databaseReadable,voiceFilesDetected:localVoice.status().ready===true,bridgeActive:mobile.status().enabled===true},generatedAt:new Date().toISOString(),evidence:"owner_reported"};
+  }
+  function acceptanceUpdate(b){
+    if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,id,revision,state,version"||b.confirmed!==true||b.version!==VERSION||!physicalIds.includes(b.id)||!["passed","failed","not_tested"].includes(b.state)||!Number.isSafeInteger(b.revision)||b.revision<0)fail(400,"Confirme o resultado e a versão atual");
+    return s.transaction(()=>{
+      const current=acceptanceStatus();
+      if(b.revision!==current.revision)fail(409,"Registro de teste alterado; recarregue");
+      const items=Object.fromEntries(current.items.map(({id,state,at})=>[id,{state,at}]));
+      items[b.id]={state:b.state,at:b.state==="not_tested"?null:new Date().toISOString()};
+      s.setMeta(acceptanceKey,{revision:current.revision+1,items});
+      return acceptanceStatus();
+    });
+  }
   const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
   const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
@@ -909,6 +932,11 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         networkMode=b.mode;
         if(networkMode==="offline"){google.clear();alpaca.clear();await mobile.stop();}
         return json(res,modeStatus());
+      }
+      if(kind==="physical-acceptance"){
+        if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Operação de validação inválida");
+        if(method==="GET")return json(res,acceptanceStatus());
+        return json(res,acceptanceUpdate(await jsonBody(req)));
       }
       if(kind==="autopilot"){
         if(parts.length!==3||q.size)fail(404,"Rota inválida");

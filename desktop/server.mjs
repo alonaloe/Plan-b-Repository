@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.67";
+const VERSION = "2.1-desktop-alpha.68";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -413,7 +413,7 @@ async function jsonBody(req){const raw=await readBody(req);try{return JSON.parse
 function json(res,obj,status=200,headers={}){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers});res.end(JSON.stringify(obj));}
 function safeMime(value){return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value)?value:"application/octet-stream";}
 
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper()}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -455,7 +455,41 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   let hubStepRunning=false;
   const semanticCache=createSemanticCache(s.db);
   const historyIndexQueue=createHistoryIndexQueue(s);
-  let historyIndexActive=false;
+  let historyIndexActive=false,historyIndexEnabled=false,historyIndexDeferred=null,historyIndexController=null,historyIndexTask=null,historyIndexClosing=false;
+  function historyIndexStatus(){return {queue:historyIndexQueue.summary(),enabled:historyIndexEnabled,active:historyIndexActive,deferred:historyIndexDeferred};}
+  async function executeHistoryIndex(job,signal){
+    const identity=async(m,innerSignal)=>{
+      const value=await ollama.embeddingIdentity(m,innerSignal);
+      if(value!==job.queue.identity)fail(409,"Modelo alterado; descarte a fila e prepare outra");
+      return value;
+    };
+    await identity(job.queue.model,signal);
+    if(signal.aborted)throw signal.reason;
+    const result=await searchHistoryPassages(s,job.request,(m,i,inner,id)=>ollama.embed(m,i,inner,id),signal,{cache:semanticCache,identity},true);
+    if(signal.aborted)throw signal.reason;
+    return historyIndexQueue.finish(job.queue,result);
+  }
+  function tickHistoryIndex(){
+    if(historyIndexClosing||!historyIndexEnabled||historyIndexTask)return;
+    try{
+      const q=historyIndexQueue.summary();
+      if(!q?.pending){historyIndexEnabled=false;historyIndexDeferred=null;return;}
+      if(aiRunning||voice.isRunning()){historyIndexDeferred="Aguardando IA ou voz local";return;}
+      if((historyIndexPressure??(()=>health.status().pressure))().length){historyIndexDeferred="Aguardando recursos do computador";return;}
+      // Give queued voice work an opportunity before the next indexing batch.
+      voice.tick();
+      if(voice.isRunning()){historyIndexDeferred="Aguardando transcrição de voz";return;}
+      const job=historyIndexQueue.prepare({id:q.id,revision:q.revision,confirmed:true,localOnlyConfirmed:true});
+      const c=new AbortController();historyIndexController=c;
+      aiRunning=true;historyIndexActive=true;historyIndexDeferred=null;
+      historyIndexTask=executeHistoryIndex(job,c.signal).then(result=>{
+        if(!result?.pending){historyIndexEnabled=false;historyIndexDeferred=null;}
+      }).catch(e=>{
+        if(!c.signal.aborted){historyIndexEnabled=false;historyIndexDeferred=e.status===409?"Fonte ou modelo alterado; revise a fila":"Falha na indexação; verifique o Ollama e retome";}
+      }).finally(()=>{historyIndexController=null;historyIndexTask=null;historyIndexActive=false;aiRunning=false;});
+    }catch{historyIndexEnabled=false;historyIndexDeferred="Fila indisponível ou fonte alterada; revise a fila";}
+  }
+  const indexTimer=setInterval(tickHistoryIndex,historyIndexIntervalMs);indexTimer.unref();
   const semanticEvidence=createSemanticEvidence(s);
   const semanticArchive=createSemanticArchive(s,semanticEvidence,{resolvePath:memoryLinks.resolveHistoryPath});
   const timer=setInterval(()=>{try{health.sample();}catch{}semanticArchive.prune();autopilot.tick();voice.tick();},10000);timer.unref();
@@ -575,14 +609,28 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       if(kind==="desktop-work"){
         if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente consulta local da Central");
         const a=autopilot.status();
-        return json(res,{queue:hubQueue.summary(),historyIndex:historyIndexQueue.summary(),historyIndexActive,triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
+        return json(res,{queue:hubQueue.summary(),historyIndex:historyIndexQueue.summary(),historyIndexActive,historyIndexEnabled,historyIndexDeferred,triageActive:hubStepRunning,localAiBusy:aiRunning||voice.isRunning(),voiceActive:voice.isRunning(),voice:voice.summary(),autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:!!a.deferred,lastAt:a.history[0]?.at??null}});
       }
       if(kind==="history-index-queue"){
         if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de fila inválida");
         const b=await jsonBody(req);
-        if(parts[2]==="status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,{queue:historyIndexQueue.summary()});}
+        if(parts[2]==="status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,historyIndexStatus());}
+        if(parts[2]==="pause"){
+          const q=historyIndexQueue.summary();
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,id"||b.confirmed!==true||!q||b.id!==q.id)fail(409,"Confirme a pausa da fila atual");
+          historyIndexEnabled=false;historyIndexDeferred=null;historyIndexController?.abort();
+          return json(res,historyIndexStatus());
+        }
+        if(parts[2]==="start"){
+          if(historyIndexClosing||historyIndexActive||historyIndexTask||historyIndexEnabled)fail(409,"A fila já está ativa ou encerrando");
+          if(typeof ollama.embeddingIdentity!=="function"||typeof ollama.embed!=="function")fail(503,"Modelo de embeddings local indisponível");
+          historyIndexQueue.prepare(b);
+          historyIndexEnabled=true;historyIndexDeferred=null;
+          return json(res,historyIndexStatus());
+        }
+        if(historyIndexEnabled)fail(409,"Pause a indexação em segundo plano antes de alterar a fila");
         if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
-        if(parts[2]==="clear")return json(res,{queue:historyIndexQueue.clear(b)});
+        if(parts[2]==="clear"){const queue=historyIndexQueue.clear(b);historyIndexDeferred=null;return json(res,{queue});}
         if(!["create","step"].includes(parts[2]))fail(404,"Operação inválida");
         if(typeof ollama.embeddingIdentity!=="function"||typeof ollama.embed!=="function")fail(503,"Modelo de embeddings local indisponível");
         if(parts[2]==="create"&&(!plain(b)||b.confirmed!==true||b.localOnlyConfirmed!==true||!modelName(b.model)))fail(400,"Confirme o modelo local");
@@ -595,15 +643,9 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             if(controller.signal.aborted||res.destroyed)return;
             return json(res,{queue:historyIndexQueue.create(b,identity)},201);
           }
-          const identity=async(m,signal)=>{
-            const value=await ollama.embeddingIdentity(m,signal);
-            if(value!==job.queue.identity)fail(409,"Modelo alterado; descarte a fila e prepare outra");
-            return value;
-          };
-          await identity(job.queue.model,controller.signal);
-          const result=await searchHistoryPassages(s,job.request,(m,i,signal,id)=>ollama.embed(m,i,signal,id),controller.signal,{cache:semanticCache,identity},true);
+          const queue=await executeHistoryIndex(job,controller.signal);
           if(controller.signal.aborted||res.destroyed)return;
-          return json(res,{queue:historyIndexQueue.finish(job.queue,result)});
+          return json(res,{queue});
         }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);historyIndexActive=false;aiRunning=false;}
       }
       if(kind==="capture-hub"){
@@ -1000,10 +1042,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       fail(405,"Método não permitido");
     }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:"Erro no servidor local"},e.status??500);else res.end();if(!e.status)console.error(e);}
   });
-  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);try{s.db.close();}finally{releaseLock();}throw e;});
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);clearInterval(indexTimer);try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(timer);if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;historyIndexClosing=true;historyIndexEnabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

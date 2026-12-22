@@ -1469,3 +1469,48 @@ test("Fila de indexação na Central: cursor durável, resumo privado, exclusão
   await req(cache,{confirmed:true});await step(next,409);assert.deepEqual(await central(),next);assert.equal((await req(cache)).count,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Indexação em segundo plano: pressão, pausa, reinício com consentimento, execução independente e falha",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-history-background-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=0,digest="a".repeat(64),pressure=["cpu"],hold=false,failBatch=false;
+ const ollama={embeddingIdentity:async()=>digest,embed:async(model,inputs,signal,identity)=>{
+  if(identity&&identity!==digest)throw Object.assign(Error("Modelo alterado"),{status:409});calls+=inputs.length;
+  if(hold)await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener("abort",()=>reject(signal.reason),{once:true});});
+  if(failBatch)throw Object.assign(Error("Falha simulada"),{status:503});
+  return inputs.map(()=>[1,0]);
+ }};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  const start=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama,historyIndexIntervalMs:20,historyIndexPressure:()=>pressure});run=await start();
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const ar="/api/conversationArchives",prefix="/api/history-index-queue",cache="/api/semantic-cache";
+  const a=await req(ar,{title:"Fictício",source:"Núcleo local · busca semântica",text:("solar "+"x".repeat(493)).repeat(32)},201);
+  const p=await req("/api/local-ai/semantic-history",{id:a.id});
+  const body={model:"embed:local",historyRefs:[{id:a.id,digest:p.digest}],confirmed:true,localOnlyConfirmed:true,page:1,pageCount:8};
+  let q=(await req(prefix+"/create",body,201)).queue;
+  const status=()=>req(prefix+"/status",{});
+  const wait=async(predicate)=>{for(let i=0;i<150;i++){const s=await status();if(predicate(s))return s;await new Promise(r=>setTimeout(r,10));}assert.fail("Estado de fila não atingido");};
+  const begin=x=>({id:x.id,revision:x.revision,confirmed:true,localOnlyConfirmed:true});
+  await req(prefix+"/start",{...begin(q),confirmed:false},400);
+  assert.equal((await req(prefix+"/start",begin(q))).enabled,true);
+  await wait(s=>s.deferred?.includes("recursos"));assert.equal(calls,0);
+  await req(prefix+"/step",begin(q),409);
+  await req(prefix+"/clear",{id:q.id,revision:q.revision,confirmed:true},409);
+  hold=true;pressure=[];await wait(s=>s.active);assert.ok(calls>0);
+  assert.equal((await req("/api/desktop-work")).historyIndexEnabled,true);
+  await req(prefix+"/pause",{id:"wrong",confirmed:true},409);
+  await req(prefix+"/pause",{id:q.id,confirmed:true});await wait(s=>!s.active);assert.deepEqual((await status()).queue,q);assert.equal((await req(cache)).count,0);
+  hold=false;failBatch=true;await req(prefix+"/start",begin(q));
+  await wait(s=>!s.enabled&&s.deferred?.includes("Falha"));assert.deepEqual((await status()).queue,q);
+  failBatch=false;hold=true;await req(prefix+"/start",begin(q));await wait(s=>s.active);
+  await run.close();run=await start();hold=false;calls=0;await new Promise(r=>setTimeout(r,80));assert.equal(calls,0);assert.equal((await status()).enabled,false);assert.deepEqual((await status()).queue,q);
+  digest="b".repeat(64);await req(prefix+"/start",begin(q));await wait(s=>!s.enabled&&s.deferred?.includes("modelo"));assert.equal(calls,0);
+  digest="a".repeat(64);await req(prefix+"/start",begin(q));
+  // No step requests or UI polling are needed for background progress.
+  await new Promise(r=>setTimeout(r,150));
+  const done=await wait(s=>!s.enabled&&s.queue.pending===0);assert.equal(done.queue.done,3);assert.equal(done.queue.computed,32);assert.equal(calls,32);assert.equal((await req(cache)).count,32);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

@@ -131,7 +131,7 @@ function HistoryCoverage({unavailable,savedQueue,continuous,onQueued}:{unavailab
  function continuousAction(action:"start"|"pause"){
   if(action==="start"&&(!model||hasQueue&&(!canResume||savedQueue?.model!==model)||continuous?.enabled||unavailable))return;
   if(action==="pause"&&!continuous?.enabled)return;
-  if(action==="start"&&!window.confirm("Autorizar o Núcleo a localizar e indexar consultas históricas continuamente enquanto o servidor local estiver aberto, usando "+model+"? Não haverá envio à nuvem; a operação para antes de descartar vetores antigos e exige nova autorização após reiniciar."))return;
+  if(action==="start"&&!window.confirm("Autorizar o Núcleo a localizar e indexar consultas históricas e capturas incorporadas do Hub continuamente enquanto o servidor local estiver aberto, usando "+model+"? Não haverá envio à nuvem; a operação para antes de descartar vetores antigos e exige nova autorização após reiniciar."))return;
   void run(async signal=>{
    const body=action==="start"?{model,confirmed:true,localOnlyConfirmed:true}:{confirmed:true};
    await localRequest("/api/history-index-continuous/"+action,signal,body);
@@ -147,7 +147,7 @@ function HistoryCoverage({unavailable,savedQueue,continuous,onQueued}:{unavailab
  const pageTotal=result?.items.reduce((n,r)=>n+r.total,0)??0,pageIndexed=result?.items.reduce((n,r)=>n+r.indexed,0)??0;
  return <section style={{borderTop:"1px solid var(--border)",paddingTop:10,display:"grid",gap:6}}>
   <strong>Cobertura da memória histórica</strong>
-  <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede o índice atual de consultas arquivadas do Núcleo, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
+  <p className="small muted">Consulta local, sem gerar vetores ou transmitir textos. Mede consultas arquivadas do Núcleo e cópias do Hub incorporadas explicitamente, por modelo; não toda a memória. O cache compartilhado pode perder entradas ao atingir o limite.</p>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn" disabled={disabled} onClick={loadModels}>Carregar modelos locais</button>{models.length>0&&<select aria-label="Modelo de embeddings para cobertura" className="input" disabled={disabled} value={model} onChange={e=>{setModel(e.target.value);setResult(null);setNextBatch(null);setCursors([null]);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}<button className="btn" disabled={disabled||!model} onClick={()=>loadCoverage([null])}>Ver cobertura local</button><button className="btn btn-accent" disabled={disabled||!model} onClick={()=>discover(null)}>Localizar próximo lote pendente</button></div>
   <article className="panel" style={{padding:8,display:"grid",gap:6}}>
    <strong>Capacidade da memória semântica</strong>
@@ -159,7 +159,7 @@ function HistoryCoverage({unavailable,savedQueue,continuous,onQueued}:{unavailab
   </article>
   <article className="panel" style={{padding:8,display:"grid",gap:6}}>
    <strong>Indexação contínua local</strong>
-   <p className="small muted">Localiza e processa consultas pendentes em segundo plano enquanto o servidor estiver aberto, respeitando a pressão do computador e a prioridade da voz. Para antes de descartar vetores por falta de espaço. Não reinicia automaticamente.</p>
+   <p className="small muted">Localiza e processa consultas e capturas incorporadas pendentes em segundo plano enquanto o servidor estiver aberto, respeitando a pressão do computador e a prioridade da voz. Para antes de descartar vetores por falta de espaço. Não reinicia automaticamente.</p>
    {continuous&&<p className="small" role="status">{continuous.enabled?(continuous.active?"Processando":"Habilitada"):"Parada"} · {continuous.model} · {continuous.completed} lotes concluídos · {continuous.computed} vetores novos · {continuous.reused} reutilizados · {continuous.scanned} fontes inspecionadas (podem se repetir){continuous.deferred?" · "+continuous.deferred:""}</p>}
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{continuous?.enabled?<button className="btn" disabled={busy} onClick={()=>continuousAction("pause")}><Pause size={15}/> Pausar contínua</button>:<button className="btn btn-accent" disabled={disabled||!model||hasQueue&&(!canResume||savedQueue?.model!==model)} onClick={()=>continuousAction("start")}><Play size={15}/> {canResume?"Autorizar retomada contínua":"Autorizar indexação contínua"}</button>}</div>
    {!continuous?.enabled&&hasQueue&&<p className="small muted">{canResume?"Fila contínua preservada. Selecione o mesmo modelo ("+savedQueue?.model+") e autorize a retomada; os lotes confirmados não serão repetidos.":"Há uma fila salva. Retome-a manualmente ou descarte-a antes de iniciar o modo contínuo."}</p>}

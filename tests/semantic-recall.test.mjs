@@ -1742,3 +1742,40 @@ test("Capacidade configurável persistente: busca além de 4096, redução sem r
   await req(cap,{expected:32768,capacity:4096,confirmed:true});assert.equal((await req(cap)).count,0);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Hub incorporado à memória histórica: cópia explícita, origem, deduplicação, busca e exclusão independente",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-hub-history-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ let run,calls=[],chatInput;
+ const ollama={embeddingIdentity:async()=>"a".repeat(64),embed:async(model,inputs)=>{calls.push(...inputs);return inputs.map(t=>/solar|energia/.test(t)?[1,0]:[0,1]);},chat:async b=>{chatInput=b;return {model:b.model,text:"Resposta fictícia",truncated:false};}};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{
+   const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+   assert.equal(r.status,status,await r.clone().text());return r.json();
+  };
+  const {randomUUID}=await import("node:crypto");
+  const raw="Ideia solar fictícia para investigar. 😀";
+  const original=(await req("/api/quick-capture",{captureId:randomUUID(),category:"Ideia",text:raw},201)).card;
+  const hub="/api/capture-hub",ar="/api/conversationArchives",prefix="/api/local-ai/semantic-history";
+  const item=async()=> (await req(hub+"/list",{state:"todos"})).items.find(i=>i.id===original.id);
+  const a=await item(),body={id:a.id,digest:a.digest,confirmed:true};
+  await req(hub+"/memory-archive",{...body,confirmed:false},400);await req(hub+"/memory-archive",{...body,text:"forjado"},400);
+  assert.equal((await req(prefix)).length,0);
+  const saved=await req(hub+"/memory-archive",body,201);assert.equal(saved.cardId,a.id);assert.equal(saved.duplicate,false);assert.equal((await item()).digest,a.digest);assert.equal(calls.length,0);
+  const record=await req(ar+"/"+saved.id);assert.equal(record.source,"Hub local · captura incorporada");
+  assert.match(record.text,new RegExp("Cartão original na instalação de origem: #"+a.id));assert.ok(record.text.endsWith(raw));assert.match(record.text,/conteúdo não verificado/);
+  assert.equal((await req(hub+"/memory-archive",body)).id,saved.id);
+  await req(hub+"/review",{id:a.id,digest:a.digest,state:"guardar",topic:"Estudos",note:"Avaliação fictícia",spaceId:null,confirmed:true});
+  await req(hub+"/memory-archive",body,409);
+  const fresh=await item();assert.equal((await req(hub+"/memory-archive",{id:fresh.id,digest:fresh.digest,confirmed:true})).id,saved.id);
+  const p=await req(prefix,{id:saved.id});assert.equal(p.source,record.source);
+  const spec={model:"embed:local",historyRefs:[{id:saved.id,digest:p.digest}],page:1,pageCount:1,confirmed:true,localOnlyConfirmed:true};
+  const coverage=await req(prefix+"-coverage",{model:spec.model,before:null,confirmed:true,localOnlyConfirmed:true});assert.equal(coverage.items[0].id,saved.id);assert.equal(coverage.items[0].nextPage,1);
+  await req(prefix+"-index",spec);calls=[];
+  const global=await req(prefix+"-global",{model:spec.model,query:"energia",confirmed:true,localOnlyConfirmed:true});assert.equal(global.items[0].id,saved.id);assert.equal(global.items[0].source,record.source);assert.deepEqual(calls,["energia"]);
+  const {id,digest,index}=global.items[0];await req("/api/local-ai/semantic-continue",{model:"chat:local",prompt:"Resumo",historyPassages:[{id,digest,index}],confirmed:true,localOnlyConfirmed:true});assert.equal(chatInput.archivedContexts[0].source,record.source);
+  await req("/api/cards/"+a.id,undefined,200,"DELETE");assert.equal((await req(ar+"/"+saved.id)).text,record.text);
+  await req(ar+"/"+saved.id,undefined,200,"DELETE");assert.equal((await req("/api/semantic-cache")).count,0);assert.equal((await req(prefix)).length,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

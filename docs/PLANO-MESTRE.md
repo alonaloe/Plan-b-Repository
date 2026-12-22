@@ -226,3 +226,6 @@ O servidor autorizado na sessão local procura e processa lotes sucessivos de co
 
 ### Alpha 73 — Capacidade persistente e retomada contínua
 Cache local configurável de 4.096 a 32.768 vetores, sem redução destrutiva; ranking global e cobertura respeitam o limite escolhido. A própria fila contínua preserva origem e permite nova autorização de retomada após reinício, sem adotar a fila manual. Ver HISTORY-INDEX-CAPACITY-001.md.
+
+### Alpha 74 — Hub integrado ao índice histórico
+Incorporação explícita de uma cópia textual com origem, data e referência histórica da captura, deduplicada, pesquisável globalmente pelo índice local e disponível para o fluxo de indexação contínua. O cartão original e o áudio são preservados; exclusões são independentes. Ver HUB-HISTORY-001.md.

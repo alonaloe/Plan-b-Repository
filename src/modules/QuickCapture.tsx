@@ -212,6 +212,16 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
   if(excerpt.length>room)excerpt=excerpt.slice(0,room-1).replace(/[\uD800-\uDBFF]$/,"")+"…";
   setNote(prefix+excerpt);
  }
+ async function archiveMemory(){
+  if(!selected||busy||lock.current||!selected.text.trim())return;
+  if(!window.confirm("Incorporar uma cópia do texto desta captura à memória histórica local? A cópia inclui título, origem e identificador histórico. Ela continuará existindo mesmo se o cartão original for excluído; poderá ser removida separadamente em Arquivos de conversas. Nenhum áudio ou dado será enviado à nuvem."))return;
+  lock.current=true;setBusy(true);setError("");setNotice("");
+  try{
+   const r=await api.post<{id:number;duplicate:boolean;cardId:number}>("/api/capture-hub/memory-archive",{id:selected.id,digest:selected.digest,confirmed:true});
+   setNotice((r.duplicate?"Cópia histórica já existe":"Captura incorporada à memória")+" · arquivo #"+r.id+". A indexação usa o modelo local quando autorizada na Central.");
+  }catch(e){setError(e instanceof Error?e.message:"Não foi possível incorporar a captura");}
+  finally{lock.current=false;setBusy(false);}
+ }
  async function review(){
   if(!selected||busy||lock.current)return;
   if(space&&!window.confirm("Encaminhar esta captura ao mapa escolhido? O cartão, texto e áudio continuam sendo o mesmo registro e serão visíveis no hub."))return;
@@ -258,6 +268,8 @@ function CaptureHub({refreshKey,onReviewed,focusQueue}:{refreshKey:number;onRevi
    {selected&&<section ref={reviewRef} className="panel" style={panel}>
     <strong>Avaliar: {selected.title}</strong><div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:280,overflow:"auto"}}>{selected.text||"Captura de áudio; abra o cartão ou o histórico para ouvir."}</div>
     <button className="btn" disabled={busy} onClick={()=>go({module:"mapas",spaceId:selected.spaceId,cardId:selected.id})}>Abrir cartão original</button>
+    <button className="btn" disabled={busy||!selected.text.trim()} onClick={()=>void archiveMemory()}>Incorporar texto à memória histórica</button>
+    <p className="small muted">Cria uma cópia independente, com origem histórica, que poderá ser indexada na Central. Não altera o cartão, não verifica a informação e não copia áudio.</p>
     <details className="panel" style={{padding:10}}><summary>Triagem assistida pelo Núcleo (IA local)</summary>
      <div style={{display:"grid",gap:8,marginTop:8}}>
       <p className="small muted">A IA analisa somente o título e os primeiros 8.000 caracteres desta captura. Não acessa links, Signal, outros registros ou anexos. A sugestão não determina a veracidade.</p>

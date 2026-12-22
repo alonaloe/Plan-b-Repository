@@ -1,7 +1,7 @@
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
-import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch} from "./personal-recall.mjs";
+import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch,hubArchiveSource} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.73";
+const VERSION = "2.1-desktop-alpha.74";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -735,6 +735,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="import"){const result=importCaptureBatch(s,b);return json(res,result,result.imported?201:200);}
         if(parts[2]==="review")return json(res,captureHub.review(b));
         if(parts[2]==="item")return json(res,captureHub.item(b));
+        if(parts[2]==="memory-archive"){
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,id"||b.confirmed!==true)fail(400,"Confirme a cópia local da captura");
+          const result=s.transaction(()=>{
+            const item=captureHub.item({id:b.id,digest:b.digest});
+            if(!item.text.trim())fail(400,"A captura precisa ter texto ou transcrição revisada");
+            const title=("Hub · "+item.title).slice(0,200).replace(/[\uD800-\uDBFF]$/,"");
+            const origin=item.importOrigin??"Captura local";
+            const text=["Cópia histórica de captura do Hub — conteúdo não verificado.","Cartão original na instalação de origem: #"+item.id,"Título original: "+item.title,"Origem declarada: "+origin,"Data da captura: "+item.createdAt,"","Texto original:",item.text].join("\n");
+            const r=s.importConversation({title,source:hubArchiveSource,text});
+            if(s.requireRecord("conversationArchives",r.id).source!==hubArchiveSource)fail(409,"Uma cópia equivalente pertence a outra origem; revise o arquivo");
+            return {...r,cardId:item.id};
+          });
+          return json(res,result,result.duplicate?200:201);
+        }
         if(parts[2]==="queue-status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,{queue:hubQueue.view()});}
         if(["queue-create","queue-clear","queue-retry","queue-step","queue-step-summary"].includes(parts[2])){
           if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
@@ -999,8 +1013,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           if([passageMode,pathMode,multi,Object.hasOwn(b,"historyRef")].filter(Boolean).length!==1)fail(400,"Escolha somente uma forma de contexto histórico");
           const refs=multi?b.historyRefs:[b.historyRef],path=pathMode?memoryLinks.resolveHistoryPath(b.historyPath):null;
           const previous=passageMode?resolveHistoryPassages(s,b.historyPassages):path?path.previews:resolveSemanticHistories(s,refs);
-          const summaries=previous.map((v,i)=>({id:v.id,reference:"H"+(i+1),title:v.title,truncated:v.truncated,...(passageMode?{start:v.start,end:v.end,sourceLength:v.sourceLength}: {})}));
-          const historyInput=multi||pathMode||passageMode?{archivedContexts:previous.map((v,i)=>({reference:summaries[i].reference,title:v.title,text:v.text,truncated:v.truncated,...(passageMode?{start:v.start,end:v.end,sourceLength:v.sourceLength}:{})}))}:{archivedContext:{title:previous[0].title,text:previous[0].text,truncated:previous[0].truncated}};
+          const summaries=previous.map((v,i)=>({id:v.id,reference:"H"+(i+1),title:v.title,...(v.source?{source:v.source}:{}),truncated:v.truncated,...(passageMode?{start:v.start,end:v.end,sourceLength:v.sourceLength}: {})}));
+          const historyInput=multi||pathMode||passageMode?{archivedContexts:previous.map((v,i)=>({reference:summaries[i].reference,title:v.title,...(v.source?{source:v.source}:{}),text:v.text,truncated:v.truncated,...(passageMode?{start:v.start,end:v.end,sourceLength:v.sourceLength}:{})}))}:{archivedContext:{title:previous[0].title,...(previous[0].source?{source:previous[0].source}:{}),text:previous[0].text,truncated:previous[0].truncated}};
           const pathContext=path?{linkIds:path.linkIds,sequence:summaries.map(v=>v.reference)}:undefined;
           const profile=profileContext(s,b.profileDigest);
           aiRunning=true;const controller=new AbortController();

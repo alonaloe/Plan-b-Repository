@@ -222,8 +222,8 @@ export default function SemanticRecall({filters}:{filters:RecallFilters}){
    <button className="btn" disabled={busy} onClick={()=>void detect()}>Detectar modelos locais</button>
    {models.length>0&&<select className="input" aria-label="Modelo de embeddings" value={model} disabled={busy} onChange={e=>{setModel(e.target.value);setResult(null);}}>{models.map(m=><option key={m.name} value={m.name}>{m.name} ({(m.size/1e9).toFixed(1)} GB)</option>)}</select>}
    <section className="panel" style={{padding:12,display:"grid",gap:8}}>
-    <strong>Retomar consultas arquivadas do Núcleo</strong>
-    <p className="small muted">Escolha até três consultas anteriores, revise as prévias e continue sem nova busca por embeddings. As prévias exibidas, sua pergunta e, se autorizado, o perfil pessoal serão enviados ao modelo local.</p>
+    <strong>Consultar memória histórica do Núcleo e Hub</strong>
+    <p className="small muted">Escolha até três arquivos históricos (consultas ou capturas incorporadas do Hub), revise as prévias e consulte sem nova busca por embeddings. As prévias exibidas, sua pergunta e, se autorizado, o perfil pessoal serão enviados ao modelo local.</p>
     <section className="panel" style={{padding:8,display:"grid",gap:8}}>
      <strong>Pesquisar todos os trechos históricos indexados</strong>
      <p className="small muted">Compara somente os vetores já registrados no cache compartilhado para o modelo selecionado, sem analisar novamente os textos no Ollama. Não é busca em todos os arquivos. Para índices anteriores à Alpha 69, repita a preparação para registrá-los sem recalcular vetores válidos.</p>

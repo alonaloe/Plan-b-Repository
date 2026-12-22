@@ -53,3 +53,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 100: leitura visual pontual da tela principal, OCR local com prévia e arquivo de texto revisado (sem imagem persistida); pendentes captura física Windows, OCR português, seleção de região/janela, interpretação local visual com modelo físico e automações orientadas por elementos.
 
 - Alpha 101: OCR de região selecionável por arraste ou coordenadas, recorte PNG no navegador local, validação de limites e origem indicada na memória. Pendente seleção nativa de janela, múltiplos monitores, interpretação de elementos, OCR português e homologação física.
+
+- Alpha 102: seleção de janela principal Windows por recibo local temporário e captura exclusiva PrintWindow, validação PID/handle/início, foco e tamanho antes/depois. Sem fallback para tela inteira. Teste físico de compatibilidade (Notepad, navegador, apps GPU), seleção de janelas secundárias, múltiplos monitores e leitura de elementos continuam pendentes.

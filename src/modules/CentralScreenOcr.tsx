@@ -3,8 +3,9 @@ import {imagePoint,regionFromPoints,validRegion,type ScreenRegion,type Point} fr
 import {ScanText} from "lucide-react";
 import {useApp} from "../store";
 
-type Capture={width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
-type Status={captureAvailable:boolean;ocrAvailable:boolean;languages:string[]};
+type Capture={width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string;captureKind?:"window"};
+type Status={captureAvailable:boolean;windowCaptureAvailable:boolean;ocrAvailable:boolean;languages:string[]};
+type WindowChoice={ticket:string;name:string;title:string};
 type Preview={ticket:string;text:string;language:string;region?:ScreenRegion};
 async function request<T>(action:string,signal:AbortSignal,body?:unknown):Promise<T>{
  const r=await fetch("/api/autocontrol/"+action,{method:body===undefined?"GET":"POST",credentials:"same-origin",headers:body===undefined?undefined:{"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),signal});
@@ -13,6 +14,7 @@ async function request<T>(action:string,signal:AbortSignal,body?:unknown):Promis
 export default function CentralScreenOcr(){
  const {bump}=useApp(),[status,setStatus]=useState<Status|null>(null),[image,setImage]=useState<Capture|null>(null),[preview,setPreview]=useState<Preview|null>(null),[text,setText]=useState(""),[title,setTitle]=useState(""),[language,setLanguage]=useState("por+eng"),[busy,setBusy]=useState(""),[note,setNote]=useState("");
  const op=useRef<AbortController|null>(null),live=useRef(false),imgRef=useRef<HTMLImageElement|null>(null),drag=useRef<{id:number;start:Point}|null>(null);
+ const [windows,setWindows]=useState<WindowChoice[]>([]),[selectedWindow,setSelectedWindow]=useState(""),[windowExpiry,setWindowExpiry]=useState("");
  const [region,setRegion]=useState<ScreenRegion|null>(null),[selecting,setSelecting]=useState(false);
  function invalidatePreview(){void discard(preview);setPreview(null);setText("");setTitle("");}
  function chooseRegion(r:ScreenRegion|null){invalidatePreview();setRegion(r);}
@@ -39,10 +41,22 @@ export default function CentralScreenOcr(){
   if(!window.confirm("Capturar uma vez o monitor principal? Feche dados pessoais e senhas. Você tem 3 segundos para trocar de janela; F12 cancela."))return;
   clear();await run("Capturando…",async c=>{const r=await request<Capture>("capture",c.signal,{confirmed:true});if(!c.signal.aborted&&live.current){setImage(r);setNote("Confira a imagem antes de reconhecer o texto.");}});
  }
+ async function listWindows(){
+  if(!window.confirm("Listar nomes e títulos de janelas locais? Eles podem conter informações pessoais. Não serão arquivados."))return;
+  setWindows([]);setSelectedWindow("");setWindowExpiry("");
+  await run("Consultando janelas…",async c=>{const r=await request<{items:WindowChoice[];expiresAt:string}>("window-list",c.signal,{confirmed:true});if(live.current&&!c.signal.aborted){setWindows(r.items);setSelectedWindow(r.items[0]?.ticket||"");setWindowExpiry(r.expiresAt);setNote(r.items.length?"Selecione a janela. A lista vale por dois minutos.":"Nenhuma janela principal disponível.");}});
+ }
+ async function captureChosenWindow(){
+  const chosen=windows.find(w=>w.ticket===selectedWindow);if(!chosen)return;
+  if(Date.parse(windowExpiry)<=Date.now()){setWindows([]);setSelectedWindow("");setWindowExpiry("");setNote("Lista expirada; consulte novamente.");return;}
+  if(!window.confirm("Capturar somente a janela selecionada? Troque para ela durante os 3 segundos. F12 cancela. Feche senhas e informações privadas."))return;
+  clear();setWindows(w=>w.filter(x=>x.ticket!==chosen.ticket));setSelectedWindow("");
+  await run("Capturando janela…",async c=>{const r=await request<Capture>("capture-window",c.signal,{ticket:chosen.ticket,confirmed:true});if(live.current&&!c.signal.aborted){setImage(r);setNote("Confira a imagem da janela; alguns aplicativos podem retornar imagem vazia ou incompleta.");}});
+ }
  async function extract(){
   if(!image||selecting&&!region||drag.current||!window.confirm(selecting?"Reconhecer somente a região selecionada neste computador? Nenhuma informação será salva automaticamente.":"Executar OCR local sobre a captura inteira? Nenhuma informação será salva automaticamente."))return;
   void discard(preview);setPreview(null);setText("");setTitle("");
-  await run("Reconhecendo…",async c=>{const chosen=selecting?region:null;const input=chosen?cropCapture(image,chosen):image;const r=await request<Preview>("screen-ocr",c.signal,{image:input,language,confirmed:true,localOnlyConfirmed:true,...(chosen?{region:chosen}:{})});if(!live.current||c.signal.aborted){void discard(r);return;}setPreview(r);setText(r.text);setTitle(chosen?"Leitura de região da tela":"Leitura da tela");setNote(r.text?"Revise o texto antes de arquivar.":"Nenhum texto reconhecido.");});
+  await run("Reconhecendo…",async c=>{const chosen=selecting?region:null;const input=chosen?cropCapture(image,chosen):image;const r=await request<Preview>("screen-ocr",c.signal,{image:input,language,confirmed:true,localOnlyConfirmed:true,...(chosen?{region:chosen}:{})});if(!live.current||c.signal.aborted){void discard(r);return;}setPreview(r);setText(r.text);setTitle(chosen?"Leitura de região da captura":image.captureKind==="window"?"Leitura de janela":"Leitura da tela");setNote(r.text?"Revise o texto antes de arquivar.":"Nenhum texto reconhecido.");});
  }
  async function save(){
   if(!preview||!title.trim()||!text.trim()||!window.confirm("Arquivar somente o título e o texto revisado na memória local? A imagem não será armazenada."))return;
@@ -51,14 +65,20 @@ export default function CentralScreenOcr(){
  return <section className="panel">
   <header className="panel-head"><h3><ScanText size={16}/> AutoControl · leitura visual da tela</h3></header>
   <div style={{padding:12,display:"grid",gap:10}}>
-   <p className="small muted">Captura pontual do monitor principal, OCR local e revisão. Sem captura contínua, envio à nuvem ou execução de comandos reconhecidos.</p>
+   <p className="small muted">Captura pontual do monitor principal ou janela selecionada, OCR local e revisão. Sem captura contínua, envio à nuvem ou execução de comandos reconhecidos.</p>
    {status&&!status.captureAvailable&&<p className="muted small">A captura de tela está disponível no Windows.</p>}
    {status&&!status.ocrAvailable&&<p className="muted small">Prepare o Tesseract no Launcher, opção 14, e reinicie o servidor.</p>}
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
     <button className="btn" disabled={!!busy||!status?.captureAvailable} onClick={()=>void capture()}>Capturar tela</button>
+    <button className="btn" disabled={!!busy||!status?.windowCaptureAvailable} onClick={()=>void listWindows()}>Listar janelas</button>
     <button className="btn" disabled={!!busy||!image} onClick={clear}>Descartar</button>
     {busy&&<button className="btn" onClick={()=>op.current?.abort()}>Cancelar espera</button>}
    </div>
+   {windows.length>0&&<div style={{display:"grid",gap:8}}>
+    <label>Janela <select className="input" style={{maxWidth:"100%"}} disabled={!!busy} value={selectedWindow} onChange={e=>setSelectedWindow(e.target.value)}><option value="">Escolha uma janela</option>{windows.map(w=><option key={w.ticket} value={w.ticket}>{w.name} — {w.title||"Sem título"}</option>)}</select></label>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="btn btn-accent" disabled={!!busy||!selectedWindow} onClick={()=>void captureChosenWindow()}>Capturar janela escolhida</button><button className="btn" disabled={!!busy} onClick={()=>{setWindows([]);setSelectedWindow("");setWindowExpiry("");}}>Limpar lista</button></div>
+    <p className="small muted">Mantenha a janela em primeiro plano após confirmar. A captura pode falhar em aplicativos incompatíveis; não há substituição por captura de monitor.</p>
+   </div>}
    {image&&<>
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
      <button className="btn" disabled={!!busy||selecting} onClick={selectMode}>Selecionar região</button>

@@ -317,3 +317,15 @@ Use captura inteira para voltar ao comportamento anterior. Alterar o
 recorte invalida a prévia. Arquive somente o texto revisado se quiser.
 A origem da região é indicada pelo cliente e não é verificada; não é
 automação de cliques nem captura de janela isolada.
+
+ALPHA 102 — CAPTURA DE JANELA ESPECÍFICA
+Na Central, clique Listar janelas e confirme a consulta local. Escolha
+uma janela principal e clique Capturar janela escolhida. Durante os 3
+segundos, alterne para ela e mantenha-a em primeiro plano; F12 cancela.
+A lista vale dois minutos; cada seleção só pode ser utilizada uma vez.
+O Plan-B pede a imagem diretamente à janela via PrintWindow, sem
+fallback para captura de monitor. Alguns aplicativos, janelas protegidas
+ou aceleradas por GPU podem retornar imagem vazia/incompleta ou falhar.
+Confira antes de OCR, recorte ou arquivo. Nenhuma imagem é persistida
+automaticamente; títulos da lista não são arquivados. Não é captura de
+todas as janelas secundárias nem controle remoto.

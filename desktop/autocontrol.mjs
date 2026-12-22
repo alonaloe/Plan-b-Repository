@@ -71,7 +71,7 @@ export async function windowsInventory(kind,signal){
  }));
 }
 
-export function createAutoControl({auditDir}){
+export function createAutoControl({auditDir,windowCapture=captureWindow,inventoryProvider=windowsInventory}){
  let root=null,controller=null,revision=0,stopped=false,controlEnabled=false;
  const id=randomUUID();
  const audit=async(operation,status,count)=>{
@@ -145,13 +145,14 @@ export function createAutoControl({auditDir}){
    });
   },
   async capture(confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run("screen_capture",signal=>captureScreen(signal));},
-  async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="targets"?"targets":kind==="windows"?"windows":"processes",signal=>windowsInventory(kind,signal));}
+  async captureWindow(target,confirmed,externalSignal){if(confirmed!==true||!validWindowTarget(target))throw Error("Janela e confirmação obrigatórias");return run("window_capture",signal=>windowCapture(target,externalSignal?AbortSignal.any([signal,externalSignal]):signal));},
+  async inventory(kind,confirmed){if(confirmed!==true)throw Error("Confirmação local obrigatória");return run(kind==="targets"?"targets":kind==="windows"?"windows":"processes",signal=>inventoryProvider(kind,signal));}
  };
 }
 
 // A bounded, sanitized view of the CLI/server audit, not proof of a live CLI session.
 // Never expose raw lines, paths, session IDs, process names, titles, or file contents.
-const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture"]);
+const operations=new Set(["authorize","list","preview","processes","windows","revoke","stop","control_enable","control_disable","control_position","control_move","control_click","control_type","control_key","control_open","control_focus","control_sequence","targets","screen_capture","window_capture"]);
 const outcomes=new Set(["started","completed","blocked_or_failed","cancelled"]);
 export async function autoControlSummary(auditDir){
  const base={mode:"read-only",windowsInventory:process.platform==="win32",remoteControl:false,folderAccess:"console-only",recent:{completed:0,blockedOrFailed:0,cancelled:0},last:null};
@@ -365,6 +366,76 @@ export async function captureScreen(signal){
  signal?.throwIfAborted();
  const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
  const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(screenshotScript,"utf16le").toString("base64")],{windowsHide:true,timeout:20000,maxBuffer:25*1024*1024,signal,encoding:"utf8"});
+ signal?.throwIfAborted();
+ return validateScreenCapture(JSON.parse(stdout.trim()));
+}
+
+// No full-screen fallback. The owner must foreground the selected main window.
+// PrintWindow can be unsupported by some apps; failure must not expose other windows.
+const windowScreenshotScript=String.raw`
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PBWindowCapture {
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+}
+'@
+[void][PBWindowCapture]::SetProcessDPIAware()
+$t=$env:PLANB_WINDOW_CAPTURE | ConvertFrom-Json
+function Check-Target {
+ $p=Get-Process -Id ([int]$t.pid) -ErrorAction Stop
+ $h=[IntPtr]::new([long]$t.handle)
+ if($p.StartTime.ToUniversalTime().Ticks.ToString() -ne [string]$t.started -or $p.MainWindowHandle -ne $h -or -not [PBWindowCapture]::IsWindow($h) -or -not [PBWindowCapture]::IsWindowVisible($h) -or [PBWindowCapture]::IsIconic($h)){throw 'Selected window unavailable'}
+ [uint32]$owner=0
+ [void][PBWindowCapture]::GetWindowThreadProcessId($h,[ref]$owner)
+ if($owner -ne [uint32]$t.pid -or [PBWindowCapture]::GetForegroundWindow() -ne $h){throw 'Selected window not foreground'}
+ return $h
+}
+for($i=0;$i -lt 30;$i++){if(([PBWindowCapture]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'};Start-Sleep -Milliseconds 100}
+if(([PBWindowCapture]::GetAsyncKeyState(123) -band 0x8000) -ne 0){throw 'F12: cancelled'}
+$h=Check-Target
+$r=New-Object PBWindowCapture+RECT
+if(-not [PBWindowCapture]::GetWindowRect($h,[ref]$r)){throw 'Window bounds unavailable'}
+$width=$r.Right-$r.Left;$height=$r.Bottom-$r.Top
+if($width -lt 1 -or $height -lt 1 -or $width -gt 8192 -or $height -gt 8192 -or ([long]$width*[long]$height) -gt 33554432){throw 'Window size unavailable'}
+$bitmap=$null;$g=$null;$scaled=$null;$sg=$null;$stream=$null
+try {
+ $bitmap=New-Object System.Drawing.Bitmap($width,$height)
+ $g=[System.Drawing.Graphics]::FromImage($bitmap)
+ $dc=$g.GetHdc()
+ try {if(-not [PBWindowCapture]::PrintWindow($h,$dc,2)){throw 'Window did not provide an image'}} finally {$g.ReleaseHdc($dc)}
+ [void](Check-Target)
+ $after=New-Object PBWindowCapture+RECT
+ if(-not [PBWindowCapture]::GetWindowRect($h,[ref]$after) -or $after.Left -ne $r.Left -or $after.Top -ne $r.Top -or $after.Right -ne $r.Right -or $after.Bottom -ne $r.Bottom){throw 'Window bounds changed'}
+ $factor=[Math]::Min(1.0,1920.0/[Math]::Max($width,$height))
+ $w=[Math]::Max(1,[int][Math]::Round($width*$factor));$hh=[Math]::Max(1,[int][Math]::Round($height*$factor))
+ $scaled=New-Object System.Drawing.Bitmap($w,$hh)
+ $sg=[System.Drawing.Graphics]::FromImage($scaled);$sg.DrawImage($bitmap,0,0,$w,$hh)
+ $stream=New-Object System.IO.MemoryStream
+ $scaled.Save($stream,[System.Drawing.Imaging.ImageFormat]::Png)
+ @{width=$w;height=$hh;screenWidth=$width;screenHeight=$height;x=0;y=0;png=[Convert]::ToBase64String($stream.ToArray())}|ConvertTo-Json -Compress
+} finally {
+ if($stream){$stream.Dispose()};if($sg){$sg.Dispose()};if($scaled){$scaled.Dispose()};if($g){$g.Dispose()};if($bitmap){$bitmap.Dispose()}
+}
+`;
+export async function captureWindow(target,signal){
+ if(!validWindowTarget(target))throw Error("Janela inválida");
+ if(process.platform!=="win32")throw Error("Captura de janela disponível somente no Windows");
+ signal?.throwIfAborted();
+ const program=join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+ const {stdout}=await exec(program,["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Buffer.from(windowScreenshotScript,"utf16le").toString("base64")],{windowsHide:true,timeout:20000,maxBuffer:25*1024*1024,signal,env:{...process.env,PLANB_WINDOW_CAPTURE:JSON.stringify(target)},encoding:"utf8"});
  signal?.throwIfAborted();
  return validateScreenCapture(JSON.parse(stdout.trim()));
 }

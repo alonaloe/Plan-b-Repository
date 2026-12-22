@@ -229,3 +229,6 @@ Cache local configurável de 4.096 a 32.768 vetores, sem redução destrutiva; r
 
 ### Alpha 74 — Hub integrado ao índice histórico
 Incorporação explícita de uma cópia textual com origem, data e referência histórica da captura, deduplicada, pesquisável globalmente pelo índice local e disponível para o fluxo de indexação contínua. O cartão original e o áudio são preservados; exclusões são independentes. Ver HUB-HISTORY-001.md.
+
+### Alpha 75 — Incorporação em lote do Hub
+Seleção independente de triagem, prévia sem escrita, confirmação vinculada ao digest da revisão e cópias históricas atômicas de até 20 textos (2 MiB). Duplicatas reconhecidas; alterações concorrentes invalidam a prévia. Ver HUB-HISTORY-BATCH-001.md.

@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 74 (HUB-HISTORY-001)
+PLAN-B DESKTOP 2.1 — ALPHA 75 (HUB-HISTORY-BATCH-001)
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).
@@ -230,3 +230,5 @@ Alpha 72: na Central, em Cobertura da memória histórica, carregue o modelo de 
 Alpha 73: na Central, consulte Capacidade da memória semântica e escolha 4.096, 8.192, 16.384 ou 32.768 vetores. A alteração é persistente, não exclui vetores e bloqueia redução abaixo da ocupação. O tamanho bruto máximo é 512 MiB de vetores, além do banco, índices, WAL e backups. Após ampliar o limite, não use executáveis anteriores no mesmo banco, pois versões anteriores aplicam o limite fixo de 4.096 ao gravar cache. Faça backup antes de retroceder. Fila contínua criada nesta versão pode ser retomada após pausa/reinício, com nova autorização e o mesmo modelo e identidade; fila manual ou anterior sem marca de origem exige revisão manual.
 
 Alpha 74: abra uma captura textual no Hub e escolha Incorporar texto à memória histórica. A cópia inclui referência histórica do cartão, título, origem declarada, data e texto original. Não altera o cartão nem copia o áudio. Fica disponível na indexação e pesquisa histórica do Núcleo; escolha o modelo local e autorize a indexação na Central. Excluir o cartão original não exclui a cópia independente; apague-a também no arquivo de conversas se desejar remover ambas. Cópia não verifica fatos e o identificador local é histórico, não um vínculo vivo após importação em outra instalação.
+
+Alpha 75: no Hub, abra Incorporar capturas à memória em lote. Marque até 20 textos da página (até 2 MiB ao todo), revise quantas cópias são novas e quantas existem e confirme. Se uma fonte ou existência de cópia mudar após a prévia, o lote inteiro é rejeitado e precisa de nova revisão. Os cartões e áudios não são alterados; cada cópia textual é independente. Autorize a indexação na Central separadamente.

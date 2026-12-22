@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.74";
+const VERSION = "2.1-desktop-alpha.75";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -451,6 +451,32 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
   const captureHub=createCaptureHub(s);
+  function hubArchiveInput(ref){
+    if(!plain(ref)||Object.keys(ref).sort().join(",")!=="digest,id"||!Number.isSafeInteger(ref.id)||ref.id<1||typeof ref.digest!=="string"||!/^[a-f0-9]{64}$/.test(ref.digest))fail(400,"Selecione uma captura válida");
+    const item=captureHub.item(ref);
+    if(!item.text.trim())fail(400,"A captura precisa ter texto ou transcrição revisada");
+    const title=("Hub · "+item.title).slice(0,200).replace(/[\uD800-\uDBFF]$/,"");
+    const origin=item.importOrigin??"Captura local";
+    const text=["Cópia histórica de captura do Hub — conteúdo não verificado.","Cartão original na instalação de origem: #"+item.id,"Título original: "+item.title,"Origem declarada: "+origin,"Data da captura: "+item.createdAt,"","Texto original:",item.text].join("\n");
+    const bytes=Buffer.byteLength(text,"utf8");if(bytes>1024*1024)fail(400,"Captura excede o limite do arquivo local");
+    const fingerprint=createHash("sha256").update(text).digest("hex");
+    const existing=s.db.prepare("SELECT id,data FROM records WHERE kind='conversationArchives' AND json_extract(data,'$.digest')=? LIMIT 1").get(fingerprint);
+    if(existing&&JSON.parse(existing.data).source!==hubArchiveSource)fail(409,"Uma cópia equivalente pertence a outra origem; revise o arquivo");
+    return {id:item.id,digest:ref.digest,title,text,bytes,fingerprint,existingId:existing?.id??null};
+  }
+  function hubArchiveSave(input){
+    const r=s.importConversation({title:input.title,source:hubArchiveSource,text:input.text});
+    if(s.requireRecord("conversationArchives",r.id).source!==hubArchiveSource)fail(409,"Uma cópia equivalente pertence a outra origem; revise o arquivo");
+    return {...r,cardId:input.id};
+  }
+  function hubArchiveBatch(refs){
+    if(!Array.isArray(refs)||refs.length<1||refs.length>20||new Set(refs.map(r=>r?.id)).size!==refs.length)fail(400,"Selecione de uma a vinte capturas distintas");
+    const inputs=refs.map(hubArchiveInput),bytes=inputs.reduce((sum,i)=>sum+i.bytes,0);
+    if(bytes>2*1024*1024)fail(400,"Lote excede 2 MiB de texto; divida a seleção");
+    const items=inputs.map(({id,digest,title,bytes,existingId})=>({id,digest,title,bytes,existingId}));
+    const reviewDigest=createHash("sha256").update(JSON.stringify(items)).digest("hex");
+    return {inputs,preview:{items,bytes,existing:items.filter(i=>i.existingId!==null).length,newCount:items.filter(i=>i.existingId===null).length,reviewDigest}};
+  }
   const hubQueue=createHubTriageQueue(s,captureHub);
   let hubStepRunning=false;
   const semanticCache=createSemanticCache(s.db);
@@ -737,17 +763,22 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="item")return json(res,captureHub.item(b));
         if(parts[2]==="memory-archive"){
           if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,id"||b.confirmed!==true)fail(400,"Confirme a cópia local da captura");
-          const result=s.transaction(()=>{
-            const item=captureHub.item({id:b.id,digest:b.digest});
-            if(!item.text.trim())fail(400,"A captura precisa ter texto ou transcrição revisada");
-            const title=("Hub · "+item.title).slice(0,200).replace(/[\uD800-\uDBFF]$/,"");
-            const origin=item.importOrigin??"Captura local";
-            const text=["Cópia histórica de captura do Hub — conteúdo não verificado.","Cartão original na instalação de origem: #"+item.id,"Título original: "+item.title,"Origem declarada: "+origin,"Data da captura: "+item.createdAt,"","Texto original:",item.text].join("\n");
-            const r=s.importConversation({title,source:hubArchiveSource,text});
-            if(s.requireRecord("conversationArchives",r.id).source!==hubArchiveSource)fail(409,"Uma cópia equivalente pertence a outra origem; revise o arquivo");
-            return {...r,cardId:item.id};
-          });
+          const result=s.transaction(()=>hubArchiveSave(hubArchiveInput({id:b.id,digest:b.digest})));
           return json(res,result,result.duplicate?200:201);
+        }
+        if(parts[2]==="memory-batch-preview"){
+          if(!plain(b)||Object.keys(b).join(",")!=="refs")fail(400,"Selecione as capturas a revisar");
+          return json(res,hubArchiveBatch(b.refs).preview);
+        }
+        if(parts[2]==="memory-batch"){
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,refs,reviewDigest"||b.confirmed!==true||typeof b.reviewDigest!=="string"||!/^[a-f0-9]{64}$/.test(b.reviewDigest))fail(400,"Confirme a prévia do lote");
+          const result=s.transaction(()=>{
+            const batch=hubArchiveBatch(b.refs);
+            if(batch.preview.reviewDigest!==b.reviewDigest)fail(409,"Prévia alterada; revise novamente");
+            const items=batch.inputs.map(hubArchiveSave);
+            return {items,created:items.filter(i=>!i.duplicate).length,reused:items.filter(i=>i.duplicate).length};
+          });
+          return json(res,result,result.created?201:200);
         }
         if(parts[2]==="queue-status"){if(!plain(b)||Object.keys(b).length)fail(400,"Consulta inválida");return json(res,{queue:hubQueue.view()});}
         if(["queue-create","queue-clear","queue-retry","queue-step","queue-step-summary"].includes(parts[2])){

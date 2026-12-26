@@ -67,3 +67,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 107: portabilidade de locais GeoJSON WGS84, prévia vinculada ao estado de duplicatas, seleção e gravação transacional; exportação local filtrada sem IDs ou vínculos internos. Pendentes KML/GPX, rotas rodoviárias, mapas detalhados e Google OAuth real; GeoJSON de pontos não constitui integração direta com Google Maps.
 
 - Alpha 108: importação local de anúncios JSON com seleção transacional, duplicatas por URL ou identidade descritiva, comparação lado a lado de 2–10 anúncios, sem conversão monetária. Pendente ingestão de fontes autorizadas, pesquisa/validação de anúncios reais, cotação e integração oficial de seguradoras/Marketplace; nenhuma automação externa de compra.
+
+- Alpha 109: pesquisa paginada de extratos Mamon por conta, período, descrição e direção, totais precisos por moeda e exportação JSON confirmada vinculada à consulta. Pendentes conectores bancários autorizados, classificação automática revisável, importação de passivos e suporte a outros formatos de extrato.

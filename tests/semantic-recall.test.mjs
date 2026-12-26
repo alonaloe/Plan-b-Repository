@@ -2721,3 +2721,40 @@ test("Marketplace local: anúncios JSON com prévia, deduplicação, importaçã
   const noUrl=JSON.stringify([{title:"FICTÍCIO B",odometer:100,unit:"km",price:"2000",currency:"BRL"}]);assert.equal((await req(api+"preview",{raw:noUrl})).items[0].status,"existing");
  }finally{await run?.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test("Mamon histórico: pesquisa paginada, totais exatos, isolamento e exportação protegida",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-finance-history-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/financeAccounts",{name:"Conta fictícia A",currency:"USD",kind:"ativo",balanceCents:1000,asOf:"2026-02-01"},201);
+  const b=await req("/api/financeAccounts",{name:"Conta fictícia B",currency:"BRL",kind:"ativo",balanceCents:1000,asOf:"2026-02-01"},201);
+  async function ingest(accountId,lines){const csv="id,date,description,amount\n"+lines.join("\n");const p=await req("/api/mamon-statement/preview",{accountId,csv});return req("/api/mamon-statement/import",{accountId,csv,digest:p.digest,confirmed:true},201);}
+  await ingest(a.id,[...Array.from({length:52},(_,i)=>"id"+i+",2026-01-15,Café "+i+",-1.23"),"credit,2026-01-01,Café,2.00","outside,2026-02-01,Café,-4.00","other,2026-01-31,Almoço,-9.00"]);
+  await ingest(b.id,["other-account,2026-01-15,Café,999.00"]);
+  const base={accountId:a.id,from:"2026-01-01",to:"2026-01-31",query:"CAFE",direction:"debit"};
+  const search="/api/mamon-statement/search",exp="/api/mamon-statement/export";
+  const one=await req(search,{...base,page:1}),two=await req(search,{...base,page:2});
+  assert.equal(one.count,52);assert.equal(one.rows.length,50);assert.equal(two.rows.length,2);assert.equal(one.pageCount,2);assert.equal(one.debits,6396);assert.equal(one.credits,0);assert.equal(one.net,-6396);assert.equal(one.currency,"USD");assert.equal(one.digest,two.digest);assert.equal(one.rows[0].description,"Café 51");assert.equal(two.rows[1].description,"Café 0");
+  assert.equal((await req(search,{...base,page:1,direction:"all"})).net,-6196);
+  const separate=await req(search,{...base,accountId:b.id,page:1,direction:"credit"});assert.equal(separate.credits,99900);assert.equal(separate.currency,"BRL");
+  await req(search,{...base,page:0},400);await req(search,{...base,page:3},400);await req(search,{...base,page:1,from:"2026-02-30"},400);
+  await req(exp,{...base,digest:one.digest,confirmed:false},400);
+  const exported=await req(exp,{...base,digest:one.digest,confirmed:true});assert.equal(exported.rows.length,52);assert.equal(exported.format,"plan-b-statement-history-v1");assert.equal(exported.net,-6396);assert.deepEqual(Object.keys(exported.rows[0]).sort(),["amountCents","date","description"]);assert.equal("accountId" in exported,false);
+  await req(exp,{...base,accountId:b.id,digest:one.digest,confirmed:true},409);
+  await ingest(a.id,["new,2026-01-31,Café,-0.01"]);await req(exp,{...base,digest:one.digest,confirmed:true},409);
+  const changed=await req(search,{...base,page:1});assert.equal(changed.count,53);assert.equal(changed.net,-6397);assert.notEqual(changed.digest,one.digest);
+  assert.equal((await req("/api/mamon-statement/list",{accountId:a.id})).total,56);
+  assert.equal((await req("/api/financeAccounts")).find(x=>x.id===a.id).balanceCents,1000);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Mamon histórico: acessa após 2 mil registros e limita exportação extensa",async()=>{
+ const {statementHistory}=await import("../desktop/mamon-bridge.mjs");
+ const account={id:1,currency:"USD"};
+ const rows=Array.from({length:5101},(_,i)=>({id:i+1,accountId:1,date:"2026-01-01",description:"Teste",amountCents:1}));
+ const filter={accountId:1,from:"2026-01-01",to:"2026-01-31",query:"",direction:"all"};
+ const page=statementHistory(account,rows,{...filter,page:103});
+ assert.equal(page.count,5101);assert.equal(page.rows.length,1);assert.equal(page.credits,5101);assert.equal(page.exportable,false);
+ assert.throws(()=>statementHistory(account,rows,{...filter,digest:page.digest,confirmed:true},true),/5 mil/);
+});

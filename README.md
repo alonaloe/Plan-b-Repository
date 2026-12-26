@@ -46,3 +46,6 @@ O `netlify dev` emula as Functions, o banco, os Blobs e o AI Gateway localmente.
 ## Publicação
 
 Cada alteração na branch `main` é publicada automaticamente pelo Netlify (`npm run build`, pasta `dist`). As migrações do banco são aplicadas no deploy.
+
+### Desktop Alpha 109 (branch de desenvolvimento)
+Mamon: busca local paginada por descrição, período e direção em extratos importados; totais em centavos e exportação JSON confirmada. Não envia dados financeiros a terceiros.

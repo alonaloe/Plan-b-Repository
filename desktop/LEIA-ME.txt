@@ -396,3 +396,10 @@ Duplicatas por URL normalizada ou, sem URL, título/marca/modelo/ano/
 odômetro/unidade/fonte não sobrescrevem registros. Compare 2–10 anúncios
 lado a lado, sem conversão monetária; km aproximados a partir da unidade.
 Não pesquisa plataformas, confirma preços, compra, vende ou contata vendedores.
+
+ALPHA 109 — HISTÓRICO FINANCEIRO LOCAL
+Mamon > Extratos: pesquisa de todos os lançamentos da conta por descrição,
+período e direção, com paginação e totais em centavos. Exportação JSON
+mediante confirmação, sem IDs internos e vinculada ao resultado consultado.
+O arquivo é de auditoria, não de reimportação; contém dados privados.
+Nenhuma integração ou transferência financeira nova.

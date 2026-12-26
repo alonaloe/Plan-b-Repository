@@ -11,7 +11,7 @@ import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} 
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture, validWindowTarget, validateWindowElements, validateWindowVisual } from "./autocontrol.mjs";
-import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport} from "./mamon-bridge.mjs";
+import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory} from "./mamon-bridge.mjs";
 import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.108";
+const VERSION = "2.1-desktop-alpha.109";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -1333,6 +1333,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         const b=await jsonBody(req);if(!plain(b)||!Number.isSafeInteger(b.accountId)||b.accountId<1)fail(400,"Selecione uma conta");
         const account=s.requireRecord("financeAccounts",b.accountId),existing=s.list("financeMovements").filter(r=>r.accountId===account.id);
         if(parts[2]==="list")return json(res,{rows:existing.slice(0,2000),total:existing.length,currency:account.currency});
+        if(parts[2]==="search"||parts[2]==="export")return json(res,statementHistory(account,existing,b,parts[2]==="export"));
         if(parts[2]==="reconcile")return json(res,{...reconcile(existing,b.from,b.to,b.openingCents,b.closingCents),currency:account.currency});
         if(!["preview","import"].includes(parts[2]))fail(404,"Operação não encontrada");
         if(account.kind!=="ativo")fail(400,"Esta versão importa apenas extratos de ativos");

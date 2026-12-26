@@ -72,3 +72,8 @@ Portabilidade de pontos GPX/KML, duração/franquia/cobertura nos seguros e suge
 ### Desktop Alpha 115 (branch de desenvolvimento)
 - Geografia: recortes OSM XML 0.6 fornecidos pelo proprietário (até 1 MiB), subconjunto conservador de vias, sentido único/inverso, restrições e acessos não modelados omitidos, sem inferir cruzamentos por coordenada. Até seis redes normalizadas salvas no banco e backup local, origem e integridade preservadas. Dados OSM © OpenStreetMap contributors (ODbL); não é navegador de trânsito.
 - Marketplace/Autopilot: verificação manual e a cada ciclo ativo das metas de preços locais; contagens no histórico, alertas de meta atingida/preço antigo/sem dados, paginação, adiamento e reativação, revisão obsoleta recusada. Fluxo separado das prioridades/alertas móveis existentes. Nenhuma consulta a lojas ou compra.
+
+### Desktop Alpha 116 (branch de desenvolvimento)
+- Núcleo: pergunta comum no chat principal segue para modelo Ollama GGUF instalado com capacidade conversacional. Histórico recente limitado ao próprio chat local; comandos explícitos preservados. Sem criação de nota automática no Desktop.
+- Detecção do modelo, seletor e alternância de conectores online/offline no Núcleo. Atalho separado para o Plan-B Netlify, sem sincronizar dados locais.
+- Preparar-IA-Offline.cmd orienta instalação oficial do motor e oferece download inicial do modelo leve qwen2.5:1.5b. Funciona sem baixar pesos a cada uso. Requer validação física de inferência com internet desligada; o pacote não contém pesos.

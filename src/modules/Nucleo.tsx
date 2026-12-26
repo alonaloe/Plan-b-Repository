@@ -2,6 +2,7 @@ import {ProfileConsent} from "./PersonalProfile";
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send, Volume2, VolumeX, Trash2, Repeat, Wand2, Paperclip, X, ThumbsUp, ThumbsDown, Copy, FileText, Globe, WifiOff, Cpu, Check } from "lucide-react";
 import AISetupPanel from "./AISetupPanel";
+import {DesktopModeBadge} from "./Autopilot";
 import PersonalRecall from "./PersonalRecall";
 import { api, OfflineError, type JobView, type Message } from "../api";
 import { MODEL_LABEL, useApp, type Nav } from "../store";
@@ -19,6 +20,7 @@ type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; 
 
 type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 type LocalModel = {name:string;size:number};
+type AssistantStatus = {mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
 type ContextRef = {id:number;title:string;source:string;start:number;excerpt:string;digest:string};
 type LocalAiReply = {profileApplied?:boolean;model:string;text:string;references:Array<{id:number;title:string;source:string}>;truncated:boolean};
 
@@ -253,7 +255,7 @@ function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 |
       )}
       {m.role === "assistant" && (
         <div className="bubble-foot">
-          {m.meta?.offline ? <span className="muted"><WifiOff size={11} /> modo local</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
+          {m.meta?.offline ? <span className="muted"><WifiOff size={11} /> {m.meta.model ? "IA local · "+m.meta.model : "modo local"}</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
           <div className="spacer" />
           {isDesktop && m.meta?.undoToken && (m.meta.undoDone ? <span className="muted small">Desfeito</span> : <button className="chip" disabled={undoing} onClick={async () => {
             if (!confirm("Desfazer a criação deste registro local? A operação não altera sua conta bancária nem registros de terceiros.")) return;
@@ -308,6 +310,18 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const handsFreeRef = useRef(handsFree);
   handsFreeRef.current = handsFree;
   const activeModel = (model || settings.model) as keyof typeof MODEL_LABEL;
+  const [assistantStatus,setAssistantStatus]=useState<AssistantStatus|null>(null);
+  const [assistantModel,setAssistantModel]=useState(()=>localStorage.getItem("pb.assistantModel")??"");
+  const [checkingAssistant,setCheckingAssistant]=useState(false);
+  async function refreshAssistant(){
+    setCheckingAssistant(true);
+    try{const status=await api.get<AssistantStatus>("/api/nucleo-assistant/status");setAssistantStatus(status);setAssistantModel(old=>status.models.some(m=>m.name===old)?old:status.models[0]?.name??"");}
+    catch{setAssistantStatus(null);}
+    finally{setCheckingAssistant(false);}
+  }
+  useEffect(()=>{if(!isDesktop)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);return()=>window.removeEventListener("pb:desktop-mode",changed);},[]);
+  useEffect(()=>{if(isDesktop)localStorage.setItem("pb.assistantModel",assistantModel);},[assistantModel]);
+
 
   const loadMsgs = () => api.get<Message[]>("/api/messages").then((server) => {
     const local = (isDesktop ? [] : offlineChat.all()).map((m, i) => ({ id: -1 - i, role: m.role, content: m.content, actions: m.actions ?? [], meta: { offline: true }, createdAt: m.createdAt }) as Message);
@@ -353,11 +367,22 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   }
 
   async function sendLocal(t: string, selected: PermissionMode) {
-    const r = await localNucleo(t, spaces, selected);
+    let r = await localNucleo(t, spaces, selected);
+    let usedModel: string | undefined;
+    if(isDesktop && r.needsAssistant){
+      try{
+        const reply=await api.post<{model:string;text:string;truncated:boolean}>("/api/nucleo-assistant/chat",{prompt:t,...(assistantModel?{model:assistantModel}:{})});
+        usedModel=reply.model;
+        r={text:reply.text+(reply.truncated?"\n\n(Resposta parcial: peça para continuar.)":""),actions:[],changed:false};
+      }catch(e){
+        r={text:"Não criei nenhuma nota. Sua pergunta permanece no histórico da conversa. "+(e instanceof Error?e.message:"Não foi possível consultar a IA local.")+" Use Preparar-IA-Offline.cmd na pasta do Plan-B e clique em Detectar IA. Se o modelo já estiver instalado, abra o Ollama e tente novamente.",actions:[],changed:false};
+      }
+    }
     const now = new Date().toISOString();
-    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:true}},{role:"assistant",content:r.text,actions:r.actions,meta:{offline:true,undoToken:r.undoToken}}]});
+    const meta={offline:true,undoToken:r.undoToken,...(usedModel?{model:usedModel}:{})};
+    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:true}},{role:"assistant",content:r.text,actions:r.actions,meta}]});
     else { offlineChat.add({ role: "user", content: t, createdAt: now }); offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now }); }
-    finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta: { offline: true, undoToken:r.undoToken }, createdAt: now }, r.navigate, r.changed);
+    finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta, createdAt: now }, r.navigate, r.changed);
   }
 
   async function send(raw: string) {
@@ -482,11 +507,23 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <div>
             <div className="kicker">{name} · inteligência central</div>
             <h1>Fale, e o Plan-B faz.</h1>
-            <p className="muted">{isDesktop ? "Comandos locais para organizar tarefas, notas, contatos, despesas e horas. A IA avançada continua disponível na versão online." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
+            <p className="muted">{isDesktop ? "Converse com a IA instalada no computador e organize seus registros locais, mesmo sem internet." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
           </div>
         </div>
       )}
-      <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
+      {isDesktop ? <div className="net-strip" style={{display:"grid",gap:8}}>
+        <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+          <DesktopModeBadge/><span className="small muted">Seus dados ficam no PC</span>
+          <a className="chip" href="https://plan-b-new.netlify.app" target="_blank" rel="noopener noreferrer">Abrir Plan-B online ↗</a>
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+          <Cpu size={15}/><strong>{assistantStatus?.state==="ready"?"IA conversacional local disponível":assistantStatus?.state==="no-model"?"IA local: modelo ainda não instalado":assistantStatus?.state==="unavailable"?"IA local: Ollama não acessível":"IA local: verificar instalação"}</strong>
+          <button className="chip" disabled={checkingAssistant||state==="thinking"} onClick={()=>void refreshAssistant()}>{checkingAssistant?"Detectando…":"Detectar IA"}</button>
+          {!!assistantStatus?.models.length&&<select className="input" aria-label="Modelo do chat local" value={assistantModel} disabled={state==="thinking"} onChange={e=>setAssistantModel(e.target.value)}>{assistantStatus.models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}
+        </div>
+        {assistantStatus?.state!=="ready"&&<span className="small muted">Na pasta do Plan-B, execute Preparar-IA-Offline.cmd uma vez com internet. Depois, mantenha o Ollama aberto; não há download automático ao conversar.</span>}
+        <span className="small muted">O chat Desktop continua local em ambos os modos. O botão online permite conectores; o site Netlify é separado e não recebe seu banco local.</span>
+      </div> : <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
         {net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
           : <><WifiOff size={13} /> <strong>Offline</strong> · {isDesktop ? "Desktop local: comandos simples, banco no computador" : "modo local: comandos simples, sincroniza quando a internet voltar"}{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
         <div className="spacer" />
@@ -497,7 +534,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             ))}
           </div>
         )}
-      </div>
+      </div>}
       {isDesktop && !compact && <AutoControlPanel />}
       {isDesktop && !compact && <ConversationArchivePanel />}
       {isDesktop && !compact && <AISetupPanel />}
@@ -574,7 +611,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <textarea
             value={text}
             rows={1}
-            placeholder={net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
+            placeholder={isDesktop ? "Pergunte à IA local ou dê um comando…" : net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => { const imgs = Array.from(e.clipboardData.files); if (imgs.length) { e.preventDefault(); addFiles(imgs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}

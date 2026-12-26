@@ -2698,3 +2698,26 @@ test("Geografia GeoJSON: prévia local, seleção transacional, duplicatas, conf
   await req(api+"preview",{raw:JSON.stringify({type:"FeatureCollection",crs:{},features:[]})},400);await req(api+"preview",{raw:"invalid"},400);
  }finally{await run?.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test("Marketplace local: anúncios JSON com prévia, deduplicação, importação seletiva e comparação",async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pb-listings-")),distDir=join(dir,"dist");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(dir,"data"),port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const old=await req("/api/vehicleRecords",{kind:"anuncio",title:"Existente",url:"https://example.invalid/listing/1#old",notes:"preservar",amountCents:12300},201);
+  const raw=JSON.stringify([{title:"Existente com preço diferente",url:"https://example.invalid/listing/1#new",price:"900.00",currency:"USD"},{title:"Fictício A",year:2015,odometer:100,unit:"mi",price:"5000.01",currency:"USD",url:"https://example.invalid/listing/2",provider:"Manual"},{title:"Duplicado",url:"https://example.invalid/listing/2#fragment"},{title:"Fictício B",odometer:100,unit:"km",price:"1000",currency:"BRL"},{title:"Moeda ausente",price:"1000"},{title:"Odômetro ambíguo",odometer:5},{title:"Link inválido",url:"http://example.invalid"},{title:"Vínculo indevido",vehicleId:old.id}]);
+  const api="/api/vehicle-listings/",p=await req(api+"preview",{raw});assert.equal(p.total,8);assert.equal(p.skipped,4);assert.deepEqual(p.items.map(x=>x.status),["existing","new","duplicate","new"]);assert.equal(p.items[1].place.amountCents,500001);
+  assert.equal((await req("/api/vehicleRecords")).length,1);
+  const input={raw,digest:p.digest,selected:[1,3],confirmed:true};
+  await req(api+"import",{...input,confirmed:false},400);await req(api+"import",{...input,selected:[1,2]},400);assert.equal((await req("/api/vehicleRecords")).length,1);
+  await req(api+"import",{...input,raw:raw+" "},409);
+  assert.deepEqual(await req(api+"import",input,201),{imported:2});await req(api+"import",input,409);
+  const rows=await req("/api/vehicleRecords");assert.equal(rows.length,3);assert.equal(rows.find(x=>x.id===old.id).notes,"preservar");assert.equal(rows.find(x=>x.id===old.id).amountCents,12300);
+  const a=rows.find(x=>x.title==="Fictício A"),b=rows.find(x=>x.title==="Fictício B");assert.equal(a.vehicleId,null);assert.equal(b.transactionId,null);
+  const compared=await req("/api/vehicle-compare",{ids:[a.id,b.id]});assert.deepEqual(compared.items.map(x=>[x.odometerKm,x.amountCents,x.currency]),[[161,500001,"USD"],[100,100000,"BRL"]]);
+  assert.ok((await req(api+"preview",{raw})).items.every(x=>x.status!=="new"));
+  await req(api+"preview",{raw:"{}"},400);
+  const noUrl=JSON.stringify([{title:"FICTÍCIO B",odometer:100,unit:"km",price:"2000",currency:"BRL"}]);assert.equal((await req(api+"preview",{raw:noUrl})).items[0].status,"existing");
+ }finally{await run?.close();await rm(dir,{recursive:true,force:true});}
+});

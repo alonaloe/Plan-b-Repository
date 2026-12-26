@@ -385,3 +385,14 @@ locais existentes. Mudanças durante a revisão exigem nova prévia.
 Exporte os pontos do filtro atual, com notas e endereços; o arquivo pode
 conter informações privadas. Sem envio à internet e sem vínculos internos.
 Não importa trajetos, polígonos, altitude, KML nem geocodifica endereços.
+
+ALPHA 108 — ANÚNCIOS LOCAIS E COMPARAÇÃO
+Veículos e seguros > Marketplace > Importar anúncios salvos.
+Use Modelo JSON para ver os campos ou um arquivo de até 200 anúncios,
+1 MiB. Preço em texto decimal com moeda explícita; odômetro com unidade.
+Revise e selecione antes de importar. URLs HTTPS sem credenciais são
+armazenadas sem o fragmento, mas nunca visitadas automaticamente.
+Duplicatas por URL normalizada ou, sem URL, título/marca/modelo/ano/
+odômetro/unidade/fonte não sobrescrevem registros. Compare 2–10 anúncios
+lado a lado, sem conversão monetária; km aproximados a partir da unidade.
+Não pesquisa plataformas, confirma preços, compra, vende ou contata vendedores.

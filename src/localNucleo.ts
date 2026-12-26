@@ -7,7 +7,7 @@ import {parseRecall,formatRecall,type RecallResult} from "./personalRecall";
 import { isDesktop } from "./net";
 import type { ModuleId, Nav } from "./store";
 
-export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean; undoToken?: string };
+export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean; undoToken?: string; needsAssistant?: boolean };
 
 const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -233,7 +233,10 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     if (ov) return { text: `${isDesktop ? "No banco local, seu saldo é" : "Pela última sincronização, seu saldo é"} ${brl(ov.balanceCents)} (entradas ${brl(ov.incomeCents)}, saídas ${brl(ov.expenseCents)}).`, actions, changed: false };
   }
 
-  // não entendeu: guarda para não perder
+  // Desktop: perguntas comuns vão para IA generativa, nunca viram notas automaticamente.
+  if (isDesktop) return {text:"",actions,changed:false,needsAssistant:true};
+
+  // PWA legada: guarda para não perder
   await create("cards", { spaceId: firstSpace, type: "nota", title: cap(raw.slice(0, 70)), body: `${raw}\n\n(anotado pelo Núcleo sem internet)` });
   actions.push({ tool: "criar_cartao", summary: `Nota guardada: ${cap(raw.slice(0, 60))}` });
   return {

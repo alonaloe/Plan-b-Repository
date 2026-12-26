@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.115";
+const VERSION = "2.1-desktop-alpha.116";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -131,6 +131,16 @@ export function createOllamaClient(fetchImpl=fetch){
     if(!Array.isArray(r.models))fail(503,"Lista de modelos inválida");
     return r.models.filter(m=>modelName(m?.name)&&!remoteModel(m)&&Number.isSafeInteger(m.size)&&m.size>0&&m.details?.format==="gguf").slice(0,100).map(m=>({name:m.name,size:m.size}));
   }
+  async function chatModels(signal){
+    const candidates=await models(signal);
+    // Verify the model metadata; embedding-only and cloud models must never be selected.
+    const checked=await Promise.all(candidates.slice(0,20).map(async m=>{
+      try{const d=await request("/api/show",{model:m.name},5000,signal);
+        return !remoteModel(d)&&d.details?.format==="gguf"&&Array.isArray(d.capabilities)&&d.capabilities.includes("completion")?m:null;
+      }catch{return null;}
+    }));
+    return checked.filter(Boolean);
+  }
   async function chat({model,prompt,references=[],image,history=[],profile,archivedContext,archivedContexts,archivedPath,visualContext},signal){
     if(!modelName(model)||typeof prompt!=="string"||!prompt.trim()||prompt.length>6000)fail(400,"Modelo local ou pergunta inválida");
     if(!(await models(signal)).some(m=>m.name===model))fail(400,"Modelo GGUF instalado localmente não encontrado");
@@ -161,7 +171,7 @@ export function createOllamaClient(fetchImpl=fetch){
     if(r.model!==model||!Array.isArray(r.embeddings)||r.embeddings.length!==input.length)fail(503,"Resposta de embeddings inválida");
     return r.embeddings;
   }
-  return {models,chat,embed,embeddingIdentity};
+  return {models,chatModels,chat,embed,embeddingIdentity};
 }
 // Owner-controlled preferences: private local metadata, never an authorization policy.
 const profileFormat="plan-b-profile-v1";
@@ -1490,6 +1500,33 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         const audit=await autoControlSummary(auditDir);
         const a=autopilot.status();
         return json(res,{host:health.status(),networkMode,localAiBusy:aiRunning||voice.isRunning(),voice:{active:voice.isRunning()},autocontrol:{history:audit.history,recent:audit.recent,last:audit.last},autopilot:{enabled:a.enabled,nextAt:a.nextAt,deferred:a.deferred,lastReport:a.history[0]??null}});
+      }
+      if(kind==="nucleo-assistant"){
+        if(q.size||parts.length!==3)fail(404,"Rota inválida");
+        const action=parts[2];
+        if(action==="status"&&method==="GET"){
+          try{const models=await ollama.chatModels();return json(res,{mode:networkMode,models,state:models.length?"ready":"no-model"});}
+          catch{return json(res,{mode:networkMode,models:[],state:"unavailable"});}
+        }
+        if(action==="chat"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).some(k=>!["prompt","model"].includes(k))||typeof b.prompt!=="string"||!b.prompt.trim()||b.prompt.length>6000||(b.model!==undefined&&!modelName(b.model)))fail(400,"Pergunta ou modelo inválido");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento; espere e tente novamente");
+          aiRunning=true;const controller=new AbortController();
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            let models;try{models=await ollama.chatModels(controller.signal);}catch{fail(503,"Ollama local não está acessível. Abra o Ollama ou prepare a IA local.");}
+            if(!models.length)fail(503,"Nenhum modelo conversacional local instalado. Prepare a IA local uma vez com internet.");
+            const model=b.model??models[0].name;
+            if(!models.some(m=>m.name===model))fail(400,"Modelo conversacional local não encontrado. Atualize a lista.");
+            // The recent local chat is bounded; never automatically include files, archived records or personal preferences.
+            const history=s.list("messages").slice(0,8).reverse().filter(m=>["user","assistant"].includes(m.role)&&typeof m.content==="string").map(m=>({role:m.role,content:m.content.slice(0,800)}));
+            const answer=await ollama.chat({model,prompt:b.prompt,history},controller.signal);
+            if(controller.signal.aborted||res.destroyed)return;
+            return json(res,{model:answer.model,text:answer.text,truncated:answer.truncated});
+          }catch(e){if(controller.signal.aborted||res.destroyed)return;throw e;}finally{res.off("close",cancel);aiRunning=false;}
+        }
+        fail(405,"Operação inválida");
       }
       if(kind==="desktop-mode"){
         if(parts.length!==2||q.size)fail(404,"Rota inválida");

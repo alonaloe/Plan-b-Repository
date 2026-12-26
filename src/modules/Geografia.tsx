@@ -3,7 +3,7 @@ import {MapPin,Globe,Plus,Search,ExternalLink,Navigation,Save,Trash2,Minus,Locat
 import {api,type Card} from "../api";
 import GoogleCalendar from "./GoogleCalendar";
 import {useApp} from "../store";
-import {GEO_CATEGORIES,coordinatePair,exportGeoJson,googleMapsUrl,projectGeo,unprojectGeo,type GeoPlace,type GeoView} from "../geo";
+import {GEO_CATEGORIES,coordinatePair,exportGeoJson,geoRouteGpx,googleMapsUrl,projectGeo,unprojectGeo,type GeoPlace,type GeoView} from "../geo";
 
 type Land=number[][][][];
 type TransferPreview={digest:string;total:number;skipped:number;items:{index:number;status:"new"|"existing"|"duplicate";place:Omit<GeoPlace,"id">}[]};
@@ -49,6 +49,29 @@ function MapCanvas({places,selected,view,onSelect,onPoint,pick}:{places:GeoPlace
  </div>;
 }
 
+type Nearby={center:{id:number;name:string};radiusKm:number;total:number;items:{id:number;name:string;category:string;km:number}[]};
+type Route={stops:{id:number;name:string;latitude:number;longitude:number}[];legs:{fromId:number;toId:number;km:number}[];totalKm:number;distanceType:string};
+function LocalGeoPlanning({places,onSelect}:{places:GeoPlace[];onSelect:(id:number)=>void}){
+ const valid=places.filter(p=>p.latitude!==null&&p.longitude!==null);
+ const [center,setCenter]=useState(""),[radius,setRadius]=useState("10"),[category,setCategory]=useState("Todos"),[nearby,setNearby]=useState<Nearby|null>(null),[ids,setIds]=useState<number[]>([]),[optimize,setOptimize]=useState(false),[returnToStart,setReturn]=useState(false),[route,setRoute]=useState<Route|null>(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
+ const lock=useRef(false);
+ useEffect(()=>{setNearby(null);setRoute(null);setIds(old=>old.filter(id=>places.some(p=>p.id===id&&p.latitude!==null&&p.longitude!==null)));setCenter(old=>places.some(p=>String(p.id)===old&&p.latitude!==null&&p.longitude!==null)?old:"");},[places]);
+ async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMsg("");try{await fn();}catch(e){setMsg(e instanceof Error?e.message:"Erro de planejamento");}finally{lock.current=false;setBusy(false);}}
+ const query=()=>void task(async()=>{setNearby(null);const km=Number(radius.replace(",","."));setNearby(await api.post<Nearby>("/api/geo-nearby",{centerId:Number(center),radiusKm:km,category}));});
+ const plan=()=>void task(async()=>{setRoute(null);setRoute(await api.post<Route>("/api/geo-plan",{ids,optimize,returnToStart}));});
+ const move=(i:number,d:number)=>{setIds(old=>{const n=[...old];[n[i],n[i+d]]=[n[i+d],n[i]];return n;});setRoute(null);};
+ function download(){if(!route||!confirm("Exportar nomes e coordenadas deste roteiro GPX? Guarde o arquivo em local privado."))return;try{const blob=new Blob([geoRouteGpx(route.stops)],{type:"application/gpx+xml"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="Plan-B-roteiro.gpx";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){setMsg(e instanceof Error?e.message:"Exportação inválida");}}
+ return <section className="panel" style={{padding:14,display:"grid",gap:9}}><h2>Planejar locais offline</h2><p className="small muted">Distâncias em linha geodésica entre pontos cadastrados; não são trajetos por ruas nem estimativas de tempo.</p>
+ <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:8}}><label>Local de referência<select className="input" style={{width:"100%"}} disabled={busy} value={center} onChange={e=>{setCenter(e.target.value);setNearby(null);}}><option value="">Escolher</option>{valid.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Raio em km<input className="input" style={{width:"100%"}} disabled={busy} value={radius} onChange={e=>{setRadius(e.target.value);setNearby(null);}}/></label><label>Categoria<select className="input" style={{width:"100%"}} disabled={busy} value={category} onChange={e=>{setCategory(e.target.value);setNearby(null);}}>{["Todos",...GEO_CATEGORIES].map(c=><option key={c}>{c}</option>)}</select></label></div>
+ <button className="btn btn-accent" disabled={busy||!center} onClick={query}>Buscar locais próximos</button>
+ {nearby&&<><strong>{nearby.total} locais próximos a {nearby.center.name} (até 100 exibidos)</strong><div style={{display:"grid",gap:5,maxHeight:210,overflow:"auto"}}>{nearby.items.map(p=><button className="chip" key={p.id} onClick={()=>onSelect(p.id)}>{p.name} · {p.category} · {p.km.toFixed(2)} km</button>)}</div></>}
+ <h3>Roteiro de múltiplos pontos</h3><div style={{display:"grid",gap:5,maxHeight:180,overflow:"auto"}}>{valid.map(p=><label key={p.id}><input type="checkbox" disabled={busy||(!ids.includes(p.id)&&ids.length>=20)} checked={ids.includes(p.id)} onChange={e=>{setIds(old=>e.target.checked?[...old,p.id]:old.filter(i=>i!==p.id));setRoute(null);}}/> {p.name}</label>)}</div>
+ {ids.map((id,i)=><div key={id} style={{display:"flex",gap:8,alignItems:"center"}}><span>{i+1}. {valid.find(p=>p.id===id)?.name}</span><button className="chip" disabled={busy||i===0} onClick={()=>move(i,-1)} aria-label="Subir ponto">↑</button><button className="chip" disabled={busy||i===ids.length-1} onClick={()=>move(i,1)} aria-label="Descer ponto">↓</button></div>)}
+ <label><input type="checkbox" disabled={busy} checked={optimize} onChange={e=>{setOptimize(e.target.checked);setRoute(null);}}/> Sugerir ordem por vizinho mais próximo (não garante ótimo)</label><label><input type="checkbox" disabled={busy} checked={returnToStart} onChange={e=>{setReturn(e.target.checked);setRoute(null);}}/> Retornar ao início</label>
+ <button className="btn btn-accent" disabled={busy||ids.length<2} onClick={plan}>Calcular roteiro</button>
+ {route&&<><strong>{route.totalKm.toFixed(2)} km aproximados em linha geodésica</strong><ol>{route.stops.map((p,i)=><li key={i}>{p.name}{i>0?" · "+route.legs[i-1].km.toFixed(2)+" km":""}</li>)}</ol><button className="chip" onClick={download}>Exportar roteiro GPX</button></>}
+ <p className="small muted" role="status">{busy?"Calculando…":msg}</p></section>;
+}
 export default function Geografia(){
  const {go}=useApp();
  const [places,setPlaces]=useState<GeoPlace[]>([]),[cards,setCards]=useState<Card[]>([]),[selected,setSelected]=useState<number|null>(null),[draft,setDraft]=useState<Draft>(empty),[q,setQ]=useState(""),[category,setCategory]=useState("Todos"),[view,setView]=useState<GeoView>(world),[pick,setPick]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
@@ -89,6 +112,7 @@ export default function Geografia(){
     <div className="seg"><button className={tab==="map"?"on":""} onClick={()=>setTab("map")}><MapPin size={14}/> Mapa geográfico</button><button className={tab==="google"?"on":""} onClick={()=>setTab("google")}><Globe size={14}/> Google</button></div>
    </div>
    {tab==="map"?<>
+    <LocalGeoPlanning places={places} onSelect={select}/>
     <div className="panel" style={{padding:14,display:"grid",gap:8}}>
      <strong>Transferir locais · GeoJSON</strong>
      <p className="muted small">Importe pontos WGS84 (longitude, latitude) de um arquivo. A prévia é local e não altera o mapa. Exporte os locais com coordenadas do filtro atual; os vínculos internos não são exportados.</p>

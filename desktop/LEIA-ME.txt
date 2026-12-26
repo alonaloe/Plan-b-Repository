@@ -411,3 +411,12 @@ confirmação explícita, correção e remoção de categorias. Totais por categ
 confirmada, conta e moeda. Nenhum saldo, valor ou descrição original alterado.
 Sugestões ambíguas ficam sem categoria; nenhuma IA externa é consultada.
 Categorias são preservadas em novos backups do Plan-B, não no JSON de auditoria.
+
+ALPHA 111 — TRÊS MÓDULOS OFFLINE
+Geografia: proximidade dos locais cadastrados por raio e categoria, roteiro
+multi-ponto e exportação GPX somente de nomes/coordenadas confirmados.
+Veículos: custos registrados e vencimentos por veículo, avisos de vínculos
+financeiros repetidos, comparação de seguros por duração declarada.
+Mamon: relatório de até 24 meses por conta, categorias confirmadas,
+transferências separadas, meses sem registros explicitados.
+Nenhuma conexão nova com Google, bancos ou seguradoras; sem rotas por ruas.

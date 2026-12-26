@@ -29,3 +29,13 @@ export function exportGeoJson(places:GeoPlace[]){
  const points=places.filter(p=>typeof p.latitude==="number"&&Number.isFinite(p.latitude)&&Math.abs(p.latitude)<=90&&typeof p.longitude==="number"&&Number.isFinite(p.longitude)&&Math.abs(p.longitude)<=180);
  return {type:"FeatureCollection" as const,features:points.map(p=>({type:"Feature" as const,geometry:{type:"Point" as const,coordinates:[p.longitude!,p.latitude!]},properties:{name:p.name,category:p.category,address:p.address,notes:p.notes}}))};
 }
+
+// GPX route file with coordinates and labels only, no private notes, address or internal IDs.
+export function geoRouteGpx(stops:{name:string;latitude:number;longitude:number}[]){
+ if(!Array.isArray(stops)||stops.length<2||stops.length>21)throw Error("Selecione de 2 a 21 pontos do roteiro");
+ const escape=(s:string)=>s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
+ const points=stops.map(p=>{if(typeof p.name!=="string"||p.name.length>160||typeof p.latitude!=="number"||!Number.isFinite(p.latitude)||Math.abs(p.latitude)>90||typeof p.longitude!=="number"||!Number.isFinite(p.longitude)||Math.abs(p.longitude)>180)throw Error("Ponto inválido");
+ const lon=p.longitude.toFixed(8)==='180.00000000'?'-180.00000000':p.longitude.toFixed(8);
+ return '<rtept lat="'+p.latitude.toFixed(8)+'" lon="'+lon+'"><name>'+escape(p.name)+'</name></rtept>';});
+ return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Plan-B" xmlns="http://www.topografix.com/GPX/1/1"><rte><name>Roteiro Plan-B</name>'+points.join("")+'</rte></gpx>\n';
+}

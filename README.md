@@ -52,3 +52,6 @@ Mamon: busca local paginada por descrição, período e direção em extratos im
 
 ### Desktop Alpha 110 (branch de desenvolvimento)
 Mamon: categorias dos movimentos por regras locais de palavras-chave, revisão e confirmação por página, totais por categoria e persistência. Sem alterar extratos ou realizar operações financeiras.
+
+### Desktop Alpha 111 (branch de desenvolvimento)
+Três módulos locais: raio e roteiro GPX em Geografia, custos registrados/vencimentos e seguros por duração em Veículos, comparação mensal categorizada em Mamon. Sem novas conexões externas.

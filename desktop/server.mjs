@@ -11,7 +11,7 @@ import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} 
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture, validWindowTarget, validateWindowElements, validateWindowVisual } from "./autocontrol.mjs";
-import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory,statementClassification,statementCategories} from "./mamon-bridge.mjs";
+import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory,statementClassification,statementCategories,statementMonthly} from "./mamon-bridge.mjs";
 import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.110";
+const VERSION = "2.1-desktop-alpha.111";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -230,6 +230,14 @@ function geoPlan(store,b){
  const legs=[];let total=0;for(let i=1;i<ordered.length;i++){const km=airKm(ordered[i-1],ordered[i]);total+=km;legs.push({fromId:ordered[i-1].id,toId:ordered[i].id,km:Math.round(km*1000)/1000});}
  return {method:b.optimize?"nearest-neighbor":"selected-order",distanceType:"great-circle",stops:ordered.map(({id,name,latitude,longitude})=>({id,name,latitude,longitude})),legs,totalKm:Math.round(total*1000)/1000};
 }
+// Searches saved local coordinates only, with great-circle distance.
+function geoNearby(store,b){
+ if(!plain(b)||Object.keys(b).sort().join(",")!=="category,centerId,radiusKm"||!Number.isSafeInteger(b.centerId)||b.centerId<1||typeof b.radiusKm!=="number"||!Number.isFinite(b.radiusKm)||b.radiusKm<=0||b.radiusKm>20000||!(b.category==="Todos"||geoCategories.includes(b.category)))fail(400,"Centro, raio ou categoria inválidos");
+ const valid=p=>typeof p.latitude==="number"&&Number.isFinite(p.latitude)&&Math.abs(p.latitude)<=90&&typeof p.longitude==="number"&&Number.isFinite(p.longitude)&&Math.abs(p.longitude)<=180;
+ const center=store.requireRecord("geoPlaces",b.centerId);if(!valid(center))fail(400,"Centro sem coordenadas");
+ const results=store.list("geoPlaces").filter(p=>p.id!==center.id&&valid(p)&&(b.category==="Todos"||p.category===b.category)).map(p=>({id:p.id,name:p.name,category:p.category,latitude:p.latitude,longitude:p.longitude,km:airKm(center,p)})).filter(p=>p.km<=b.radiusKm).sort((a,b)=>a.km-b.km||a.id-b.id);
+ return {center:{id:center.id,name:center.name,latitude:center.latitude,longitude:center.longitude},radiusKm:b.radiusKm,total:results.length,items:results.slice(0,100).map(r=>({...r,km:Math.round(r.km*1000)/1000})),distanceType:"great-circle"};
+}
 // GeoJSON point transfer is local only. No URLs, external CRS, or executable properties.
 const geoCategories=["Casa","Trabalho","Saúde","Serviços","Comércio","Veículos","Espiritualidade","Viagem","Outro"];
 function geoImportKey(p){return JSON.stringify([p.name.trim().normalize("NFC").toLocaleLowerCase("pt-BR"),Math.round(p.latitude*1e6),Math.round(p.longitude*1e6)]);}
@@ -286,6 +294,32 @@ function vehicleCompare(store,b){
   const groups=new Map();
   for(const x of related){if(x.amountCents===null)continue;const key=x.currency+":"+x.kind+":"+x.status;const g=groups.get(key)??{currency:x.currency,kind:x.kind,status:x.status,amountCents:0,count:0};g.amountCents+=x.amountCents;if(!Number.isSafeInteger(g.amountCents))fail(409,"Soma excede precisão segura");g.count++;groups.set(key,g);}
   return {id:r.id,title:r.title,kind:r.kind,make:r.make,model:r.model,year:r.year,odometerKm:r.odometer===null?null:Math.round(r.odometer*(r.unit==="mi"?1.609344:1)),originalOdometer:r.odometer,originalUnit:r.unit,amountCents:r.amountCents,currency:r.currency,date:r.date,status:r.status,relatedCount:related.length,knownCosts:[...groups.values()]};
+ })};
+}
+// Vehicle ledger is recorded values, never an invoice, quote or verified expenditure.
+function vehicleReport(store,b){
+ if(!plain(b)||Object.keys(b).sort().join(",")!=="asOf,from,to,vehicleId"||!Number.isSafeInteger(b.vehicleId)||b.vehicleId<1||!validDay(b.from)||!validDay(b.to)||!validDay(b.asOf)||b.from>b.to)fail(400,"Veículo ou período inválido");
+ const vehicle=store.requireRecord("vehicleRecords",b.vehicleId);if(vehicle.kind!=="veiculo")fail(400,"Selecione veículo principal");
+ const related=store.list("vehicleRecords").filter(r=>r.vehicleId===vehicle.id&&["seguro","manutencao","documento"].includes(r.kind)&&r.status!=="arquivado");
+ const selected=related.filter(r=>r.date&&r.date>=b.from&&r.date<=b.to);
+ const groups=new Map(),links=new Map();let missingAmount=0;
+ for(const r of selected){
+  if(r.transactionId!=null)links.set(r.transactionId,(links.get(r.transactionId)??0)+1);
+  if(r.amountCents===null){missingAmount++;continue;}
+  const key=JSON.stringify([r.currency,r.kind,r.status]),g=groups.get(key)??{currency:r.currency,kind:r.kind,status:r.status,count:0,amountCents:0};
+  g.count++;g.amountCents+=r.amountCents;if(!Number.isSafeInteger(g.amountCents))fail(409,"Total excede precisão segura");groups.set(key,g);
+ }
+ const horizon=Date.parse(b.asOf)+30*86400000;
+ const due=related.filter(r=>r.dueDate&&Date.parse(r.dueDate)<=horizon&&!["concluido","arquivado"].includes(r.status)).map(r=>({id:r.id,title:r.title,kind:r.kind,date:r.dueDate,days:Math.round((Date.parse(r.dueDate)-Date.parse(b.asOf))/86400000)})).sort((a,b)=>a.days-b.days||a.id-b.id);
+ return {vehicle:{id:vehicle.id,title:vehicle.title},from:b.from,to:b.to,asOf:b.asOf,selectedCount:selected.length,missingAmount,undated:related.filter(r=>!r.date).length,duplicateLinkedRecords:[...links.values()].filter(n=>n>1).reduce((a,b)=>a+b,0),groups:[...groups.values()].sort((a,b)=>a.currency.localeCompare(b.currency)||a.kind.localeCompare(b.kind)||a.status.localeCompare(b.status)),due:due.slice(0,200),dueCount:due.length};
+}
+// Normalize owner-supplied policy periods without inferring coverage or fees.
+function insuranceCompare(store,b){
+ if(!plain(b)||Object.keys(b).join(",")!=="quotes"||!Array.isArray(b.quotes)||b.quotes.length<2||b.quotes.length>10||b.quotes.some(x=>!plain(x)||Object.keys(x).sort().join(",")!=="id,months"||!Number.isSafeInteger(x.id)||x.id<1||!Number.isSafeInteger(x.months)||x.months<1||x.months>60)||new Set(b.quotes.map(x=>x.id)).size!==b.quotes.length)fail(400,"Selecione de 2 a 10 seguros e duração de 1 a 60 meses");
+ return {items:b.quotes.map(({id,months})=>{
+  const r=store.requireRecord("vehicleRecords",id);
+  if(r.kind!=="seguro"||r.status==="arquivado"||r.amountCents===null)fail(400,"Selecione seguros não arquivados com valor informado");
+  return {id,title:r.title,provider:r.provider,currency:r.currency,amountCents:r.amountCents,months,monthlyCents:Math.round(r.amountCents/months),annualCents:Math.round(r.amountCents*12/months),date:r.date,status:r.status,notes:r.notes};
  })};
 }
 function createStore(dataDir) {
@@ -1321,6 +1355,14 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         fail(400,"Operação de anúncios inválida");
       }
+      if(kind==="insurance-compare"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação local inválida");
+        return json(res,insuranceCompare(s,await jsonBody(req)));
+      }
+      if(kind==="geo-nearby"||kind==="vehicle-report"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação local inválida");
+        const b=await jsonBody(req);return json(res,kind==="geo-nearby"?geoNearby(s,b):vehicleReport(s,b));
+      }
       if(kind==="geo-plan"||kind==="vehicle-compare"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de planejamento inválida");
         const b=await jsonBody(req);return json(res,kind==="geo-plan"?geoPlan(s,b):vehicleCompare(s,b));
@@ -1336,6 +1378,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts[2]==="list")return json(res,{rows:existing.slice(0,2000),total:existing.length,currency:account.currency});
         if(parts[2]==="search"||parts[2]==="export")return json(res,statementHistory(account,existing,b,parts[2]==="export"));
         if(parts[2]==="classify-preview")return json(res,statementClassification(account,existing,b));
+        if(parts[2]==="monthly")return json(res,statementMonthly(account,existing,b));
         if(parts[2]==="classify-apply"){
           if(Object.keys(b).sort().join(",")!=="accountId,choices,confirmed,digest,from,page,to"||b.confirmed!==true||typeof b.digest!=="string"||!Array.isArray(b.choices)||b.choices.length<1||b.choices.length>50||
              b.choices.some(c=>!plain(c)||Object.keys(c).sort().join(",")!=="category,id"||!Number.isSafeInteger(c.id)||c.id<1||!(c.category===null||statementCategories.includes(c.category)))||new Set(b.choices.map(c=>c.id)).size!==b.choices.length)fail(400,"Confirme categorias válidas e distintas");

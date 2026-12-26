@@ -108,6 +108,30 @@ export function statementClassification(account,rows,input){
  const digest=hash(JSON.stringify([account.id,account.currency,input.from,input.to,input.page,selected]));
  return {currency:account.currency,count:selected.length,page:input.page,pageCount,items,digest,categories:statementCategories,summary:[...groups.values()].sort((a,b)=>(a.category??"").localeCompare(b.category??""))};
 }
+// Month-by-month comparison of imported movements only, not balances or forecasts.
+export function statementMonthly(account,rows,input){
+ if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="accountId,fromMonth,toMonth"||input.accountId!==account.id)fail(400,"Selecione conta e meses");
+ const month=s=>typeof s==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(s)&&Number(s.slice(0,4))>=1900;
+ if(!month(input.fromMonth)||!month(input.toMonth)||input.fromMonth>input.toMonth)fail(400,"Meses inválidos");
+ const index=s=>Number(s.slice(0,4))*12+Number(s.slice(5))-1,start=index(input.fromMonth),end=index(input.toMonth);
+ if(end-start>=24)fail(400,"Escolha até 24 meses");
+ const buckets=new Map();
+ for(let i=start;i<=end;i++){const key=String(Math.floor(i/12)).padStart(4,"0")+"-"+String(i%12+1).padStart(2,"0");buckets.set(key,{month:key,count:0,credits:0,debits:0,unclassified:0,transferCredits:0,transferDebits:0,categories:new Map()});}
+ const add=(a,b)=>{const n=a+b;if(!Number.isSafeInteger(n))fail(409,"Total excede precisão segura");return n;};
+ for(const r of rows){
+  if(r.accountId!==account.id)continue;
+  if(!validDay(r.date)||!validCents(r.amountCents)||r.amountCents===0||r.category!=null&&!statementCategories.includes(r.category))fail(409,"Movimento inválido");
+  const bucket=buckets.get(r.date.slice(0,7));if(!bucket)continue;
+  const category=r.category??null,key=category??"",g=bucket.categories.get(key)??{category,count:0,credits:0,debits:0};
+  g.count++;bucket.count++;if(category===null)bucket.unclassified++;
+  if(r.amountCents>0){bucket.credits=add(bucket.credits,r.amountCents);g.credits=add(g.credits,r.amountCents);if(category==="Transferências")bucket.transferCredits=add(bucket.transferCredits,r.amountCents);}
+  else{bucket.debits=add(bucket.debits,-r.amountCents);g.debits=add(g.debits,-r.amountCents);if(category==="Transferências")bucket.transferDebits=add(bucket.transferDebits,-r.amountCents);}
+  bucket.categories.set(key,g);
+ }
+ const months=[...buckets.values()].map(({categories,...b})=>({...b,net:b.credits-b.debits,coverage:b.count?"recorded":"none",categories:[...categories.values()].sort((a,b)=>(a.category??"").localeCompare(b.category??""))}));
+ for(let i=0;i<months.length;i++){const cur=months[i],prev=months[i-1];cur.debitChangeCents=prev?.count&&cur.count?cur.debits-prev.debits:null;cur.creditChangeCents=prev?.count&&cur.count?cur.credits-prev.credits:null;}
+ return {currency:account.currency,fromMonth:input.fromMonth,toMonth:input.toMonth,months};
+}
 export function reconcile(rows,from,to,openingCents,closingCents){
  if(!validDay(from)||!validDay(to)||from>to||!validCents(openingCents)||!validCents(closingCents))fail(400,"Período ou saldos inválidos");
  const selected=rows.filter(r=>r.date>=from&&r.date<=to);

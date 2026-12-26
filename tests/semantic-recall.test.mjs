@@ -2799,3 +2799,75 @@ test("Mamon categorias: sugestões locais, revisão transacional, isolamento, pe
   const report=await req("/api/mamon-report",{from:filter.from,to:filter.to});assert.equal(report.accounts.find(a=>a.id===account.id).net,8975);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Geografia: raio local, antimeridiano, categorias, roteiro e GPX sem IDs",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-geo-near-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/geoPlaces",{name:"A & B",latitude:0,longitude:179.9,category:"Casa"},201);
+  const b=await req("/api/geoPlaces",{name:"<Ponto B>",latitude:0,longitude:-179.9,category:"Trabalho",notes:"privado"},201);
+  const c=await req("/api/geoPlaces",{name:"C",latitude:0,longitude:179.95,category:"Saúde"},201);
+  await req("/api/geoPlaces",{name:"Longe",latitude:12,longitude:1},201);
+  const none=await req("/api/geoPlaces",{name:"Sem coordenada"},201);
+  const filter={centerId:a.id,radiusKm:30,category:"Todos"},near=await req("/api/geo-nearby",filter);
+  assert.deepEqual(near.items.map(x=>x.id),[c.id,b.id]);assert.ok(Math.abs(near.items[1].km-22.239)<.01);assert.equal(near.total,2);
+  assert.deepEqual((await req("/api/geo-nearby",{...filter,category:"Trabalho"})).items.map(x=>x.id),[b.id]);
+  await req("/api/geo-nearby",{...filter,radiusKm:0},400);await req("/api/geo-nearby",{...filter,centerId:none.id},400);
+  const plan=await req("/api/geo-plan",{ids:[a.id,b.id,c.id],optimize:true,returnToStart:true});
+  assert.deepEqual(plan.stops.map(x=>x.id),[a.id,c.id,b.id,a.id]);
+  const {geoRouteGpx}=await import("../src/geo.ts"),xml=geoRouteGpx(plan.stops);
+  assert.match(xml,/xmlns="http:\/\/www.topografix.com\/GPX\/1\/1"/);assert.equal((xml.match(/<rtept /g)||[]).length,4);assert.match(xml,/A &amp; B/);assert.match(xml,/&lt;Ponto B&gt;/);assert.doesNotMatch(xml,/privado|<id>|<notes>|<address>/);
+  assert.throws(()=>geoRouteGpx([{name:"Inv",latitude:999,longitude:0},{name:"B",latitude:0,longitude:0}]),/Ponto inválido/);
+  assert.equal((await req("/api/geoPlaces")).length,5);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Garagem: custos por moeda e status, vencimentos, links duplicados e seguros por duração",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-veh-report-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const car=await req("/api/vehicleRecords",{title:"Carro fictício",kind:"veiculo"},201),other=await req("/api/vehicleRecords",{title:"Outro",kind:"veiculo"},201);
+  const tx=await req("/api/transactions",{kind:"saida",amountCents:8000,description:"Teste",date:"2026-01-10"},201);
+  const add=async(b)=>req("/api/vehicleRecords",{vehicleId:car.id,date:"2026-01-10",...b},201);
+  const q=await add({kind:"seguro",title:"Apólice teste A",amountCents:60000,currency:"USD",status:"ativo",dueDate:"2026-02-14",notes:"Franquia informada"});
+  const q2=await add({kind:"seguro",title:"Apólice teste B",amountCents:100000,currency:"BRL",status:"pendente",dueDate:"2026-01-01"});
+  await add({kind:"manutencao",title:"Manutenção",amountCents:8000,currency:"USD",status:"concluido",transactionId:tx.id,dueDate:"2026-01-15"});
+  await add({kind:"documento",title:"Documento",amountCents:8000,currency:"USD",status:"ativo",transactionId:tx.id,dueDate:"2026-02-16"});
+  await add({kind:"documento",title:"Sem valor",amountCents:null,dueDate:"2026-02-20"});
+  await add({kind:"seguro",title:"Arquivado",amountCents:999999,status:"arquivado"});
+  await add({kind:"manutencao",title:"Sem data",date:"",amountCents:100});
+  await add({kind:"anuncio",title:"Não é custo",amountCents:999999});
+  await add({vehicleId:other.id,kind:"documento",title:"Não pertence",amountCents:999999});
+  const filter={vehicleId:car.id,from:"2026-01-01",to:"2026-01-31",asOf:"2026-01-15"};
+  const before=await req("/api/vehicleRecords"),r=await req("/api/vehicle-report",filter);
+  assert.equal(r.selectedCount,5);assert.equal(r.missingAmount,1);assert.equal(r.undated,1);assert.equal(r.duplicateLinkedRecords,2);
+  assert.equal(r.groups.find(g=>g.kind==="seguro"&&g.currency==="USD").amountCents,60000);assert.equal(r.groups.find(g=>g.kind==="seguro"&&g.currency==="BRL").amountCents,100000);
+  assert.deepEqual(r.due.map(x=>x.id),[q2.id,q.id]);assert.equal(r.due[0].days,-14);assert.equal(r.due[1].days,30);
+  const quotes={quotes:[{id:q.id,months:6},{id:q2.id,months:12}]},comp=await req("/api/insurance-compare",quotes);
+  assert.equal(comp.items[0].monthlyCents,10000);assert.equal(comp.items[0].annualCents,120000);assert.equal(comp.items[1].monthlyCents,8333);assert.equal(comp.items[1].currency,"BRL");assert.equal(comp.items[0].notes,"Franquia informada");
+  await req("/api/insurance-compare",{quotes:[{id:q.id,months:0},{id:q2.id,months:12}]},400);
+  await req("/api/insurance-compare",{quotes:[{id:q.id,months:6},{id:car.id,months:12}]},400);
+  await req("/api/vehicle-report",{...filter,vehicleId:q.id},400);assert.deepEqual(await req("/api/vehicleRecords"),before);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Mamon mensal: meses ausentes, categorias, transferências, variação e isolamento",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-mamon-months-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/financeAccounts",{name:"Fictícia USD",currency:"USD",kind:"ativo",balanceCents:1000,asOf:"2026-04-30"},201),b=await req("/api/financeAccounts",{name:"Fictícia BRL",currency:"BRL",kind:"ativo",balanceCents:1000,asOf:"2026-04-30"},201);
+  async function ingest(accountId,lines){const csv="id,date,description,amount\n"+lines.join("\n");const p=await req("/api/mamon-statement/preview",{accountId,csv});return req("/api/mamon-statement/import",{accountId,csv,digest:p.digest,confirmed:true},201);}
+  await ingest(a.id,["a,2026-01-01,Salário,100.00","b,2026-01-02,Café,-2.25","c,2026-03-01,Pix,50.00","d,2026-03-31,Gasolina,-10.00","e,2026-04-01,Outra,-15.50","f,2025-12-31,Antes,-9.00"]);
+  await ingest(b.id,["z,2026-03-01,Outra,999.00"]);
+  const filter={accountId:a.id,from:"2026-01-01",to:"2026-04-30",page:1},p=await req("/api/mamon-statement/classify-preview",filter);
+  await req("/api/mamon-statement/classify-apply",{...filter,digest:p.digest,confirmed:true,choices:p.items.filter(x=>x.suggestion).map(x=>({id:x.id,category:x.suggestion}))});
+  const monthly={accountId:a.id,fromMonth:"2026-01",toMonth:"2026-04"},before=await req("/api/mamon-statement/list",{accountId:a.id}),r=await req("/api/mamon-statement/monthly",monthly);
+  assert.equal(r.currency,"USD");assert.deepEqual(r.months.map(m=>m.count),[2,0,2,1]);assert.equal(r.months[0].net,9775);assert.equal(r.months[1].coverage,"none");assert.equal(r.months[2].debitChangeCents,null);assert.equal(r.months[2].transferCredits,5000);assert.equal(r.months[2].categories.find(g=>g.category==="Transporte").debits,1000);assert.equal(r.months[3].unclassified,1);assert.equal(r.months[3].debitChangeCents,550);
+  assert.equal((await req("/api/mamon-statement/monthly",{...monthly,accountId:b.id})).months[2].credits,99900);
+  await req("/api/mamon-statement/monthly",{...monthly,fromMonth:"2024-01"},400);await req("/api/mamon-statement/monthly",{...monthly,toMonth:"2026-13"},400);
+  assert.deepEqual(await req("/api/mamon-statement/list",{accountId:a.id}),before);assert.equal((await req("/api/financeAccounts")).find(x=>x.id===a.id).balanceCents,1000);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

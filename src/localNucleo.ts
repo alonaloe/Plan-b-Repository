@@ -222,13 +222,13 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
   }
 
   // consultas a partir do que está guardado no aparelho
-  if (/\b(tarefas|o que tenho|agenda|compromissos)\b/.test(t)) {
+  if (isDesktop ? /^(?:(?:quais (?:sao )?|mostre |liste |ver )?(?:as |meus |minhas )?(?:tarefas|agenda|compromissos)(?: (?:abertos?|abertas?|pendentes|de hoje|de amanha))?|o que tenho(?: (?:para fazer|hoje|amanha))?)[?.!]*$/.test(t) : /\b(tarefas|o que tenho|agenda|compromissos)\b/.test(t)) {
     const ov = isDesktop ? await api.get<Overview>("/api/overview") : await cacheGet<Overview>("/api/overview");
     const tasks = (ov?.tasks ?? []) as Card[];
     if (!tasks.length) return { text: "Não encontrei tarefas abertas na cópia guardada neste aparelho.", actions, changed: false };
     return { text: `Suas próximas tarefas (cópia local):\n${tasks.slice(0, 6).map((x) => `- ${x.title}${x.dueAt ? ` — ${new Date(x.dueAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`).join("\n")}`, actions, changed: false };
   }
-  if (/\b(saldo|quanto (eu )?tenho)\b/.test(t)) {
+  if (isDesktop ? /^(?:(?:qual (?:e )?|mostre |ver )?(?:o |meu )?saldo(?: atual)?|quanto (?:eu )?tenho(?: (?:de saldo|na conta))?)[?.!]*$/.test(t) : /\b(saldo|quanto (eu )?tenho)\b/.test(t)) {
     const ov = isDesktop ? await api.get<Overview>("/api/overview") : await cacheGet<Overview>("/api/overview");
     if (ov) return { text: `${isDesktop ? "No banco local, seu saldo é" : "Pela última sincronização, seu saldo é"} ${brl(ov.balanceCents)} (entradas ${brl(ov.incomeCents)}, saídas ${brl(ov.expenseCents)}).`, actions, changed: false };
   }

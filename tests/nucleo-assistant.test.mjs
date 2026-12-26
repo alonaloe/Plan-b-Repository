@@ -38,3 +38,27 @@ test("Núcleo conversa offline via modelo GGUF local; exclui embeddings e cloud;
   assert.deepEqual(await req("/api/cards"),before);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Parser real do Desktop: conversa não vira nota, comandos explícitos preservados",async()=>{
+ const {readFile}=await import("node:fs/promises");
+ const {stripTypeScriptTypes}=await import("node:module");
+ const source=await readFile(new URL("../src/localNucleo.ts",import.meta.url),"utf8");
+ // Replace only module adapters, keeping the entire production parser.
+ const stub=`const isDesktop=true;
+ const canUseTool=()=>true;
+ const writes=[];
+ const api={post:async(path,body)=>{writes.push({path,body});return {undoToken:"test"};},get:async()=>({tasks:[{title:"Tarefa teste"}],balanceCents:100,incomeCents:100,expenseCents:0})};
+ const cacheGet=api.get,parseRecall=()=>null,formatRecall=()=>"";
+ export {writes};`;
+ const code=stripTypeScriptTypes(source).replace(/^import .*;\s*$/gm,"");
+ const {localNucleo,writes}=await import("data:text/javascript;base64,"+Buffer.from(stub+"\n"+code).toString("base64"));
+ const spaces=[{id:1,name:"Teste"}];
+ for(const t of ["Funcionando legal?","Como organizar minhas tarefas?","Explique como funciona um saldo bancário."]){
+  const r=await localNucleo(t,spaces,"organizar");
+  assert.equal(r.needsAssistant,true,t);assert.equal(r.changed,false);
+ }
+ assert.equal(writes.length,0);
+ assert.match((await localNucleo("minhas tarefas",spaces,"organizar")).text,/Tarefa teste/);
+ const note=await localNucleo("anote: testar sem rede",spaces,"organizar");
+ assert.equal(note.changed,true);assert.equal(writes.length,1);assert.equal(writes[0].body.kind,"cards");
+});

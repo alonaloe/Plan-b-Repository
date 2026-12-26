@@ -3058,3 +3058,73 @@ test("Metas locais de preço: moeda, data de referência, observação antiga, b
   await req(base+"configure",{id:a.id,watch:null,confirmed:true});assert.equal(await report("2026-03-05"),undefined);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("OSM XML local: sentido, IDs de vértice, restrições e acesso conservador",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-osm-route-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(b,status=200)=>{const r=await fetch(run.url+"/api/geo-network",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const nodes=Array.from({length:12},(_,i)=>'<node id="'+(i+1)+'" lat="0" lon="'+(i*.01)+'">'+(i===9?'<tag k="barrier" v="gate"/>':'')+'</node>').join("");
+  const way=(id,refs,tags)=>'<way id="'+id+'">'+refs.map(r=>'<nd ref="'+r+'"/>').join("")+Object.entries(tags).map(([k,v])=>'<tag k="'+k+'" v="'+v+'"/>').join("")+'</way>';
+  const ways=[way(1,[1,2],{highway:"residential",oneway:"yes"}),way(2,[2,3],{highway:"residential",oneway:"-1"}),way(3,[3,4],{highway:"residential",access:"private"}),way(4,[4,5],{highway:"footway"}),way(5,[5,6],{highway:"residential"}),way(6,[6,7],{highway:"residential"}),way(7,[8,9],{highway:"motorway"}),way(8,[9,10,11],{highway:"residential"}),way(9,[11,12],{highway:"residential","access:conditional":"no @ (Mo-Fr)"}),way(10,[1,999],{highway:"residential"})].join("");
+  const relation='<relation id="1"><member type="way" ref="5" role="from"/><member type="node" ref="6" role="via"/><member type="way" ref="6" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/></relation>';
+  const raw='<?xml version="1.0" encoding="UTF-8"?><osm version="0.6">'+nodes+ways+relation+'</osm>';
+  const p=await req({raw});assert.deepEqual(p.edges,[{from:"O1",to:"O2",oneWay:true},{from:"O3",to:"O2",oneWay:true},{from:"O8",to:"O9",oneWay:true}]);
+  assert.equal((await req({raw,start:"O1",end:"O2"})).reachable,true);assert.equal((await req({raw,start:"O2",end:"O1"})).reachable,false);
+  assert.equal((await req({raw,start:"O3",end:"O2"})).reachable,true);
+  await req({raw:raw.replace('version="0.6"','version="0.5"')},400);await req({raw:'<!DOCTYPE osm SYSTEM "https://example.invalid/x">'+raw},400);
+  await req({raw:raw.replace('id="2" lat','id="1" lat')},400);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Redes salvas: validação, duplicata, abertura offline, reinício e backup íntegro",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-saved-net-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const base="/api/geo-network-saved/",raw='<osm version="0.6"><node id="1" lat="0" lon="0"/><node id="2" lat="0" lon="1"/><way id="4"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/></way></osm>',b={raw,name:"Rede fictícia",confirmed:true};
+  await req(base+"save",{...b,confirmed:false},400);const saved=await req(base+"save",b,201);assert.equal(saved.source,"osm");
+  await req(base+"save",b,409);assert.equal((await req(base+"list",{})).length,1);
+  await req("/api/geoNetworks",undefined,405);
+  const loaded=await req(base+"load",{id:saved.id});assert.equal(loaded.source,"osm");assert.equal((await req("/api/geo-network",{raw:JSON.stringify(loaded.graph),start:"O1",end:"O2"})).reachable,true);
+  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});assert.equal((await req(base+"list",{}))[0].name,b.name);
+  const backup=await req("/api/export");assert.equal(backup.geoNetworks.length,1);assert.ok(!JSON.stringify(backup.geoNetworks).includes("<osm"));
+  const tampered=structuredClone(backup);tampered.geoNetworks[0].graph.nodes[0].lat=1;await req("/api/import",tampered,400);
+  await req("/api/import",backup);assert.equal((await req(base+"list",{})).length,1);
+  await req(base+"remove",{id:saved.id,confirmed:false},400);await req(base+"remove",{id:saved.id,confirmed:true});
+  assert.equal((await req(base+"list",{})).length,0);
+  const distinct={...backup,exportadoEm:"2026-12-26T00:01:02.000Z"};await req("/api/import",distinct);assert.equal((await req(base+"list",{}))[0].source,"osm");
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Autopilot Marketplace: ciclos, relatório, adiamento, mudança de observação e separação",async()=>{
+ const {createAutopilot}=await import("../desktop/autopilot.mjs");
+ let at=new Date(2026,11,26,12).getTime();const mem=new Map(),store={list:()=>[],meta:k=>mem.get(k),setMeta:(k,v)=>mem.set(k,v),transaction:fn=>fn()};
+ const base={id:1,title:"Fictício",currency:"USD",targetCents:1000,last:{date:"2026-12-26",amountCents:900},status:"reached"};
+ let items=[base,{...base,id:2,status:"stale",last:{date:"2026-12-10",amountCents:800}},{...base,id:3,status:"no-data",last:null},{...base,id:4,status:"above",last:{date:"2026-12-26",amountCents:1200}}];
+ const make=()=>createAutopilot({store,clock:()=>at,priceReport:asOf=>({asOf,items})});
+ let a=make(),p=a.marketplace({offset:0,showSnoozed:false});assert.equal(p.total,3);assert.equal(p.lastAt,null);assert.equal(p.counts.above,1);
+ const item=p.items[0],review={key:item.key,digest:item.digest,minutes:60,confirmed:true};
+ a.marketplaceReview(review);assert.equal(a.marketplace({offset:0,showSnoozed:false}).items.length,2);
+ a=make();assert.equal(a.marketplace({offset:0,showSnoozed:true}).snoozed,1);
+ items=[{...base,last:{date:"2026-12-26",amountCents:850}},...items.slice(1)];assert.equal(a.marketplace({offset:0,showSnoozed:false}).snoozed,0);assert.throws(()=>a.marketplaceReview(review),e=>e.status===409);
+ a.run();p=a.marketplace({offset:0,showSnoozed:false});assert.equal(p.lastCounts.reached,1);assert.equal(p.lastCounts.stale,1);assert.equal(a.alerts({offset:0,showSnoozed:false}).total,0);
+ a.configure({enabled:true,intervalMinutes:5,confirmed:true});a.tick();assert.equal(a.status().history[0].trigger,"scheduled");assert.equal(a.status().history[0].marketplaceCounts["no-data"],1);
+ assert.ok(!JSON.stringify(a.status().history).includes("Fictício"));
+});
+
+test("Autopilot Marketplace HTTP: meta observada e revisão local após reinício",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-market-autopilot-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/vehicleRecords",{kind:"anuncio",title:"Fictício"},201),date=new Date(),today=[date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
+  await req("/api/vehicle-price-watch/configure",{id:a.id,watch:{currency:"USD",targetCents:2000},confirmed:true});
+  await req("/api/vehicle-price-history/record",{id:a.id,confirmed:true,observation:{date:today,currency:"USD",amountCents:1000,source:"Fictício"}},201);
+  const base="/api/autopilot/",list=()=>req(base+"marketplace",{offset:0,showSnoozed:false});
+  let p=await list();assert.equal(p.items[0].status,"reached");await req(base+"run",{confirmed:true});p=await list();assert.equal(p.lastCounts.reached,1);
+  await req(base+"marketplace-review",{key:p.items[0].key,digest:p.items[0].digest,minutes:60,confirmed:true});assert.equal((await list()).snoozed,1);
+  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});assert.equal((await list()).snoozed,1);
+  await req("/api/vehicle-price-watch/configure",{id:a.id,watch:null,confirmed:true});assert.equal((await list()).total,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

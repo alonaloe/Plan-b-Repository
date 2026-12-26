@@ -47,7 +47,7 @@ const durations=[60,1440,10080];
 const addDays=(date,days)=>new Date(Date.parse(date)+days*86400000).toISOString().slice(0,10);
 const validRecurrenceId=id=>typeof id==="string"&&/^[0-9a-f-]{36}$/.test(id);
 const validDigest=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
-export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
+export function createAutopilot({store,clock=Date.now,pressure=()=>[],priceReport=asOf=>({asOf,items:[]})}){
  let config={...defaults,...store.meta("autopilotConfig")};
  let rules=store.meta("autopilotRules");if(!validRules(rules))rules=defaultRules();
  if(typeof config.enabled!=="boolean"||!intervals.includes(config.intervalMinutes))config={...defaults};
@@ -129,9 +129,43 @@ export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
   // Changes affect current results immediately, without inventing a scheduled execution.
   return getRules();
  }
+ // Independent Marketplace alert stream: does not change old rule schemas or mobile scopes.
+ function marketplaceCurrent(at){
+  const report=priceReport(localDay(new Date(at)));
+  const counts={reached:0,above:0,stale:0,"no-data":0};
+  const all=[];
+  for(const item of report.items){
+   if(!Object.hasOwn(counts,item.status))continue;counts[item.status]++;
+   if(item.status==="above")continue;
+   const key="marketplace:"+item.id+":"+item.status,digest=createHash("sha256").update(JSON.stringify([key,item.title,item.currency,item.targetCents,item.last])).digest("hex");
+   all.push({key,digest,id:item.id,title:item.title,currency:item.currency,targetCents:item.targetCents,status:item.status,observedOn:item.last?.date??null,observedCents:item.last?.amountCents??null});
+  }
+  all.sort((a,b)=>({reached:0,stale:1,"no-data":2}[a.status]-{reached:0,stale:1,"no-data":2}[b.status])||a.id-b.id);
+  return {asOf:report.asOf,counts,all};
+ }
+ function marketplaceSnoozes(all,at){
+  const active=new Map(all.map(a=>[a.key,a.digest])),raw=store.meta("autopilotMarketplaceSnoozes");
+  return (Array.isArray(raw)?raw:[]).filter(r=>r&&active.get(r.key)===r.digest&&Number.isSafeInteger(r.until)&&r.until>at).slice(0,500);
+ }
+ function marketplace(b){
+  if(!b||Object.keys(b).sort().join(",")!=="offset,showSnoozed"||!Number.isSafeInteger(b.offset)||b.offset<0||b.offset>1000000||typeof b.showSnoozed!=="boolean")fail(400,"Página de metas inválida");
+  const at=clock(),{asOf,counts,all}=marketplaceCurrent(at),saved=new Map(marketplaceSnoozes(all,at).map(x=>[x.key,x.until]));
+  const visible=all.map(x=>({...x,snoozedUntil:saved.has(x.key)?new Date(saved.get(x.key)).toISOString():null})).filter(x=>b.showSnoozed||!x.snoozedUntil);
+  const last=history.find(r=>r.marketplaceCounts!==undefined);
+  return {asOf,counts,total:all.length,snoozed:saved.size,items:visible.slice(b.offset,b.offset+25),nextOffset:b.offset+25<visible.length?b.offset+25:null,lastAt:last?.at??null,lastCounts:last?.marketplaceCounts??null,enabled:config.enabled};
+ }
+ function marketplaceReview(b){
+  if(!b||Object.keys(b).sort().join(",")!=="confirmed,digest,key,minutes"||b.confirmed!==true||typeof b.key!=="string"||!validDigest(b.digest)||![0,...durations].includes(b.minutes))fail(400,"Confirme o alerta de preço");
+  const at=clock(),{all}=marketplaceCurrent(at),item=all.find(x=>x.key===b.key);
+  if(!item||item.digest!==b.digest)fail(409,"Meta ou observação mudou; atualize os alertas");
+  const saved=marketplaceSnoozes(all,at).filter(r=>r.key!==b.key);
+  if(b.minutes){if(saved.length>=500)fail(409,"Limite de alertas adiados");saved.push({key:b.key,digest:b.digest,until:at+b.minutes*60000});}
+  store.setMeta("autopilotMarketplaceSnoozes",saved);
+  return {key:b.key,snoozedUntil:b.minutes?new Date(at+b.minutes*60000).toISOString():null};
+ }
  function status(){return {enabled:config.enabled,intervalMinutes:config.intervalMinutes,nextAt:next===null?null:new Date(next).toISOString(),history:history.slice(0,30),lastError,deferred};}
  function run(trigger="manual"){
-  const at=clock(),report={at:new Date(at).toISOString(),trigger,counts:summarize(store.list,at,rules),rulesDigest:rulesDigest(rules)};
+  const at=clock(),report={at:new Date(at).toISOString(),trigger,counts:summarize(store.list,at,rules),rulesDigest:rulesDigest(rules),marketplaceCounts:marketplaceCurrent(at).counts};
   const updated=[report,...history].slice(0,30);
   store.setMeta("autopilotHistory",updated);history=updated;lastError=null;deferred=null;
   next=config.enabled?at+config.intervalMinutes*60000:null;
@@ -144,5 +178,5 @@ export function createAutopilot({store,clock=Date.now,pressure=()=>[]}){
   return status();
  }
  function tick(){if(next!==null&&clock()>=next){try{const reasons=pressure();if(reasons.length){deferred={at:new Date(clock()).toISOString(),reasons};next=clock()+60000;return;}recurrenceRun({confirmed:true});run("scheduled");}catch{lastError="Última verificação programada falhou.";next=clock()+config.intervalMinutes*60000;}}}
- return {status,run,configure,tick,alerts,review,getRules,configureRules,recurrenceList,recurrenceCreate,recurrenceChange,recurrenceRun};
+ return {status,run,configure,tick,alerts,review,marketplace,marketplaceReview,getRules,configureRules,recurrenceList,recurrenceCreate,recurrenceChange,recurrenceRun};
 }

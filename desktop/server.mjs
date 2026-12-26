@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.114";
+const VERSION = "2.1-desktop-alpha.115";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -45,6 +45,7 @@ const schema = {
   rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
   vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null,policyTermMonths:null,deductibleCents:null,coverage:"",priceObservations:[],priceWatch:null},
   geoPlaces: {name:"",category:"Outro",address:"",latitude:null,longitude:null,notes:"",cardId:null},
+  geoNetworks: {name:"",source:"graph",graph:null,digest:""},
   conversationArchives: { title:"", source:"", text:"", digest:"" },
   messages: { role:"user",content:"",actions:[],meta:{} },
   apps: { name:"",description:"",icon:"layout-grid",html:"",state:{},versions:[] },
@@ -396,10 +397,57 @@ function insuranceCompare(store,b){
   return {id,title:r.title,provider:r.provider,currency:r.currency,amountCents:r.amountCents,months,monthlyCents:Math.round(r.amountCents/months),annualCents:Math.round(r.amountCents*12/months),savedTermMonths:r.policyTermMonths??null,deductibleCents:r.deductibleCents??null,coverage:r.coverage??"",date:r.date,status:r.status,notes:r.notes};
  })};
 }
+// A conservative OSM XML subset, supplied locally by the owner; no network requests.
+// Only ordinary motor-road ways. Skip restrictions we cannot model instead of guessing.
+function osmRoadGraph(raw){
+ const doc=restrictedXML(raw),bad=()=>fail(400,"OSM XML 0.6 inválido ou fora dos limites");
+ if(doc.local!=="osm"||doc.uri!==""||doc.attrs.version!=="0.6")bad();
+ const ids=new Map(),ways=[],blocked=new Set(),blockedWays=new Set(),allWays=new Set();
+ const id=v=>typeof v==="string"&&/^-?[1-9][0-9]{0,17}$/.test(v);
+ const tags=n=>{const out=new Map();for(const t of n.children.filter(x=>x.local==="tag")){if(t.uri!==""||typeof t.attrs.k!=="string"||typeof t.attrs.v!=="string"||out.has(t.attrs.k))bad();out.set(t.attrs.k,t.attrs.v);}return out;};
+ const access=t=>!["access","vehicle","motor_vehicle","motorcar"].some(k=>t.has(k)&&!["yes","permissive","designated"].includes(t.get(k)))&&![...t.keys()].some(k=>k.includes(":conditional"));
+ const roads=new Set(["motorway","motorway_link","trunk","trunk_link","primary","primary_link","secondary","secondary_link","tertiary","tertiary_link","unclassified","residential","living_street","service"]);
+ for(const n of doc.children){
+  if(n.uri!=="")bad();
+  if(n.local==="node"){
+   const a=n.attrs,lat=Number(a.lat),lon=Number(a.lon);
+   if(!id(a.id)||ids.has(a.id)||typeof a.lat!=="string"||!a.lat.trim()||typeof a.lon!=="string"||!a.lon.trim()||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)bad();
+   ids.set(a.id,{id:"O"+a.id,lat,lon});const t=tags(n);
+   if(!access(t)||(t.has("barrier")&&t.get("barrier")!=="no"))blocked.add(a.id);
+  }else if(n.local==="way"){
+   if(!id(n.attrs.id)||allWays.has(n.attrs.id))bad();allWays.add(n.attrs.id);ways.push(n);
+  }else if(n.local==="relation"){
+   const t=tags(n);if(t.get("type")==="restriction"||[...t.keys()].some(k=>k==="restriction"||k.startsWith("restriction:"))){
+    // A restriction can depend on a previous way; the simple graph cannot express it.
+    // Exclude every participating way and via node, even for permitted-turn restrictions.
+    let found=false;for(const m of n.children.filter(x=>x.local==="member")){if(!id(m.attrs.ref))bad();if(m.attrs.type==="way"){blockedWays.add(m.attrs.ref);found=true;}else if(m.attrs.type==="node"){blocked.add(m.attrs.ref);found=true;}else bad();}if(!found)bad();
+   }
+  }
+ }
+ const nodes=new Map(),edges=[];
+ for(const w of ways){
+  const t=tags(w);if(blockedWays.has(w.attrs.id)||!roads.has(t.get("highway"))||!access(t)||t.has("construction")||t.has("proposed")||t.has("area")&&t.get("area")!=="no"||t.has("oneway:motor_vehicle")||t.has("oneway:motorcar"))continue;
+  const direction=t.get("oneway")??(t.get("junction")==="roundabout"||t.get("highway")==="motorway"||t.get("highway")==="motorway_link"?"yes":"no");
+  if(!["yes","true","1","no","false","0","-1"].includes(direction))continue;
+  const refs=w.children.filter(c=>c.local==="nd").map(c=>c.attrs.ref);
+  if(refs.length<2||refs.some(r=>!id(r)||!ids.has(r)))continue;
+  for(let i=1;i<refs.length;i++){
+   const a=refs[i-1],b=refs[i];if(a===b||blocked.has(a)||blocked.has(b))continue;
+   const from=ids.get(direction==="-1"?b:a),to=ids.get(direction==="-1"?a:b);
+   nodes.set(from.id,from);nodes.set(to.id,to);
+   if(nodes.size>1000||edges.length>=4000)fail(400,"OSM excede 1000 nós ou 4000 ligações; selecione região menor");
+   edges.push({from:from.id,to:to.id,oneWay:!["no","false","0"].includes(direction)});
+  }
+ }
+ if(nodes.size<2||!edges.length)fail(400,"Nenhum segmento OSM compatível; utilize um recorte rodoviário pequeno e completo");
+ return {nodes:[...nodes.values()],edges};
+}
+function networkSource(raw){if(typeof raw!=="string")fail(400,"Rede inválida");const v=raw.replace(/^\uFEFF/,"").trimStart();if(v.startsWith("<"))return "osm";try{return JSON.parse(v)?.type==="FeatureCollection"?"geojson":"graph";}catch{fail(400,"Rede JSON inválida");}}
+function networkDigest(source,graph){return createHash("sha256").update(JSON.stringify([source,graph])).digest("hex");}
 // Offline routing over a supplied graph, not a live road or traffic service.
 function geoNetwork(b){
  if(!plain(b)||!["end,raw,start","raw"].includes(Object.keys(b).sort().join(","))||typeof b.raw!=="string"||Buffer.byteLength(b.raw)>1024*1024)fail(400,"Rede JSON de até 1 MiB obrigatória");
- let graph;try{graph=JSON.parse(b.raw);}catch{fail(400,"Rede JSON inválida");}
+ let graph;const raw=b.raw.replace(/^\uFEFF/,"").trimStart();if(raw.startsWith("<"))graph=osmRoadGraph(raw);else try{graph=JSON.parse(raw);}catch{fail(400,"Rede JSON inválida");}
  if(plain(graph)&&graph.type==="FeatureCollection"){
   if(Object.hasOwn(graph,"crs")||!Array.isArray(graph.features)||!graph.features.length||graph.features.length>500)fail(400,"GeoJSON de rede WGS84 com até 500 linhas");
   const byCoordinate=new Map(),nodes=[],edges=[];
@@ -479,6 +527,13 @@ function createStore(dataDir) {
   const meta = key => { const r=db.prepare("SELECT value FROM meta WHERE key=?").get(key);return r?JSON.parse(r.value):undefined; };
   const setMeta = (key,value) => db.prepare("INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key,JSON.stringify(value));
   function validate(kind,row) {
+    if(kind==="geoNetworks"){
+      if(typeof row.name!=="string"||!row.name.trim()||row.name.length>120||!["graph","geojson","osm"].includes(row.source)||!plain(row.graph)||Buffer.byteLength(JSON.stringify(row.graph))>400*1024)fail(400,"Rede salva inválida");
+      const graph=geoNetwork({raw:JSON.stringify(row.graph)});
+      if(row.digest!==networkDigest(row.source,graph))fail(400,"Integridade da rede inválida");
+      const existing=list("geoNetworks");if(existing.some(r=>r.id!==row.id&&r.digest===row.digest))fail(409,"Rede já salva");
+      if(!row.id&&existing.length>=6)fail(409,"Limite de seis redes; remova uma antes de salvar");
+    }
     if(kind==="financeMovements"){
       if(!Number.isSafeInteger(row.accountId)||row.accountId<1||typeof row.key!=="string"||!(/^[a-f0-9]{64}$/).test(row.key)||!validDay(row.date)||typeof row.description!=="string"||!row.description.trim()||row.description.length>500||!Number.isSafeInteger(row.amountCents)||Math.abs(row.amountCents)>100000000000||row.amountCents===0)fail(400,"Lançamento de extrato inválido");
       requireRecord("financeAccounts",row.accountId);
@@ -648,7 +703,7 @@ function createStore(dataDir) {
     return transaction(()=>{
       const transferRefs=new Map();
       const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map(),financeAccounts:new Map(),conversationArchives:new Map()};
-      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords","financeAccounts","rateObservations","financeMovements"]){
+      for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","geoNetworks","vehicleRecords","financeAccounts","rateObservations","financeMovements"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
         for(const row of kind==="vehicleRecords"?[...records].sort((a,b)=>Number(b?.kind==="veiculo")-Number(a?.kind==="veiculo")):records){
           if(!plain(row)||!Number.isSafeInteger(row.id))fail(400,"Registro de backup inválido");
@@ -656,6 +711,7 @@ function createStore(dataDir) {
           if(kind==="messages"&&plain(copy.meta)){const {undoToken,undoDone,...meta}=copy.meta;copy.meta=meta;}
           for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"],["vehicleId","vehicleRecords"],["geoId","geoPlaces"],["transactionId","transactions"],["accountId","financeAccounts"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(["cardId","vehicleId","geoId","transactionId"].includes(field))copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
           if(kind==="financeMovements"&&copy.transferRef!=null){if(typeof copy.transferRef!=="string"||!(/^[a-f0-9-]{36}$/).test(copy.transferRef))fail(400,"Transferência inválida no backup");if(!transferRefs.has(copy.transferRef))transferRefs.set(copy.transferRef,randomUUID());copy.transferRef=transferRefs.get(copy.transferRef);}
+          if(kind==="geoNetworks"){const existing=list("geoNetworks").find(r=>r.digest===copy.digest);if(existing){if(copy.source!==existing.source||JSON.stringify(copy.graph)!==JSON.stringify(existing.graph)||typeof copy.name!=="string"||!copy.name.trim()||copy.name.length>120)fail(400,"Rede de backup inconsistente");continue;}}
           let r=kind==="spaces"?list("spaces").find(s=>s.name.toLowerCase()===String(copy.name).toLowerCase()):null;
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
         }
@@ -855,7 +911,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       return acceptanceStatus();
     });
   }
-  const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure});
+  const autopilot=createAutopilot({store:s,pressure:()=>health.status().pressure,priceReport:asOf=>priceWatchReport(s,asOf)});
   const voice=createVoiceJobs({store:s,engine:localVoice,pressure:()=>health.status().pressure,localBusy:()=>aiRunning});
   const organizer=createCaptureOrganizer(s,voice);
   const captureHub=createCaptureHub(s);
@@ -1467,6 +1523,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         const b=await jsonBody(req);
         if(parts[2]==="configure")return json(res,autopilot.configure(b));
         if(parts[2]==="alerts")return json(res,autopilot.alerts(b));
+        if(parts[2]==="marketplace")return json(res,autopilot.marketplace(b));
+        if(parts[2]==="marketplace-review")return json(res,autopilot.marketplaceReview(b));
         if(parts[2]==="rules")return json(res,autopilot.configureRules(b));
         if(parts[2]==="review")return json(res,autopilot.review(b));
         if(parts[2]==="run"&&plain(b)&&b.confirmed===true&&Object.keys(b).length===1)return json(res,autopilot.run());
@@ -1508,6 +1566,18 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           return json(res,{imported},201);
         }
         fail(400,"Operação de anúncios inválida");
+      }
+      if(kind==="geo-network-saved"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação local inválida");
+        const b=await jsonBody(req);if(!plain(b))fail(400,"Objeto esperado");
+        if(parts[2]==="list"&&Object.keys(b).length===0)return json(res,s.list("geoNetworks").map(({id,name,source,graph,updatedAt})=>({id,name,source,nodes:graph.nodes.length,edges:graph.edges.length,updatedAt})));
+        if(parts[2]==="load"&&Object.keys(b).join(",")==="id"&&Number.isSafeInteger(b.id)&&b.id>0)return json(res,s.requireRecord("geoNetworks",b.id));
+        if(parts[2]==="save"&&Object.keys(b).sort().join(",")==="confirmed,name,raw"&&b.confirmed===true&&typeof b.name==="string"){
+          const graph=geoNetwork({raw:b.raw}),source=networkSource(b.raw),name=b.name.trim();
+          return json(res,s.transaction(()=>s.add("geoNetworks",{name,source,graph,digest:networkDigest(source,graph)})),201);
+        }
+        if(parts[2]==="remove"&&Object.keys(b).sort().join(",")==="confirmed,id"&&b.confirmed===true&&Number.isSafeInteger(b.id)&&b.id>0){s.transaction(()=>s.remove("geoNetworks",b.id));return json(res,{ok:true});}
+        fail(400,"Operação de rede salva inválida");
       }
       if(kind==="geo-network"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação local inválida");
@@ -2072,6 +2142,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
       }
       if(kind==="chat"||kind==="nucleo-run"||kind==="feedback")fail(501,"Recurso de IA na nuvem indisponível no modo local");
       if(kind==="financeMovements")fail(405,"Use a importação e conciliação de extratos");
+      if(kind==="geoNetworks")fail(405,"Use redes geográficas salvas");
       if(!Object.hasOwn(schema,kind))fail(404,"Operação local não implementada");
       if(kind==="panels"&&tail==="rows"){s.requireRecord("panels",id);if(method==="GET")return json(res,s.list("rows").filter(r=>r.panelId===id));if(method==="POST")return json(res,s.add("rows",{...await jsonBody(req),panelId:id}),201);}
       if(kind==="apps"&&id&&tail==="state"&&method==="PUT"){s.save("apps",id,{state:await jsonBody(req)});return json(res,{ok:true});}

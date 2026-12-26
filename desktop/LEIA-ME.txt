@@ -430,3 +430,5 @@ Mamon: sugestões baseadas em exemplos confirmados de mesma conta,
 descrição normalizada e direção; conflito não sugere, não grava sozinho.
 
 ALPHA 113 — na Geografia, use uma rede JSON própria ou o exemplo fictício. Marketplace permite registrar e comparar observações de preço por moeda. Em Extratos, revise e confirme somente transferências que reconhecer; para alterar a categoria, desvincule primeiro. Todos os dados permanecem locais. Não são dados automáticos de ruas, preços de mercado ou banco.
+
+ALPHA 114 — Geografia aceita também GeoJSON LineString WGS84 com properties.oneWay booleano em cada linha e mostra esquema local da rede. Marketplace registra observações por URL exata em lote e monitora metas com preços cadastrados: observações superiores a sete dias são antigas. Mamon aceita OFX 2.x XML UTF-8 de extrato bancário de ativo na moeda selecionada (não OFX 1.x SGML). Confira a conta escolhida e a revisão. Nenhuma consulta a lojas, bancos ou mapas externos.

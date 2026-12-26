@@ -2983,3 +2983,78 @@ test("Mamon transferência: exclusividade, moeda, revisão obsoleta, vínculo pe
   const balances=await req("/api/financeAccounts");assert.ok(balances.every(r=>r.balanceCents===0));
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Rede GeoJSON: prévia, vértices compartilhados, sentido e cruzamento sem conexão",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-network-json-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(b,status=200)=>{const r=await fetch(run.url+"/api/geo-network",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const line=(coordinates,oneWay=false)=>({type:"Feature",properties:{oneWay},geometry:{type:"LineString",coordinates}});
+  const features=[line([[0,0],[1,0],[2,0]],true),line([[2,0],[2,1]]),line([[.5,-1],[.5,1]])],raw=JSON.stringify({type:"FeatureCollection",features});
+  const g=await req({raw});assert.equal(g.nodes.length,6);assert.equal(g.edges.length,4);assert.equal(g.edges[0].oneWay,true);
+  const route=await req({raw,start:"N1",end:"N4"});assert.deepEqual(route.path.map(x=>x.id),["N1","N2","N3","N4"]);
+  assert.equal((await req({raw,start:"N4",end:"N1"})).reachable,false);
+  assert.equal((await req({raw,start:"N5",end:"N2"})).reachable,false);
+  const bad=structuredClone(features);delete bad[0].properties.oneWay;await req({raw:JSON.stringify({type:"FeatureCollection",features:bad})},400);
+  await req({raw:JSON.stringify({type:"FeatureCollection",features:[line([[0,0],[181,0]])]})},400);
+  await req({raw:JSON.stringify({type:"FeatureCollection",crs:{},features})},400);
+  const anti=JSON.stringify({type:"FeatureCollection",features:[line([[179,0],[180,0]]),line([[-180,0],[-179,0]])]});assert.equal((await req({raw:anti})).nodes.length,3);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Atualização de preços em lote: URLs exatas, ambiguidade, seleção, conflito e revisão",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-price-batch-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const add=(title,url)=>req("/api/vehicleRecords",{kind:"anuncio",title,url,amountCents:1200000},201);
+  const first=await add("A","https://example.invalid/a"),second=await add("B","https://example.invalid/b");await add("C","https://example.invalid/b");
+  const base="/api/vehicle-price-batch/",obs={url:first.url,date:"2026-03-01",currency:"USD",price:"11000.00",source:"Exemplo"},raw=JSON.stringify([obs,{...obs,url:second.url},{...obs,url:"https://example.invalid/unknown"},{...obs,url:"http://example.invalid/a"},{...obs,url:first.url+"#fragment",date:"2026-03-02"},{...obs,date:"2026-03-03"},{...obs,date:"2026-03-03"}]);
+  const p=await req(base+"preview",{raw});assert.deepEqual(p.items.map(x=>x.status),["new","ambiguous","not-found","invalid","new","duplicate-file","duplicate-file"]);
+  await req(base+"import",{raw,digest:p.digest,selected:[0,1],confirmed:true},400);
+  assert.equal((await req("/api/vehicle-price-history/list",{id:first.id})).items.length,0);
+  await req(base+"import",{raw,digest:p.digest,selected:[0,4],confirmed:true},201);
+  await req(base+"import",{raw,digest:p.digest,selected:[0],confirmed:true},409);
+  const after=await req(base+"preview",{raw});assert.equal(after.items[0].status,"existing");assert.equal(after.items[4].status,"existing");
+  const conflict=await req(base+"preview",{raw:JSON.stringify([{...obs,price:"9999.00"}])});assert.equal(conflict.items[0].status,"conflict");
+  const r=await req("/api/vehicleRecords/"+first.id);assert.equal(r.amountCents,1200000);assert.equal(r.priceObservations.length,2);assert.equal((await req("/api/vehicle-price-history/list",{id:second.id})).items.length,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("OFX 2 XML: extrato bancário local, moeda, duplicatas, recusa de correções e XML externo",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-ofx-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/financeAccounts",{name:"Fictícia",currency:"USD",kind:"ativo",balanceCents:0,asOf:"2026-03-31"},201),b=await req("/api/financeAccounts",{name:"Outra",currency:"BRL",kind:"ativo",balanceCents:0,asOf:"2026-03-31"},201);
+  const raw='<?xml version="1.0" encoding="UTF-8"?>\n<?OFX OFXHEADER="200" VERSION="203" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>\n<OFX><BANKMSGSRSV1><STMTTRNRS><STATUS><CODE>0</CODE></STATUS><STMTRS><CURDEF>USD</CURDEF><BANKACCTFROM><ACCTID>FICTICIO-1234</ACCTID></BANKACCTFROM><BANKTRANLIST><STMTTRN><DTPOSTED>20260301120000.000[-5:EST]</DTPOSTED><TRNAMT>-10.25</TRNAMT><FITID>ref1</FITID><NAME>A &amp; B</NAME></STMTTRN><STMTTRN><DTPOSTED>20260302</DTPOSTED><TRNAMT>20.00</TRNAMT><FITID>ref2</FITID><MEMO>Teste</MEMO></STMTTRN></BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>';
+  const base="/api/mamon-statement/",p=await req(base+"ofx-preview",{accountId:a.id,raw});assert.equal(p.count,2);assert.equal(p.added,2);assert.equal(p.totalCents,975);assert.equal(p.preview[0].description,"A & B");assert.equal(p.preview[0].date,"2026-03-01");
+  await req(base+"ofx-preview",{accountId:b.id,raw},400);await req(base+"ofx-preview",{accountId:a.id,raw:raw.replace("<FITID>ref1</FITID>","<FITID>ref1</FITID><CORRECTFITID>old</CORRECTFITID>")},400);
+  await req(base+"ofx-preview",{accountId:a.id,raw:raw.replace("A &amp; B","&external;")},400);await req(base+"ofx-preview",{accountId:a.id,raw:'<!DOCTYPE OFX SYSTEM "https://example.invalid/a">'+raw},400);
+  await req(base+"ofx-preview",{accountId:a.id,raw:raw.replace("20260302","20260230")},400);
+  await req(base+"ofx-import",{accountId:a.id,raw,digest:p.digest,confirmed:false},400);
+  await req(base+"ofx-import",{accountId:a.id,raw,digest:p.digest,confirmed:true},201);
+  const repeat=await req(base+"ofx-preview",{accountId:a.id,raw});assert.equal(repeat.duplicates,2);assert.equal(repeat.added,0);
+  const conflict=await req(base+"ofx-preview",{accountId:a.id,raw:raw.replace("-10.25","-11.25")});assert.equal(conflict.conflicts,1);
+  await req(base+"ofx-import",{accountId:a.id,raw:raw.replace("-10.25","-11.25"),digest:conflict.digest,confirmed:true},409);
+  const backup=await req("/api/export");assert.equal(backup.financeMovements.length,2);assert.ok(!JSON.stringify(backup).includes("FICTICIO-1234"));assert.equal(backup.financeAccounts[0].balanceCents,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Metas locais de preço: moeda, data de referência, observação antiga, backup e remoção",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-price-watch-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/vehicleRecords",{kind:"anuncio",title:"Fictício",amountCents:1500000},201),base="/api/vehicle-price-watch/",watch={currency:"USD",targetCents:1000000};
+  await req(base+"configure",{id:a.id,watch,confirmed:false},400);await req(base+"configure",{id:a.id,watch:{...watch,targetCents:0},confirmed:true},400);
+  await req(base+"configure",{id:a.id,watch,confirmed:true});const report=async asOf=>(await req(base+"report",{asOf})).items.find(x=>x.id===a.id);
+  assert.equal((await report("2026-03-05")).status,"no-data");
+  async function observe(date,amountCents,currency){await req("/api/vehicle-price-history/record",{id:a.id,confirmed:true,observation:{date,amountCents,currency,source:"Fictício"}},201);}
+  await observe("2026-03-01",1100000,"USD");await observe("2026-03-03",10000,"BRL");await observe("2026-03-04",900000,"USD");await observe("2026-04-01",100000,"USD");
+  assert.equal((await report("2026-03-02")).status,"above");assert.equal((await report("2026-03-05")).status,"reached");assert.equal((await report("2026-03-20")).status,"stale");assert.equal((await report("2026-03-05")).last.date,"2026-03-04");
+  await req("/api/vehicleRecords/"+a.id,{title:"Editado",priceWatch:null},200,"PATCH");assert.equal((await report("2026-03-05")).targetCents,1000000);
+  const backup=await req("/api/export");await req("/api/import",backup);assert.equal((await req(base+"report",{asOf:"2026-03-05"})).items.length,2);
+  await req(base+"configure",{id:a.id,watch:null,confirmed:true});assert.equal(await report("2026-03-05"),undefined);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

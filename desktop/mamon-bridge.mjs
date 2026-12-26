@@ -69,6 +69,45 @@ export function statementHistory(account,rows,input,exporting=false){
  if(input.page>pageCount)fail(400,"Página inexistente; consulte novamente a primeira página");
  return {...summary,page:input.page,pageCount,pageSize,rows:selected.slice((input.page-1)*pageSize,input.page*pageSize).map(visible)};
 }
+// Categories are a separate annotation on imported movements. Suggestions never write.
+export const statementCategories=["Alimentação","Transporte","Moradia","Saúde","Educação","Serviços","Compras","Lazer","Taxas","Renda","Transferências","Outros"];
+const categoryRules=[
+ ["Transferências","both",/\b(?:transferencia|transfer|pix|zelle|venmo|ted)\b/],
+ ["Renda","credit",/\b(?:salario|payroll|wages|salario mensal|pagamento salarial)\b/],
+ ["Alimentação","debit",/\b(?:supermercado|grocery|groceries|restaurant|restaurante|cafe|coffee|padaria|bakery)\b/],
+ ["Transporte","debit",/\b(?:gasolina|fuel|gas station|posto|parking|estacionamento|pedagio|toll|uber|lyft)\b/],
+ ["Moradia","debit",/\b(?:aluguel|rent|mortgage|hipoteca|condominio)\b/],
+ ["Saúde","debit",/\b(?:farmacia|pharmacy|hospital|clinica|clinic|dentista|dentist)\b/],
+ ["Educação","debit",/\b(?:curso|tuition|escola|school|college|universidade)\b/],
+ ["Serviços","debit",/\b(?:internet|electricity|energia|utility|telefone|phone bill|water bill)\b/],
+ ["Compras","debit",/\b(?:loja|store|shopping|retail)\b/],
+ ["Lazer","debit",/\b(?:cinema|theater|theatre|concert|show musical|streaming)\b/],
+ ["Taxas","debit",/\b(?:tarifa|bank fee|service fee|taxa bancaria)\b/]
+];
+export function suggestStatementCategory(row){
+ const text=row.description.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const hits=categoryRules.filter(([,direction,re])=>(direction==="both"||(direction==="credit"?row.amountCents>0:row.amountCents<0))&&re.test(text)).map(([category])=>category);
+ return {suggestion:hits.length===1?hits[0]:null,reason:hits.length===1?"Palavra-chave local":hits.length>1?"Descrição ambígua":"Sem correspondência"};
+}
+export function statementClassification(account,rows,input){
+ if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="accountId,from,page,to"||input.accountId!==account.id||!validDay(input.from)||!validDay(input.to)||input.from>input.to||!Number.isSafeInteger(input.page)||input.page<1||input.page>1000000)fail(400,"Período ou página inválida");
+ const add=(a,b)=>{const n=a+b;if(!Number.isSafeInteger(n))fail(409,"Total excede precisão segura");return n;};
+ const selected=[],groups=new Map();
+ for(const r of rows){
+  if(r.accountId!==account.id)continue;
+  if(!validDay(r.date)||typeof r.description!=="string"||!validCents(r.amountCents)||r.amountCents===0||!Number.isSafeInteger(r.id)||r.category!=null&&!statementCategories.includes(r.category))fail(409,"Lançamento inválido");
+  if(r.date<input.from||r.date>input.to)continue;
+  const category=r.category??null,k=category??"",g=groups.get(k)??{category,count:0,credits:0,debits:0};
+  g.count++;if(r.amountCents>0)g.credits=add(g.credits,r.amountCents);else g.debits=add(g.debits,-r.amountCents);groups.set(k,g);
+  selected.push({id:r.id,date:r.date,description:r.description,amountCents:r.amountCents,category});
+ }
+ selected.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+ const pageSize=50,pageCount=Math.max(1,Math.ceil(selected.length/pageSize));
+ if(input.page>pageCount)fail(400,"Página inexistente");
+ const items=selected.slice((input.page-1)*pageSize,input.page*pageSize).map(r=>({...r,...suggestStatementCategory(r)}));
+ const digest=hash(JSON.stringify([account.id,account.currency,input.from,input.to,input.page,selected]));
+ return {currency:account.currency,count:selected.length,page:input.page,pageCount,items,digest,categories:statementCategories,summary:[...groups.values()].sort((a,b)=>(a.category??"").localeCompare(b.category??""))};
+}
 export function reconcile(rows,from,to,openingCents,closingCents){
  if(!validDay(from)||!validDay(to)||from>to||!validCents(openingCents)||!validCents(closingCents))fail(400,"Período ou saldos inválidos");
  const selected=rows.filter(r=>r.date>=from&&r.date<=to);

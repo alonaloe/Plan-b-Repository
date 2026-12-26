@@ -403,3 +403,11 @@ período e direção, com paginação e totais em centavos. Exportação JSON
 mediante confirmação, sem IDs internos e vinculada ao resultado consultado.
 O arquivo é de auditoria, não de reimportação; contém dados privados.
 Nenhuma integração ou transferência financeira nova.
+
+ALPHA 110 — CATEGORIAS DE MOVIMENTOS FINANCEIROS
+Mamon > Extratos > Classificar movimentos: sugestões locais por palavras-chave
+em português e inglês, revisão individual ou preenchimento da página, com
+confirmação explícita, correção e remoção de categorias. Totais por categoria
+confirmada, conta e moeda. Nenhum saldo, valor ou descrição original alterado.
+Sugestões ambíguas ficam sem categoria; nenhuma IA externa é consultada.
+Categorias são preservadas em novos backups do Plan-B, não no JSON de auditoria.

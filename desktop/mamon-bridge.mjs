@@ -34,6 +34,41 @@ export function statementPreview(accountId,parsed,existing){
  const totalCents=parsed.reduce((n,r)=>n+r.amountCents,0);
  return {digest:hash(JSON.stringify([accountId,parsed])),count:parsed.length,added:fresh.length,duplicates,conflicts,totalCents,preview:parsed.slice(0,50),fresh};
 }
+// Local history: exact cent totals, bounded pages and an exportable snapshot.
+export function statementHistory(account,rows,input,exporting=false){
+ const keys=exporting?"accountId,confirmed,digest,direction,from,query,to":"accountId,direction,from,page,query,to";
+ if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!==keys||
+ input.accountId!==account.id||!["all","credit","debit"].includes(input.direction)||
+ typeof input.query!=="string"||input.query.length>200||
+ !validDay(input.from)||!validDay(input.to)||input.from>input.to||
+ (!exporting&&(!Number.isSafeInteger(input.page)||input.page<1||input.page>1000000))||
+ (exporting&&(input.confirmed!==true||typeof input.digest!=="string"||!(/^[a-f0-9]{64}$/).test(input.digest))))fail(400,"Filtros ou confirmação inválidos");
+ const norm=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim();
+ const query=norm(input.query),selected=[];let credits=0,debits=0;
+ const add=(a,b)=>{const result=a+b;if(!Number.isSafeInteger(result))fail(409,"Total excede precisão segura");return result;};
+ for(const r of rows){
+  if(r.accountId!==account.id)continue;
+  if(!validDay(r.date)||typeof r.description!=="string"||!validCents(r.amountCents)||r.amountCents===0||!Number.isSafeInteger(r.id))fail(409,"Extrato cadastrado inválido");
+  if(r.date<input.from||r.date>input.to||!norm(r.description).includes(query)||(input.direction==="credit"&&r.amountCents<0)||(input.direction==="debit"&&r.amountCents>0))continue;
+  selected.push(r);
+  if(r.amountCents>0)credits=add(credits,r.amountCents);else debits=add(debits,-r.amountCents);
+ }
+ selected.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+ const filter={from:input.from,to:input.to,query:input.query,direction:input.direction};
+ const visible=r=>({date:r.date,description:r.description,amountCents:r.amountCents});
+ const digest=hash(JSON.stringify([account.id,account.currency,filter,selected.map(r=>[r.id,r.date,r.description,r.amountCents])]));
+ const summary={currency:account.currency,...filter,count:selected.length,credits,debits,net:credits-debits,digest,exportable:selected.length<=5000};
+ if(exporting){
+  if(digest!==input.digest)fail(409,"Histórico alterado; consulte novamente");
+  if(!summary.exportable)fail(400,"Exportação de até 5 mil movimentos; reduza o período");
+  const result={format:"plan-b-statement-history-v1",currency:account.currency,...filter,count:summary.count,credits,debits,net:summary.net,rows:selected.map(visible)};
+  if(Buffer.byteLength(JSON.stringify(result))>4*1024*1024)fail(400,"Exportação maior que 4 MiB; reduza o período");
+  return result;
+ }
+ const pageSize=50,pageCount=Math.max(1,Math.ceil(selected.length/pageSize));
+ if(input.page>pageCount)fail(400,"Página inexistente; consulte novamente a primeira página");
+ return {...summary,page:input.page,pageCount,pageSize,rows:selected.slice((input.page-1)*pageSize,input.page*pageSize).map(visible)};
+}
 export function reconcile(rows,from,to,openingCents,closingCents){
  if(!validDay(from)||!validDay(to)||from>to||!validCents(openingCents)||!validCents(closingCents))fail(400,"Período ou saldos inválidos");
  const selected=rows.filter(r=>r.date>=from&&r.date<=to);

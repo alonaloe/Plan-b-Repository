@@ -114,9 +114,9 @@ export default function Geografia(){
    {tab==="map"?<>
     <LocalGeoPlanning places={places} onSelect={select}/>
     <div className="panel" style={{padding:14,display:"grid",gap:8}}>
-     <strong>Transferir locais · GeoJSON</strong>
-     <p className="muted small">Importe pontos WGS84 (longitude, latitude) de um arquivo. A prévia é local e não altera o mapa. Exporte os locais com coordenadas do filtro atual; os vínculos internos não são exportados.</p>
-     <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}><label className="small">Arquivo GeoJSON <input className="input" type="file" accept=".geojson,.json,application/geo+json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void task(()=>loadTransfer(f));}}/></label><button className="btn" disabled={busy} onClick={exportTransfer}>Exportar locais filtrados</button></div>
+     <strong>Transferir locais · GeoJSON, GPX e KML</strong>
+     <p className="muted small">Importe pontos GeoJSON WGS84, waypoints/pontos de roteiro GPX ou placemarks Point KML. Trilhas, polígonos e links externos não são importados. A prévia é local e não altera o mapa. Exporte os locais com coordenadas do filtro atual; os vínculos internos não são exportados.</p>
+     <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}><label className="small">Arquivo de locais <input className="input" type="file" accept=".geojson,.json,.gpx,.kml,application/geo+json,application/json,application/gpx+xml,application/vnd.google-earth.kml+xml" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void task(()=>loadTransfer(f));}}/></label><button className="btn" disabled={busy} onClick={exportTransfer}>Exportar locais filtrados</button></div>
      {transfer&&<>
       <p className="small muted">{transfer.total} elementos · {transfer.skipped} ignorados (inválidos ou não são pontos) · {transfer.items.filter(x=>x.status!=="new").length} duplicados/existentes · {transferSelected.length} selecionados.</p>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="chip" disabled={busy} onClick={()=>setTransferSelected(transfer.items.filter(x=>x.status==="new").map(x=>x.index))}>Selecionar novos</button><button className="chip" disabled={busy} onClick={()=>setTransferSelected([])}>Limpar seleção</button></div>

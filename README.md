@@ -55,3 +55,6 @@ Mamon: categorias dos movimentos por regras locais de palavras-chave, revisão e
 
 ### Desktop Alpha 111 (branch de desenvolvimento)
 Três módulos locais: raio e roteiro GPX em Geografia, custos registrados/vencimentos e seguros por duração em Veículos, comparação mensal categorizada em Mamon. Sem novas conexões externas.
+
+### Desktop Alpha 112 (branch de desenvolvimento)
+Portabilidade de pontos GPX/KML, duração/franquia/cobertura nos seguros e sugestões Mamon aprendidas de exemplos confirmados da mesma conta. Sem novas chamadas externas.

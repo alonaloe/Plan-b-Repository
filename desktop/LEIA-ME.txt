@@ -420,3 +420,11 @@ financeiros repetidos, comparação de seguros por duração declarada.
 Mamon: relatório de até 24 meses por conta, categorias confirmadas,
 transferências separadas, meses sem registros explicitados.
 Nenhuma conexão nova com Google, bancos ou seguradoras; sem rotas por ruas.
+
+ALPHA 112 — PORTABILIDADE DE LOCAIS, APÓLICES E MEMÓRIA FINANCEIRA
+Geografia: GPX 1.0/1.1 waypoints e pontos de roteiro; KML 2.2 placemarks Point.
+Prévia local, sem DTD/entidades externas ou acesso a links; altitude, tracks,
+polígonos e demais elementos não são importados. Veículos: duração,
+franquia e cobertura de seguros registradas pelo proprietário.
+Mamon: sugestões baseadas em exemplos confirmados de mesma conta,
+descrição normalizada e direção; conflito não sugere, não grava sozinho.

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.111";
+const VERSION = "2.1-desktop-alpha.112";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -43,7 +43,7 @@ const schema = {
   financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0,category:null},
   financeAccounts: {name:"",provider:"",kind:"ativo",currency:"USD",balanceCents:0,asOf:"",notes:""},
   rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
-  vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null},
+  vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null,policyTermMonths:null,deductibleCents:null,coverage:""},
   geoPlaces: {name:"",category:"Outro",address:"",latitude:null,longitude:null,notes:"",cardId:null},
   conversationArchives: { title:"", source:"", text:"", digest:"" },
   messages: { role:"user",content:"",actions:[],meta:{} },
@@ -241,9 +241,47 @@ function geoNearby(store,b){
 // GeoJSON point transfer is local only. No URLs, external CRS, or executable properties.
 const geoCategories=["Casa","Trabalho","Saúde","Serviços","Comércio","Veículos","Espiritualidade","Viagem","Outro"];
 function geoImportKey(p){return JSON.stringify([p.name.trim().normalize("NFC").toLocaleLowerCase("pt-BR"),Math.round(p.latitude*1e6),Math.round(p.longitude*1e6)]);}
+// Restricted, non-resolving waypoint XML reader. Never evaluates markup or network links.
+function waypointXML(raw){
+ const invalid=()=>fail(400,"XML inválido ou não suportado (GPX/KML sem DTD ou entidades externas)");
+ const source=raw.replace(/^\uFEFF/,"");if(/<!DOCTYPE|<!ENTITY/i.test(source))invalid();
+ const xmlChar=n=>n===9||n===10||n===13||n>=32&&n<=0xd7ff||n>=0xe000&&n<=0xfffd||n>=0x10000&&n<=0x10ffff;
+ const decode=t=>{let out="",i=0;while(i<t.length){const a=t.indexOf("&",i);if(a<0){out+=t.slice(i);break;}out+=t.slice(i,a);const e=t.indexOf(";",a+1);if(e<0||e-a>20)invalid();const entity=t.slice(a+1,e),base={amp:"&",lt:"<",gt:">",quot:'"',apos:"'"};if(Object.hasOwn(base,entity))out+=base[entity];else if(/^#(?:[0-9]+|x[0-9a-fA-F]+)$/.test(entity)){const n=entity[1]==="x"?Number.parseInt(entity.slice(2),16):Number(entity.slice(1));if(!xmlChar(n))invalid();out+=String.fromCodePoint(n);}else invalid();i=e+1;}return out;};
+ const stack=[],root=[];let i=0,nodes=0;
+ const pushText=t=>{if(stack.length)stack.at(-1).text+=t;else if(t.trim())invalid();};
+ const name=/[A-Za-z_][A-Za-z0-9_.-]*(?::[A-Za-z_][A-Za-z0-9_.-]*)?/y;
+ const ws=()=>{while(/[\t\r\n ]/.test(source[i]??"")&&i<source.length)i++;};
+ function readName(){name.lastIndex=i;const m=name.exec(source);if(!m)invalid();i=name.lastIndex;return m[0];}
+ while(i<source.length){
+  if(source[i]!=="<"){const j=source.indexOf("<",i),end=j<0?source.length:j;pushText(decode(source.slice(i,end)));i=end;continue;}
+  if(source.startsWith("<!--",i)){const j=source.indexOf("-->",i+4);if(j<0||source.slice(i+4,j).includes("--"))invalid();i=j+3;continue;}
+  if(source.startsWith("<![CDATA[",i)){const j=source.indexOf("]]>",i+9);if(j<0||!stack.length)invalid();pushText(source.slice(i+9,j));i=j+3;continue;}
+  if(source.startsWith("<?xml ",i)&&!root.length&&!stack.length&&source.slice(0,i).trim()===""){const j=source.indexOf("?>",i+6);if(j<0||!/^(?:\s+version\s*=\s*["']1\.[01]["'])(?:\s+encoding\s*=\s*["']UTF-8["'])?(?:\s+standalone\s*=\s*["'](?:yes|no)["'])?\s*$/i.test(source.slice(i+5,j)))invalid();i=j+2;continue;}
+  if(source.startsWith("</",i)){i+=2;const q=readName();ws();if(source[i++]!==">"||stack.pop()?.q!==q)invalid();continue;}
+  if(source.startsWith("<!",i)||source.startsWith("<?",i))invalid();
+  i++;const q=readName(),attrs=Object.create(null),ns=new Map(stack.at(-1)?.ns??[["xml","http://www.w3.org/XML/1998/namespace"]]);let self=false;
+  for(;;){const before=i;ws();if(source.startsWith("/>",i)){self=true;i+=2;break;}if(source[i]===">"){i++;break;}if(i===before)invalid();const k=readName();ws();if(source[i++]!=="="||Object.hasOwn(attrs,k))invalid();ws();const quote=source[i++];if(quote!=='"'&&quote!=="'")invalid();const j=source.indexOf(quote,i);if(j<0||source.slice(i,j).includes("<"))invalid();const v=decode(source.slice(i,j));i=j+1;attrs[k]=v;if(k==="xmlns")ns.set("",v);else if(k.startsWith("xmlns:"))ns.set(k.slice(6),v);}
+  if(++nodes>12000||stack.length>=64)invalid();
+  const parts=q.split(":"),prefix=parts.length===2?parts[0]:"",local=parts.at(-1);if(prefix&&!ns.has(prefix))invalid();const node={q,local,uri:ns.get(prefix)??"",ns,attrs,children:[],text:""};
+  (stack.at(-1)?.children??root).push(node);if(root.length>1)invalid();if(!self)stack.push(node);
+ }
+ if(stack.length||root.length!==1)invalid();const doc=root[0],features=[];
+ const children=(node,n)=>node.children.filter(c=>c.uri===doc.uri&&c.local===n),one=(node,n)=>{const c=children(node,n);return c.length===1?c[0]:null;};
+ const leaf=node=>node&&!node.children.length?node.text.trim():null;
+ const num=t=>typeof t==="string"&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)?Number(t):NaN;
+ const point=(name,lat,lon,notes="")=>{if(features.length>=500)fail(400,"Máximo de 500 pontos GPX/KML");features.push({type:"Feature",geometry:{type:"Point",coordinates:[lon,lat]},properties:{name:name||("Ponto "+lat+", "+lon),notes:notes??""}});};
+ if(doc.local==="gpx"&&["http://www.topografix.com/GPX/1/0","http://www.topografix.com/GPX/1/1"].includes(doc.uri)){
+  const add=n=>point(leaf(one(n,"name")),num(n.attrs.lat),num(n.attrs.lon),leaf(one(n,"desc")));
+  for(const n of children(doc,"wpt"))add(n);for(const route of children(doc,"rte"))for(const n of children(route,"rtept"))add(n);
+ }else if(doc.local==="kml"&&doc.uri==="http://www.opengis.net/kml/2.2"){
+  const visit=n=>{for(const c of n.children){if(c.uri!==doc.uri)continue;if(["Document","Folder"].includes(c.local))visit(c);else if(c.local==="Placemark"){const p=one(c,"Point"),coords=p?leaf(one(p,"coordinates")):null,v=coords?.split(",").map(x=>x.trim())??[];if(!p||v.length<2||v.length>3){if(features.length>=500)fail(400,"Máximo de 500 elementos");features.push({type:"Feature",geometry:null});continue;}point(leaf(one(c,"name")),num(v[1]),num(v[0]),leaf(one(c,"description")));}}};visit(doc);
+ }else invalid();
+ if(!features.length)fail(400,"Nenhum ponto de GPX/KML suportado (sem tracks, polígonos ou links)");
+ return {type:"FeatureCollection",features};
+}
 function geoImportPreview(store,raw){
  if(typeof raw!=="string"||!raw.trim()||Buffer.byteLength(raw)>2*1024*1024)fail(400,"GeoJSON vazio ou maior que 2 MiB");
- let data;try{data=JSON.parse(raw.replace(/^\uFEFF/,""));}catch{fail(400,"GeoJSON inválido");}
+ let data;if(raw.replace(/^\uFEFF/,"").trimStart().startsWith("<"))data=waypointXML(raw);else try{data=JSON.parse(raw.replace(/^\uFEFF/,""));}catch{fail(400,"GeoJSON inválido");}
  if(!plain(data)||data.type!=="FeatureCollection"||Object.hasOwn(data,"crs")||!Array.isArray(data.features)||data.features.length>500)fail(400,"Use FeatureCollection GeoJSON WGS84 com até 500 elementos");
  const known=new Set(store.list("geoPlaces").filter(p=>p.latitude!==null&&p.longitude!==null).map(geoImportKey)),seen=new Set(),items=[];let skipped=0;
  for(const [index,f] of data.features.entries()){
@@ -319,7 +357,7 @@ function insuranceCompare(store,b){
  return {items:b.quotes.map(({id,months})=>{
   const r=store.requireRecord("vehicleRecords",id);
   if(r.kind!=="seguro"||r.status==="arquivado"||r.amountCents===null)fail(400,"Selecione seguros não arquivados com valor informado");
-  return {id,title:r.title,provider:r.provider,currency:r.currency,amountCents:r.amountCents,months,monthlyCents:Math.round(r.amountCents/months),annualCents:Math.round(r.amountCents*12/months),date:r.date,status:r.status,notes:r.notes};
+  return {id,title:r.title,provider:r.provider,currency:r.currency,amountCents:r.amountCents,months,monthlyCents:Math.round(r.amountCents/months),annualCents:Math.round(r.amountCents*12/months),savedTermMonths:r.policyTermMonths??null,deductibleCents:r.deductibleCents??null,coverage:r.coverage??"",date:r.date,status:r.status,notes:r.notes};
  })};
 }
 function createStore(dataDir) {
@@ -360,6 +398,8 @@ function createStore(dataDir) {
       if(row.amountCents!==null&&(!Number.isSafeInteger(row.amountCents)||row.amountCents<0||row.amountCents>100000000000)||!["USD","BRL","EUR","CAD"].includes(row.currency))fail(400,"Valor ou moeda inválida");
       for(const key of ["date","dueDate"])if(typeof row[key]!=="string"||row[key]&&!(/^\d{4}-\d{2}-\d{2}$/.test(row[key])&&Number.isFinite(Date.parse(row[key]))&&new Date(row[key]).toISOString().slice(0,10)===row[key]))fail(400,"Data inválida");
       if(row.url){let u;try{u=new URL(row.url);}catch{fail(400,"Link inválido");}if(u.protocol!=="https:"||u.username||u.password)fail(400,"Use um link HTTPS sem credenciais");}
+      if(row.policyTermMonths!=null&&(!Number.isSafeInteger(row.policyTermMonths)||row.policyTermMonths<1||row.policyTermMonths>60)||row.deductibleCents!=null&&(!Number.isSafeInteger(row.deductibleCents)||row.deductibleCents<0||row.deductibleCents>100000000000)||row.coverage!==undefined&&(typeof row.coverage!=="string"||row.coverage.length>2000))fail(400,"Dados da apólice inválidos");
+      if(row.kind!=="seguro"&&(row.policyTermMonths!=null||row.deductibleCents!=null||row.coverage))fail(400,"Dados de apólice somente em seguros");
       if(row.kind==="veiculo"&&row.vehicleId!==null)fail(400,"Veículo principal não pode ter outro veículo pai");
       for(const [field,target] of [["vehicleId","vehicleRecords"],["cardId","cards"],["geoId","geoPlaces"],["transactionId","transactions"]])if(row[field]!==null){if(!Number.isSafeInteger(row[field])||row[field]<1)fail(400,"Vínculo inválido");const related=requireRecord(target,row[field]);if(field==="vehicleId"&&related.kind!=="veiculo")fail(400,"Associe somente a um veículo principal");}
     }

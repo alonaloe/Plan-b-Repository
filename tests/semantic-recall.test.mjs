@@ -2871,3 +2871,60 @@ test("Mamon mensal: meses ausentes, categorias, transferências, variação e is
   assert.deepEqual(await req("/api/mamon-statement/list",{accountId:a.id}),before);assert.equal((await req("/api/financeAccounts")).find(x=>x.id===a.id).balanceCents,1000);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Geografia GPX/KML: pontos, namespaces, escape, reimportação, rejeição de XML externo",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-xml-waypoints-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const preview="/api/geo-transfer/preview",imp="/api/geo-transfer/import";
+  const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="1" lon="2"><name>A &amp; B</name><desc>Nota</desc></wpt><rte><rtept lat="3" lon="4"><name>&lt;Rota&gt;</name></rtept></rte><trk><trkseg><trkpt lat="5" lon="6"/></trkseg></trk></gpx>';
+  const p=await req(preview,{raw:gpx});assert.equal(p.total,2);assert.equal(p.items[0].place.name,"A & B");assert.equal(p.items[0].place.notes,"Nota");assert.equal(p.items[1].place.name,"<Rota>");assert.equal((await req("/api/geoPlaces")).length,0);
+  await req(imp,{raw:gpx,digest:p.digest,selected:[0,1],confirmed:true},201);assert.equal((await req(preview,{raw:gpx})).items[0].status,"existing");
+  const kml='<k:kml xmlns:k="http://www.opengis.net/kml/2.2"><k:Document><k:Folder><k:Placemark><k:name>&#x43;</k:name><k:Point><k:coordinates>-71,42,5</k:coordinates></k:Point></k:Placemark><k:Placemark><k:name>Linha</k:name><k:LineString><k:coordinates>1,2 3,4</k:coordinates></k:LineString></k:Placemark></k:Folder><k:NetworkLink><k:Link><k:href>https://example.invalid/fonte</k:href></k:Link></k:NetworkLink></k:Document></k:kml>';
+  const q=await req(preview,{raw:kml});assert.equal(q.total,2);assert.equal(q.skipped,1);assert.equal(q.items[0].place.name,"C");assert.equal(q.items[0].place.longitude,-71);
+  await req(imp,{raw:kml,digest:q.digest,selected:[0],confirmed:true},201);
+  const malicious=['<!DOCTYPE gpx [<!ENTITY x SYSTEM "file:///does-not-exist">]>'+gpx,'<?xml-stylesheet href="https://example.invalid/x"?>'+gpx,gpx.replace('A &amp; B','&secret;'),gpx.replace('</wpt>','</wrong>'),'<gpx xmlns="https://example.invalid"><wpt lat="1" lon="2"/></gpx>'];
+  for(const raw of malicious)await req(preview,{raw},400);
+  const invalid=await req(preview,{raw:'<gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="91" lon="2"/></gpx>'});assert.equal(invalid.skipped,1);assert.equal((await req("/api/geoPlaces")).length,3);
+  const {geoRouteGpx}=await import("../src/geo.ts");const cycle=await req(preview,{raw:geoRouteGpx([{name:"D",latitude:1,longitude:180},{name:"E",latitude:2,longitude:3}])});assert.equal(cycle.items[0].place.longitude,-180);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Seguros estruturados: duração, franquia, cobertura, comparação e backup",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-policy-data-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const car=await req("/api/vehicleRecords",{kind:"veiculo",title:"Fictício"},201);
+  const a=await req("/api/vehicleRecords",{kind:"seguro",vehicleId:car.id,title:"Apólice A",amountCents:60000,policyTermMonths:6,deductibleCents:50000,coverage:"Colisão declarada"},201);
+  const b=await req("/api/vehicleRecords",{kind:"seguro",vehicleId:car.id,title:"Apólice B",amountCents:80000,policyTermMonths:12,deductibleCents:100000,coverage:"Cobertura declarada"},201);
+  const cmp=await req("/api/insurance-compare",{quotes:[{id:a.id,months:6},{id:b.id,months:12}]});assert.equal(cmp.items[0].savedTermMonths,6);assert.equal(cmp.items[0].deductibleCents,50000);assert.equal(cmp.items[0].coverage,"Colisão declarada");
+  await req("/api/vehicleRecords/"+a.id,{policyTermMonths:61},400,"PATCH");await req("/api/vehicleRecords/"+a.id,{deductibleCents:-1},400,"PATCH");await req("/api/vehicleRecords/"+car.id,{coverage:"Inválida"},400,"PATCH");
+  const update=await req("/api/vehicleRecords/"+a.id,{policyTermMonths:12},200,"PATCH");assert.equal(update.policyTermMonths,12);assert.equal(update.amountCents,60000);
+  const backup=await req("/api/export");assert.equal(backup.vehicleRecords.find(r=>r.id===a.id).deductibleCents,50000);
+  await req("/api/import",backup);const copies=(await req("/api/vehicleRecords")).filter(x=>x.title==="Apólice A");assert.equal(copies.length,2);assert.ok(copies.every(x=>x.coverage==="Colisão declarada"&&x.policyTermMonths===12));
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Mamon aprendizado por exemplos: direção, conta, conflito, revisão e remoção",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-mamon-examples-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const a=await req("/api/financeAccounts",{name:"Conta teste",currency:"USD",kind:"ativo",balanceCents:0,asOf:"2026-03-31"},201),b=await req("/api/financeAccounts",{name:"Outra conta",currency:"BRL",kind:"ativo",balanceCents:0,asOf:"2026-03-31"},201);
+  async function ingest(accountId,lines){const csv="id,date,description,amount\n"+lines.join("\n");const p=await req("/api/mamon-statement/preview",{accountId,csv});return req("/api/mamon-statement/import",{accountId,csv,digest:p.digest,confirmed:true},201);}
+  await ingest(a.id,["a,2026-01-01,Exemplo X,-10.00","b,2026-01-02,Exemplo X,-20.00","c,2026-03-01,Exémplo X,-30.00","d,2026-03-01,Exemplo X,40.00"]);
+  await ingest(b.id,["z,2026-03-01,Exemplo X,-10.00"]);
+  const preview="/api/mamon-statement/classify-preview",apply="/api/mamon-statement/classify-apply",jan={accountId:a.id,from:"2026-01-01",to:"2026-01-31",page:1},mar={...jan,from:"2026-03-01",to:"2026-03-31"};
+  const initial=await req(preview,mar),p=await req(preview,jan),first=p.items[0].id,second=p.items[1].id;
+  await req(apply,{...jan,digest:p.digest,confirmed:true,choices:[{id:first,category:"Educação"}]});
+  const learned=await req(preview,mar),debit=learned.items.find(r=>r.amountCents<0);assert.equal(debit.suggestion,"Educação");assert.equal(debit.category,null);assert.match(debit.reason,/Exemplo confirmado/);assert.equal(learned.items.find(r=>r.amountCents>0).suggestion,null);assert.equal((await req(preview,{...mar,accountId:b.id})).items[0].suggestion,null);
+  await req(apply,{...mar,digest:initial.digest,confirmed:true,choices:[{id:debit.id,category:"Educação"}]},409);
+  const p2=await req(preview,jan);await req(apply,{...jan,digest:p2.digest,confirmed:true,choices:[{id:second,category:"Compras"}]});
+  const conflict=await req(preview,mar);assert.equal(conflict.items.find(r=>r.amountCents<0).suggestion,null);assert.match(conflict.items.find(r=>r.amountCents<0).reason,/conflitantes/);
+  const p3=await req(preview,jan);await req(apply,{...jan,digest:p3.digest,confirmed:true,choices:[{id:second,category:null}]});
+  const restored=await req(preview,mar);assert.equal(restored.items.find(r=>r.amountCents<0).suggestion,"Educação");
+  assert.equal((await req("/api/mamon-statement/list",{accountId:a.id})).rows.find(r=>r.id===debit.id).category,null);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

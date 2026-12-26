@@ -11,7 +11,7 @@ import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} 
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture, validWindowTarget, validateWindowElements, validateWindowVisual } from "./autocontrol.mjs";
-import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory,statementClassification,statementCategories,statementMonthly} from "./mamon-bridge.mjs";
+import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory,statementClassification,statementCategories,statementMonthly,transferReview} from "./mamon-bridge.mjs";
 import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.112";
+const VERSION = "2.1-desktop-alpha.113";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -40,10 +40,10 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"owner" },
-  financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0,category:null},
+  financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0,category:null,transferRef:null},
   financeAccounts: {name:"",provider:"",kind:"ativo",currency:"USD",balanceCents:0,asOf:"",notes:""},
   rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
-  vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null,policyTermMonths:null,deductibleCents:null,coverage:""},
+  vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null,policyTermMonths:null,deductibleCents:null,coverage:"",priceObservations:[]},
   geoPlaces: {name:"",category:"Outro",address:"",latitude:null,longitude:null,notes:"",cardId:null},
   conversationArchives: { title:"", source:"", text:"", digest:"" },
   messages: { role:"user",content:"",actions:[],meta:{} },
@@ -360,6 +360,30 @@ function insuranceCompare(store,b){
   return {id,title:r.title,provider:r.provider,currency:r.currency,amountCents:r.amountCents,months,monthlyCents:Math.round(r.amountCents/months),annualCents:Math.round(r.amountCents*12/months),savedTermMonths:r.policyTermMonths??null,deductibleCents:r.deductibleCents??null,coverage:r.coverage??"",date:r.date,status:r.status,notes:r.notes};
  })};
 }
+// Offline routing over a supplied graph, not a live road or traffic service.
+function geoNetwork(b){
+ if(!plain(b)||Object.keys(b).sort().join(",")!=="end,raw,start"||typeof b.raw!=="string"||Buffer.byteLength(b.raw)>1024*1024)fail(400,"Rede JSON de até 1 MiB obrigatória");
+ let graph;try{graph=JSON.parse(b.raw);}catch{fail(400,"Rede JSON inválida");}
+ if(!plain(graph)||Object.keys(graph).sort().join(",")!=="edges,nodes"||!Array.isArray(graph.nodes)||graph.nodes.length<2||graph.nodes.length>1000||!Array.isArray(graph.edges)||graph.edges.length>4000)fail(400,"Rede deve ter 2–1000 nós e até 4000 ligações");
+ const nodes=new Map(),adj=new Map(),validId=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,60}$/.test(v);
+ for(const n of graph.nodes){if(!plain(n)||Object.keys(n).sort().join(",")!=="id,lat,lon"||!validId(n.id)||nodes.has(n.id)||!Number.isFinite(n.lat)||Math.abs(n.lat)>90||!Number.isFinite(n.lon)||Math.abs(n.lon)>180)fail(400,"Nó inválido ou repetido");nodes.set(n.id,n);adj.set(n.id,[]);}
+ const rad=v=>v*Math.PI/180;
+ const km=(a,z)=>{const h=Math.sin(rad(z.lat-a.lat)/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(z.lat))*Math.sin(rad(z.lon-a.lon)/2)**2;return 12742*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));};
+ for(const e of graph.edges){if(!plain(e)||Object.keys(e).sort().join(",")!=="from,oneWay,to"||!nodes.has(e.from)||!nodes.has(e.to)||e.from===e.to||typeof e.oneWay!=="boolean")fail(400,"Ligação inválida");const weight=km(nodes.get(e.from),nodes.get(e.to));adj.get(e.from).push([e.to,weight]);if(!e.oneWay)adj.get(e.to).push([e.from,weight]);}
+ if(!nodes.has(b.start)||!nodes.has(b.end)||b.start===b.end)fail(400,"Escolha dois nós distintos existentes");
+ const distances=new Map([[b.start,0]]),previous=new Map(),done=new Set();
+ while(done.size<nodes.size){let next=null,d=Infinity;for(const [id,value] of distances)if(!done.has(id)&&value<d){next=id;d=value;}if(next===null)break;if(next===b.end)break;done.add(next);for(const [id,w] of adj.get(next)){if(done.has(id))continue;const value=d+w;if(value<(distances.get(id)??Infinity)){distances.set(id,value);previous.set(id,next);}}}
+ if(!distances.has(b.end))return {reachable:false,totalKm:null,path:[]};
+ const path=[];for(let id=b.end;id!==undefined;id=previous.get(id))path.unshift(nodes.get(id));
+ return {reachable:true,totalKm:distances.get(b.end),path};
+}
+function validPriceObservation(r){return plain(r)&&Object.keys(r).sort().join(",")==="amountCents,currency,date,source"&&validDay(r.date)&&Number.isSafeInteger(r.amountCents)&&r.amountCents>0&&r.amountCents<=100000000000&&["USD","BRL","EUR","CAD"].includes(r.currency)&&typeof r.source==="string"&&r.source.trim().length>0&&r.source.length<=200;}
+function priceHistory(row){
+ if(row.kind!=="anuncio")fail(400,"Selecione um anúncio");
+ const items=[...(row.priceObservations??[])].sort((a,b)=>a.date.localeCompare(b.date));
+ const comparisons=["USD","BRL","EUR","CAD"].flatMap(currency=>{const group=items.filter(x=>x.currency===currency);return group.length?[{currency,count:group.length,firstCents:group[0].amountCents,lastCents:group.at(-1).amountCents,changeCents:group.at(-1).amountCents-group[0].amountCents}]:[];});
+ return {id:row.id,title:row.title,items,comparisons};
+}
 function createStore(dataDir) {
   mkdirSync(dataDir,{recursive:true});
   const db = new DatabaseSync(join(dataDir,"plan-b.sqlite"));
@@ -375,6 +399,7 @@ function createStore(dataDir) {
       if(!Number.isSafeInteger(row.accountId)||row.accountId<1||typeof row.key!=="string"||!(/^[a-f0-9]{64}$/).test(row.key)||!validDay(row.date)||typeof row.description!=="string"||!row.description.trim()||row.description.length>500||!Number.isSafeInteger(row.amountCents)||Math.abs(row.amountCents)>100000000000||row.amountCents===0)fail(400,"Lançamento de extrato inválido");
       requireRecord("financeAccounts",row.accountId);
       if(row.category!=null&&!statementCategories.includes(row.category))fail(400,"Categoria inválida");
+      if(row.transferRef!=null&&(typeof row.transferRef!=="string"||!(/^[a-f0-9-]{36}$/).test(row.transferRef)||row.category!=="Transferências"))fail(400,"Vínculo de transferência inválido");
       if(list("financeMovements").some(r=>r.id!==row.id&&r.accountId===row.accountId&&r.key===row.key))fail(409,"ID de extrato já cadastrado");
     }
     if(kind==="financeAccounts"||kind==="rateObservations"){
@@ -400,6 +425,7 @@ function createStore(dataDir) {
       if(row.url){let u;try{u=new URL(row.url);}catch{fail(400,"Link inválido");}if(u.protocol!=="https:"||u.username||u.password)fail(400,"Use um link HTTPS sem credenciais");}
       if(row.policyTermMonths!=null&&(!Number.isSafeInteger(row.policyTermMonths)||row.policyTermMonths<1||row.policyTermMonths>60)||row.deductibleCents!=null&&(!Number.isSafeInteger(row.deductibleCents)||row.deductibleCents<0||row.deductibleCents>100000000000)||row.coverage!==undefined&&(typeof row.coverage!=="string"||row.coverage.length>2000))fail(400,"Dados da apólice inválidos");
       if(row.kind!=="seguro"&&(row.policyTermMonths!=null||row.deductibleCents!=null||row.coverage))fail(400,"Dados de apólice somente em seguros");
+      if(row.priceObservations!==undefined&&(!Array.isArray(row.priceObservations)||row.priceObservations.length>200||row.priceObservations.some(r=>!validPriceObservation(r))||row.kind!=="anuncio"&&row.priceObservations.length>0||new Set(row.priceObservations.map(r=>r.date+":"+r.currency)).size!==row.priceObservations.length))fail(400,"Histórico de preços inválido");
       if(row.kind==="veiculo"&&row.vehicleId!==null)fail(400,"Veículo principal não pode ter outro veículo pai");
       for(const [field,target] of [["vehicleId","vehicleRecords"],["cardId","cards"],["geoId","geoPlaces"],["transactionId","transactions"]])if(row[field]!==null){if(!Number.isSafeInteger(row[field])||row[field]<1)fail(400,"Vínculo inválido");const related=requireRecord(target,row[field]);if(field==="vehicleId"&&related.kind!=="veiculo")fail(400,"Associe somente a um veículo principal");}
     }
@@ -535,6 +561,7 @@ function createStore(dataDir) {
     const fingerprint=createHash("sha256").update(JSON.stringify(b)).digest("hex");
     if(meta("import:"+fingerprint)) fail(409,"Este backup já foi importado");
     return transaction(()=>{
+      const transferRefs=new Map();
       const maps={spaces:new Map(),cards:new Map(),panels:new Map(),transactions:new Map(),geoPlaces:new Map(),vehicleRecords:new Map(),financeAccounts:new Map(),conversationArchives:new Map()};
       for(const kind of ["spaces","cards","links","transactions","work","songs","calls","memories","panels","rows","chords","lessons","improvements","apps","messages","geoPlaces","vehicleRecords","financeAccounts","rateObservations","financeMovements"]){
         const records=b[exportNames[kind]??kind]??[];if(!Array.isArray(records)||records.length>10000)fail(400,"Lista de backup inválida");
@@ -543,10 +570,12 @@ function createStore(dataDir) {
           const copy={...row};
           if(kind==="messages"&&plain(copy.meta)){const {undoToken,undoDone,...meta}=copy.meta;copy.meta=meta;}
           for(const [field,target] of [["spaceId","spaces"],["fromId","cards"],["toId","cards"],["cardId","cards"],["panelId","panels"],["vehicleId","vehicleRecords"],["geoId","geoPlaces"],["transactionId","transactions"],["accountId","financeAccounts"]])if(copy[field]!=null){const id=maps[target].get(copy[field]);if(!id){if(["cardId","vehicleId","geoId","transactionId"].includes(field))copy[field]=null;else fail(400,"Referência ausente no backup");}else copy[field]=id;}
+          if(kind==="financeMovements"&&copy.transferRef!=null){if(typeof copy.transferRef!=="string"||!(/^[a-f0-9-]{36}$/).test(copy.transferRef))fail(400,"Transferência inválida no backup");if(!transferRefs.has(copy.transferRef))transferRefs.set(copy.transferRef,randomUUID());copy.transferRef=transferRefs.get(copy.transferRef);}
           let r=kind==="spaces"?list("spaces").find(s=>s.name.toLowerCase()===String(copy.name).toLowerCase()):null;
           r??=add(kind,copy);maps[kind]?.set(row.id,r.id);
         }
       }
+      if(transferRefs.size){const rows=list("financeMovements"),accounts=new Map(list("financeAccounts").map(a=>[a.id,a]));for(const ref of transferRefs.values()){const pair=rows.filter(r=>r.transferRef===ref);if(pair.length!==2||pair[0].accountId===pair[1].accountId||pair[0].amountCents!==-pair[1].amountCents||accounts.get(pair[0].accountId)?.kind!=="ativo"||accounts.get(pair[1].accountId)?.kind!=="ativo"||accounts.get(pair[0].accountId)?.currency!==accounts.get(pair[1].accountId)?.currency||Math.abs(Date.parse(pair[0].date)-Date.parse(pair[1].date))>3*86400000)fail(400,"Par de transferência inválido no backup");}}
       const archives=b.conversationArchives??[];if(!Array.isArray(archives)||archives.length>10000)fail(400,"Arquivo de conversas inválido");for(const archive of archives){const r=importConversation(archive);if(Number.isSafeInteger(archive.id)&&archive.id>0)maps.conversationArchives.set(archive.id,r.id);}
       const importedLinks=restoreLinks(b.memoryLinks,maps);if(b.memoryLinks!==undefined)setMeta("memoryLinksLastImport",importedLinks);
       if(Array.isArray(b.settings)){const allowed=Object.fromEntries(b.settings.filter(x=>x&&Object.hasOwn(defaults,x.key)).map(x=>[x.key,x.value]));setMeta("settings",{...settings(),...allowed});}
@@ -1395,6 +1424,36 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         }
         fail(400,"Operação de anúncios inválida");
       }
+      if(kind==="geo-network"){
+        if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação local inválida");
+        return json(res,geoNetwork(await jsonBody(req)));
+      }
+      if(kind==="vehicle-price-history"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação local inválida");
+        const b=await jsonBody(req);
+        if(!plain(b)||!Number.isSafeInteger(b.id)||b.id<1)fail(400,"Selecione um anúncio");
+        if(parts[2]==="list"&&Object.keys(b).join(",")==="id")return json(res,priceHistory(s.requireRecord("vehicleRecords",b.id)));
+        if(parts[2]!=="record"||Object.keys(b).sort().join(",")!=="confirmed,id,observation"||b.confirmed!==true||!validPriceObservation(b.observation))fail(400,"Confirme observação válida");
+        return json(res,s.transaction(()=>{const row=s.requireRecord("vehicleRecords",b.id);priceHistory(row);const old=row.priceObservations??[];if(old.some(r=>r.date===b.observation.date&&r.currency===b.observation.currency))fail(409,"Já existe observação nesta data e moeda");return priceHistory(s.save("vehicleRecords",b.id,{priceObservations:[...old,b.observation]}));}),201);
+      }
+      if(kind==="mamon-transfers"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação local inválida");
+        const b=await jsonBody(req);if(!plain(b))fail(400,"Objeto esperado");
+        const read=()=>transferReview(s.list("financeAccounts"),s.list("financeMovements"),{from:b.from,to:b.to});
+        if(parts[2]==="preview"&&Object.keys(b).sort().join(",")==="from,to")return json(res,read());
+        if(!["confirm","unlink"].includes(parts[2])||b.confirmed!==true||typeof b.digest!=="string")fail(400,"Confirme a revisão");
+        return json(res,s.transaction(()=>{const p=read();if(p.digest!==b.digest)fail(409,"Revisão desatualizada");
+          if(parts[2]==="confirm"){
+            if(Object.keys(b).sort().join(",")!=="confirmed,creditId,debitId,digest,from,to")fail(400,"Par inválido");
+            const pair=p.pairs.find(x=>x.debit.id===b.debitId&&x.credit.id===b.creditId);if(!pair)fail(409,"Par indisponível ou ambíguo");
+            const transferRef=randomUUID();for(const id of [b.debitId,b.creditId])s.save("financeMovements",id,{category:"Transferências",transferRef});
+          }else{
+            if(Object.keys(b).sort().join(",")!=="confirmed,digest,from,ref,to"||!p.confirmed.some(x=>x.ref===b.ref))fail(400,"Vínculo inválido");
+            for(const r of s.list("financeMovements").filter(x=>x.transferRef===b.ref))s.save("financeMovements",r.id,{transferRef:null});
+          }
+          return read();
+        }));
+      }
       if(kind==="insurance-compare"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação local inválida");
         return json(res,insuranceCompare(s,await jsonBody(req)));
@@ -1920,8 +1979,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(kind==="messages")rows=rows.slice(0,80).reverse();
         return json(res,rows);
       }
-      if(method==="POST"&&!id){const b=await jsonBody(req);if(kind==="messages"&&Array.isArray(b.items)){const saved=s.transaction(()=>b.items.map(x=>s.add("messages",x)).length);return json(res,{ok:true,saved},201);}return json(res,s.add(kind,b),201);}
-      if(method==="PATCH"&&id)return json(res,s.save(kind,id,await jsonBody(req)));
+      if(method==="POST"&&!id){const b=await jsonBody(req);if(kind==="vehicleRecords"&&plain(b))delete b.priceObservations;if(kind==="messages"&&Array.isArray(b.items)){const saved=s.transaction(()=>b.items.map(x=>s.add("messages",x)).length);return json(res,{ok:true,saved},201);}return json(res,s.add(kind,b),201);}
+      if(method==="PATCH"&&id){const b=await jsonBody(req);if(kind==="vehicleRecords"&&plain(b))delete b.priceObservations;return json(res,s.save(kind,id,b));}
       if(method==="DELETE"&&id){s.transaction(()=>s.remove(kind,id));return json(res,{ok:true});}
       if(method==="DELETE"&&!id&&["logs","messages"].includes(kind)){s.transaction(()=>s.list(kind).forEach(r=>s.remove(kind,r.id)));return json(res,{ok:true});}
       fail(405,"Método não permitido");

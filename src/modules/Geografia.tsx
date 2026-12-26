@@ -72,6 +72,21 @@ function LocalGeoPlanning({places,onSelect}:{places:GeoPlace[];onSelect:(id:numb
  {route&&<><strong>{route.totalKm.toFixed(2)} km aproximados em linha geodésica</strong><ol>{route.stops.map((p,i)=><li key={i}>{p.name}{i>0?" · "+route.legs[i-1].km.toFixed(2)+" km":""}</li>)}</ol><button className="chip" onClick={download}>Exportar roteiro GPX</button></>}
  <p className="small muted" role="status">{busy?"Calculando…":msg}</p></section>;
 }
+type NetworkResult={reachable:boolean;totalKm:number|null;path:{id:string;lat:number;lon:number}[]};
+function LocalNetworkRoute(){
+ const [raw,setRaw]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState(""),[result,setResult]=useState<NetworkResult|null>(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
+ const lock=useRef(false);
+ async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMsg("");setResult(null);try{await fn();}catch(e){setMsg(e instanceof Error?e.message:"Falha na rede");}finally{lock.current=false;setBusy(false);}}
+ function demo(){setRaw(JSON.stringify({nodes:[{id:"A",lat:0,lon:0},{id:"B",lat:0,lon:.01},{id:"C",lat:.01,lon:.01}],edges:[{from:"A",to:"B",oneWay:false},{from:"B",to:"C",oneWay:true}]},null,2));setStart("A");setEnd("C");setResult(null);}
+ return <section className="panel" style={{padding:14,display:"grid",gap:8}}><h2>Rotas em rede local</h2><p className="small muted">Calcula o caminho mais curto pelas ligações da rede JSON que você fornece. Distâncias aproximadas por segmento; não verifica ruas, trânsito ou condições reais. Nenhum arquivo enviado à nuvem.</p>
+ <label>Arquivo JSON de rede<input className="input" type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void task(async()=>{if(f.size>1024*1024)throw Error("Arquivo maior que 1 MiB");setRaw(await f.text());});}}/></label>
+ <button className="chip" disabled={busy} onClick={()=>{if(!raw||confirm("Substituir pela rede fictícia?"))demo();}}>Carregar exemplo fictício</button>
+ <label>Rede (nodes: id, lat, lon; edges: from, to, oneWay)<textarea className="input" style={{width:"100%"}} rows={5} value={raw} disabled={busy} onChange={e=>{setRaw(e.target.value);setResult(null);}}/></label>
+ <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}><label>Nó inicial<input className="input" style={{width:"100%"}} value={start} disabled={busy} onChange={e=>{setStart(e.target.value);setResult(null);}}/></label><label>Nó final<input className="input" style={{width:"100%"}} value={end} disabled={busy} onChange={e=>{setEnd(e.target.value);setResult(null);}}/></label></div>
+ <button className="btn btn-accent" disabled={busy||!raw||!start||!end} onClick={()=>void task(async()=>{setResult(await api.post<NetworkResult>("/api/geo-network",{raw,start,end}));})}>Calcular caminho na rede</button>
+ {result&&(result.reachable?<><strong>{result.totalKm?.toFixed(2)} km · {result.path.length} nós</strong><ol style={{maxHeight:180,overflow:"auto"}}>{result.path.map(n=><li key={n.id}>{n.id} · {n.lat}, {n.lon}</li>)}</ol><button className="chip" disabled={result.path.length>21} onClick={()=>{if(confirm("Exportar coordenadas deste caminho?")){const url=URL.createObjectURL(new Blob([geoRouteGpx(result.path.map(n=>({name:n.id,latitude:n.lat,longitude:n.lon})))],{type:"application/gpx+xml"}));const a=document.createElement("a");a.href=url;a.download="Plan-B-rede-local.gpx";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}}>Exportar caminho GPX (até 21 nós)</button></>:<p>Nenhum caminho permitido entre estes nós.</p>)}
+ <p role="status" className="small muted">{busy?"Calculando…":msg}</p></section>;
+}
 export default function Geografia(){
  const {go}=useApp();
  const [places,setPlaces]=useState<GeoPlace[]>([]),[cards,setCards]=useState<Card[]>([]),[selected,setSelected]=useState<number|null>(null),[draft,setDraft]=useState<Draft>(empty),[q,setQ]=useState(""),[category,setCategory]=useState("Todos"),[view,setView]=useState<GeoView>(world),[pick,setPick]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
@@ -113,6 +128,7 @@ export default function Geografia(){
    </div>
    {tab==="map"?<>
     <LocalGeoPlanning places={places} onSelect={select}/>
+    <LocalNetworkRoute/>
     <div className="panel" style={{padding:14,display:"grid",gap:8}}>
      <strong>Transferir locais · GeoJSON, GPX e KML</strong>
      <p className="muted small">Importe pontos GeoJSON WGS84, waypoints/pontos de roteiro GPX ou placemarks Point KML. Trilhas, polígonos e links externos não são importados. A prévia é local e não altera o mapa. Exporte os locais com coordenadas do filtro atual; os vínculos internos não são exportados.</p>

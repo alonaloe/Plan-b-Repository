@@ -58,3 +58,8 @@ Três módulos locais: raio e roteiro GPX em Geografia, custos registrados/venci
 
 ### Desktop Alpha 112 (branch de desenvolvimento)
 Portabilidade de pontos GPX/KML, duração/franquia/cobertura nos seguros e sugestões Mamon aprendidas de exemplos confirmados da mesma conta. Sem novas chamadas externas.
+
+### Desktop Alpha 113 (branch de desenvolvimento)
+- Geografia: caminho mínimo sobre rede JSON fornecida pelo proprietário, respeitando ligações de sentido único; rede fictícia de exemplo, exportação GPX de até 21 nós, sem mapa rodoviário externo.
+- Marketplace: histórico de preços observados manualmente por anúncio, data e moeda, comparação por moeda, sem atualizar o preço original; persistência em backup.
+- Mamon: revisão de possíveis transferências entre contas de ativo na mesma moeda (valores opostos, até 3 dias, dentro do recorte escolhido), apenas pares exclusivos; confirmação transacional, desvinculação, backup com novos identificadores. Sem movimentações bancárias.

@@ -428,3 +428,5 @@ polígonos e demais elementos não são importados. Veículos: duração,
 franquia e cobertura de seguros registradas pelo proprietário.
 Mamon: sugestões baseadas em exemplos confirmados de mesma conta,
 descrição normalizada e direção; conflito não sugere, não grava sozinho.
+
+ALPHA 113 — na Geografia, use uma rede JSON própria ou o exemplo fictício. Marketplace permite registrar e comparar observações de preço por moeda. Em Extratos, revise e confirme somente transferências que reconhecer; para alterar a categoria, desvincule primeiro. Todos os dados permanecem locais. Não são dados automáticos de ruas, preços de mercado ou banco.

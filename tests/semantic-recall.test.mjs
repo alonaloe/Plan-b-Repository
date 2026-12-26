@@ -2928,3 +2928,58 @@ test("Mamon aprendizado por exemplos: direção, conta, conflito, revisão e rem
   assert.equal((await req("/api/mamon-statement/list",{accountId:a.id})).rows.find(r=>r.id===debit.id).category,null);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Rede local: caminho mínimo, sentido único, rede desconectada e validação",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-network-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(b,status=200)=>{const r=await fetch(run.url+"/api/geo-network",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const nodes=[{id:"A",lat:0,lon:0},{id:"B",lat:0,lon:1},{id:"C",lat:0,lon:2},{id:"D",lat:2,lon:1}],edges=[{from:"A",to:"B",oneWay:true},{from:"B",to:"C",oneWay:true},{from:"A",to:"D",oneWay:true},{from:"D",to:"C",oneWay:true}],raw=JSON.stringify({nodes,edges});
+  const p=await req({raw,start:"A",end:"C"});assert.equal(p.reachable,true);assert.deepEqual(p.path.map(x=>x.id),["A","B","C"]);assert.ok(p.totalKm>222&&p.totalKm<223);
+  assert.deepEqual(await req({raw,start:"C",end:"A"}),{reachable:false,totalKm:null,path:[]});
+  await req({raw,start:"A",end:"Z"},400);await req({raw:JSON.stringify({nodes:[...nodes,nodes[0]],edges}),start:"A",end:"C"},400);
+  await req({raw:JSON.stringify({nodes,edges:[{from:"A",to:"Z",oneWay:true}]}),start:"A",end:"C"},400);
+  const places=await fetch(run.url+"/api/geoPlaces",{headers:{origin:run.url}}).then(r=>r.json());assert.equal(places.length,0);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Histórico de preços por moeda: persistência, comparação, duplicatas, edição e backup",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-price-history-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const e=await req("/api/vehicleRecords",{kind:"anuncio",title:"Anúncio fictício",amountCents:100000},201),car=await req("/api/vehicleRecords",{title:"Carro fictício"},201);
+  const record="/api/vehicle-price-history/record",list="/api/vehicle-price-history/list",obs={date:"2026-02-01",amountCents:90000,currency:"USD",source:"Observação fictícia"},body={id:e.id,confirmed:true,observation:obs};
+  await req(record,{...body,confirmed:false},400);await req(record,{...body,id:car.id},400);await req(record,body,201);await req(record,body,409);
+  await req(record,{...body,observation:{...obs,date:"2026-01-01",amountCents:100000}},201);
+  const p=await req(record,{...body,observation:{...obs,currency:"BRL",amountCents:500000}},201);assert.equal(p.items.length,3);assert.equal(p.comparisons.find(x=>x.currency==="USD").changeCents,-10000);assert.equal(p.comparisons.find(x=>x.currency==="BRL").count,1);
+  await req(record,{...body,observation:{...obs,date:"2026-02-30"}},400);
+  const edit=await req("/api/vehicleRecords/"+e.id,{title:"Editado",priceObservations:[]},200,"PATCH");assert.equal(edit.amountCents,100000);assert.equal(edit.priceObservations.length,3);
+  const backup=await req("/api/export");await req("/api/import",backup);const copies=(await req("/api/vehicleRecords")).filter(r=>r.title==="Editado");assert.equal(copies.length,2);for(const copy of copies)assert.equal((await req(list,{id:copy.id})).items.length,3);
+  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});assert.equal((await req(list,{id:e.id})).items.length,3);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Mamon transferência: exclusividade, moeda, revisão obsoleta, vínculo persistente e backup",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-transfer-review-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  async function account(name,currency="USD"){return req("/api/financeAccounts",{name,currency,kind:"ativo",balanceCents:0,asOf:"2026-03-31"},201);}
+  const a=await account("A"),b=await account("B"),c=await account("C","BRL");
+  async function ingest(accountId,lines){const csv="id,date,description,amount\n"+lines.join("\n");const p=await req("/api/mamon-statement/preview",{accountId,csv});await req("/api/mamon-statement/import",{accountId,csv,digest:p.digest,confirmed:true},201);}
+  await ingest(a.id,["a,2026-03-01,Saída,-10.00","b,2026-03-01,Saída,-20.00","c,2026-03-01,Saída,-30.00"]);
+  await ingest(b.id,["d,2026-03-03,Entrada,10.00","e,2026-03-01,Entrada,20.00","f,2026-03-02,Entrada,20.00"]);
+  await ingest(c.id,["g,2026-03-01,Entrada,30.00"]);
+  const base="/api/mamon-transfers/",f={from:"2026-03-01",to:"2026-03-31"},p=await req(base+"preview",f);assert.equal(p.total,1);assert.equal(p.ambiguous,1);assert.equal(p.confirmed.length,0);
+  const pair=p.pairs[0],confirmation={...f,digest:p.digest,debitId:pair.debit.id,creditId:pair.credit.id,confirmed:true};
+  await req(base+"confirm",{...confirmation,confirmed:false},400);
+  const classified=await req(base+"confirm",confirmation);assert.equal(classified.confirmed.length,1);assert.equal(classified.total,0);await req(base+"confirm",confirmation,409);
+  const backup=await req("/api/export");const linked=backup.financeMovements.filter(r=>r.transferRef);assert.equal(linked.length,2);assert.ok(linked.every(r=>r.category==="Transferências"));assert.equal(linked[0].transferRef,linked[1].transferRef);
+  const malformed=structuredClone(backup);malformed.financeMovements.find(r=>r.transferRef).transferRef=null;await req("/api/import",malformed,400);
+  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});assert.equal((await req(base+"preview",f)).confirmed.length,1);
+  await req("/api/import",backup);const restored=await req(base+"preview",f);assert.equal(restored.confirmed.length,2);assert.notEqual(restored.confirmed[0].ref,restored.confirmed[1].ref);
+  const unlinked=await req(base+"unlink",{...f,digest:restored.digest,ref:classified.confirmed[0].ref,confirmed:true});assert.equal(unlinked.confirmed.length,1);assert.equal(unlinked.total,1);
+  const balances=await req("/api/financeAccounts");assert.ok(balances.every(r=>r.balanceCents===0));
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

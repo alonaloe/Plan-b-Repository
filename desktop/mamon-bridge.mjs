@@ -215,3 +215,22 @@ export function createAlpacaPaper({fetchImpl=fetch,clock=Date.now}={}){
  }
  return {status,connect,read,clear};
 }
+
+// Explicit reconciliation of equal and opposite imported transactions; never moves money.
+export function transferReview(accounts,rows,input){
+ if(!input||Object.keys(input).sort().join(",")!=="from,to"||!validDay(input.from)||!validDay(input.to)||input.from>input.to||Date.parse(input.to)-Date.parse(input.from)>366*86400000)fail(400,"Selecione período de até 367 dias");
+ const acc=new Map(accounts.filter(a=>a.kind==="ativo").map(a=>[a.id,a]));
+ const selected=rows.filter(r=>acc.has(r.accountId)&&r.date>=input.from&&r.date<=input.to).sort((a,b)=>a.id-b.id);
+ if(selected.length>3000)fail(400,"Escolha período menor (máximo de 3 mil movimentos)");
+ const eligible=selected.filter(r=>!r.transferRef&&(r.category==null||r.category==="Transferências"));
+ const candidates=new Map(),byAmount=new Map();
+ for(const r of eligible){const key=acc.get(r.accountId).currency+":"+r.amountCents;const group=byAmount.get(key)??[];group.push(r);byAmount.set(key,group);}
+ for(const r of eligible){const group=byAmount.get(acc.get(r.accountId).currency+":"+(-r.amountCents))??[];candidates.set(r.id,group.filter(t=>t.accountId!==r.accountId&&Math.abs(Date.parse(t.date)-Date.parse(r.date))<=3*86400000));}
+ const view=r=>({id:r.id,accountId:r.accountId,account:acc.get(r.accountId).name,date:r.date,description:r.description,amountCents:r.amountCents,currency:acc.get(r.accountId).currency,category:r.category??null});
+ const pairs=[],linked=new Map();let ambiguous=0;
+ for(const r of eligible){if(r.amountCents>=0)continue;const c=candidates.get(r.id);if(c.length===1&&candidates.get(c[0].id).length===1)pairs.push({debit:view(r),credit:view(c[0])});else if(c.length)ambiguous++;}
+ for(const r of rows){if(!r.transferRef||!acc.has(r.accountId))continue;const group=linked.get(r.transferRef)??[];group.push(r);linked.set(r.transferRef,group);}
+ const confirmed=[...linked].filter(([,g])=>g.length===2&&g.some(r=>r.date>=input.from&&r.date<=input.to)).map(([ref,g])=>({ref,debit:view(g.find(r=>r.amountCents<0)),credit:view(g.find(r=>r.amountCents>0))}));
+ const digest=hash(JSON.stringify([input,selected.map(r=>[r.id,r.accountId,r.date,r.amountCents,r.description,r.category??null,r.transferRef??null,acc.get(r.accountId).currency]),confirmed]));
+ return {digest,pairs:pairs.slice(0,100),total:pairs.length,ambiguous,confirmed:confirmed.slice(0,100)};
+}

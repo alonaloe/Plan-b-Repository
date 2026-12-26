@@ -17,6 +17,23 @@ const money=(e:Entry)=>e.amountCents===null?"Sem valor":new Intl.NumberFormat("p
 const integer=(s:string)=>s===""?null:/^\d+$/.test(s)&&Number.isSafeInteger(Number(s))?Number(s):NaN;
 function cents(s:string){if(!s.trim())return null;const v=s.trim().replace(",",".");if(!/^\d+(\.\d{1,2})?$/.test(v))throw Error("Informe um valor sem separador de milhares, com até duas casas decimais.");return Math.round(Number(v)*100);}
 function payload(d:Draft){const {amount,policyTermMonths,deductible,coverage,...rest}=d;const year=integer(d.year),odometer=integer(d.odometer),term=integer(policyTermMonths);if(Number.isNaN(year)||Number.isNaN(odometer)||Number.isNaN(term)||term!==null&&(term<1||term>60))throw Error("Ano, odômetro e duração devem ser números inteiros válidos (duração de 1 a 60 meses).");return {...rest,year,odometer,amountCents:cents(amount),vehicleId:d.kind==="veiculo"?null:integer(d.vehicleId),cardId:integer(d.cardId),geoId:integer(d.geoId),transactionId:integer(d.transactionId),policyTermMonths:d.kind==="seguro"?term:null,deductibleCents:d.kind==="seguro"?cents(deductible):null,coverage:d.kind==="seguro"?coverage:""};}
+type Observation={date:string;amountCents:number;currency:string;source:string};
+type PriceHistory={id:number;title:string;items:Observation[];comparisons:{currency:string;count:number;firstCents:number;lastCents:number;changeCents:number}[]};
+function ListingPriceHistory({rows}:{rows:Entry[]}){
+ const [id,setId]=useState(""),[date,setDate]=useState(""),[amount,setAmount]=useState(""),[currency,setCurrency]=useState("USD"),[source,setSource]=useState(""),[history,setHistory]=useState<PriceHistory|null>(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
+ const lock=useRef(false),listing=rows.find(r=>r.kind==="anuncio"&&String(r.id)===id);
+ const fmt=(n:number,c:string)=>new Intl.NumberFormat("pt-BR",{style:"currency",currency:c}).format(n/100);
+ useEffect(()=>{if(!listing){setId("");setHistory(null);}},[listing]);
+ async function task(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setMsg("");try{await fn();}catch(e){setMsg(e instanceof Error?e.message:"Falha no histórico");}finally{lock.current=false;setBusy(false);}}
+ return <section className="panel" style={{padding:14,display:"grid",gap:8}}><h2>Histórico de preços de anúncios</h2><p className="small muted">Preços observados e informados por você. Não consulta a loja, não altera o preço original e não compara moedas diferentes.</p>
+ <label>Anúncio<select className="input" style={{width:"100%"}} value={id} disabled={busy} onChange={e=>{setId(e.target.value);setHistory(null);setCurrency(rows.find(r=>String(r.id)===e.target.value)?.currency??"USD");}}><option value="">Selecionar</option>{rows.filter(r=>r.kind==="anuncio").map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select></label>
+ <button className="chip" disabled={!listing||busy} onClick={()=>void task(async()=>setHistory(await api.post<PriceHistory>("/api/vehicle-price-history/list",{id:Number(id)})))}>Consultar histórico</button>
+ <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:8}}><label>Data<input className="input" type="date" style={{width:"100%"}} value={date} disabled={busy} onChange={e=>setDate(e.target.value)}/></label><label>Preço<input className="input" style={{width:"100%"}} inputMode="decimal" value={amount} disabled={busy} onChange={e=>setAmount(e.target.value)}/></label><label>Moeda<select className="input" style={{width:"100%"}} value={currency} disabled={busy} onChange={e=>setCurrency(e.target.value)}>{["USD","BRL","EUR","CAD"].map(c=><option key={c}>{c}</option>)}</select></label></div>
+ <label>Fonte da observação<input className="input" style={{width:"100%"}} maxLength={200} value={source} disabled={busy} onChange={e=>setSource(e.target.value)}/></label>
+ <button className="btn btn-accent" disabled={!listing||busy||!date||!amount||!source.trim()} onClick={()=>{if(confirm("Registrar esta observação local?"))void task(async()=>{const value=cents(amount);if(value===null||value<=0)throw Error("Preço inválido");setHistory(await api.post<PriceHistory>("/api/vehicle-price-history/record",{id:Number(id),observation:{date,amountCents:value,currency,source:source.trim()},confirmed:true}));setAmount("");setSource("");});}}>Registrar observação</button>
+ {history&&<><strong>{history.items.length} observações</strong>{history.comparisons.map(c=><p key={c.currency} className="small">{c.currency}: {fmt(c.firstCents,c.currency)} → {fmt(c.lastCents,c.currency)} · variação {fmt(c.changeCents,c.currency)}</p>)}<div style={{maxHeight:240,overflow:"auto"}}>{history.items.map(r=><p key={r.date+r.currency} className="small">{r.date} · {fmt(r.amountCents,r.currency)} · {r.source}</p>)}</div></>}
+ <p role="status" className="small muted">{busy?"Processando…":msg}</p></section>;
+}
 type VehicleReport={vehicle:{id:number;title:string};selectedCount:number;missingAmount:number;undated:number;duplicateLinkedRecords:number;groups:{currency:string;kind:Kind;status:string;count:number;amountCents:number}[];due:{id:number;title:string;kind:Kind;date:string;days:number}[];dueCount:number};
 function VehiclePlanning({vehicles,revision,onOpen}:{vehicles:Entry[];revision:Entry[];onOpen:(id:number)=>void}){
  const now=new Date(),day=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
@@ -85,6 +102,7 @@ export default function Veiculos(){
   <VehiclePlanning vehicles={parent} revision={rows} onOpen={recordId=>{const r=rows.find(x=>x.id===recordId);if(r){change(r.kind);select(r);}}}/>
   <div className="seg" style={{flexWrap:"wrap"}}>{kinds.map(([k,label])=><button key={k} className={k===kind?"on":""} disabled={busy} onClick={()=>change(k)}>{label}</button>)}</div>
   {kind==="seguro"&&<InsurancePlanning rows={rows}/>}
+  {kind==="anuncio"&&<ListingPriceHistory rows={rows}/>}
   {kind==="anuncio"&&<section className="panel" style={{padding:14,display:"grid",gap:8}}>
    <strong>Importar anúncios salvos</strong>
    <p className="muted small">Cole uma lista JSON ou abra um arquivo local (até 200 anúncios e 1 MiB). Use preço como texto decimal, com moeda explícita; não há busca no Marketplace nem visita automática aos links.</p>

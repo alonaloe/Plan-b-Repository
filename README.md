@@ -63,3 +63,8 @@ Portabilidade de pontos GPX/KML, duração/franquia/cobertura nos seguros e suge
 - Geografia: caminho mínimo sobre rede JSON fornecida pelo proprietário, respeitando ligações de sentido único; rede fictícia de exemplo, exportação GPX de até 21 nós, sem mapa rodoviário externo.
 - Marketplace: histórico de preços observados manualmente por anúncio, data e moeda, comparação por moeda, sem atualizar o preço original; persistência em backup.
 - Mamon: revisão de possíveis transferências entre contas de ativo na mesma moeda (valores opostos, até 3 dias, dentro do recorte escolhido), apenas pares exclusivos; confirmação transacional, desvinculação, backup com novos identificadores. Sem movimentações bancárias.
+
+### Desktop Alpha 114 (branch de desenvolvimento)
+- Geografia: redes GeoJSON LineString WGS84 com `properties.oneWay` booleano, prévia de vértices e ligações, seleção de nós e esquema local do caminho. Conecta apenas vértices de coordenadas iguais, sem deduzir cruzamentos, sem mapas ou tráfego externos.
+- Marketplace: atualização em lote de observações de preço com URL HTTPS exata, prévia e confirmação, rejeição de conflitos/ambiguidades. Metas de preço persistentes por anúncio e moeda; relatório local distingue observação recente, antiga e ausente. Não compra nem consulta lojas.
+- Mamon: extrato bancário OFX 2.x XML UTF-8, uma conta de ativo e moeda compatível, revisão/deduplicação, sem armazenar número de conta do arquivo ou alterar saldos. OFX 1.x SGML e extratos de cartão/investimento ainda não são suportados.

@@ -375,3 +375,13 @@ memória pessoal adicional, ferramenta de ação ou envio externo é usado
 pelo cliente Plan-B. Confira o resultado: a IA pode errar. Arquive
 somente a análise revisada se desejar; imagem e lista não são arquivadas.
 Ollama e modelo visual devem estar instalados; não há download automático.
+
+ALPHA 107 — TRANSFERÊNCIA DE LOCAIS GEOJSON
+Geografia e Google > Mapa geográfico > Transferir locais.
+Importe FeatureCollection GeoJSON WGS84 de pontos (longitude, latitude),
+até 500 elementos e 2 MiB. Veja a prévia e escolha novos pontos. Duplicados
+por nome normalizado e coordenadas arredondadas a 6 casas não substituem
+locais existentes. Mudanças durante a revisão exigem nova prévia.
+Exporte os pontos do filtro atual, com notas e endereços; o arquivo pode
+conter informações privadas. Sem envio à internet e sem vínculos internos.
+Não importa trajetos, polígonos, altitude, KML nem geocodifica endereços.

@@ -23,3 +23,9 @@ export function projectGeo(lat:number,lon:number,v:GeoView,width:number,height:n
 export function unprojectGeo(x:number,y:number,v:GeoView,width:number,height:number){
  return {latitude:v.latitude-(y-height/2)/height*180/v.zoom,longitude:v.longitude+(x-width/2)/width*360/v.zoom};
 }
+
+// Export only mapped points; internal IDs and card links never leave the local file.
+export function exportGeoJson(places:GeoPlace[]){
+ const points=places.filter(p=>typeof p.latitude==="number"&&Number.isFinite(p.latitude)&&Math.abs(p.latitude)<=90&&typeof p.longitude==="number"&&Number.isFinite(p.longitude)&&Math.abs(p.longitude)<=180);
+ return {type:"FeatureCollection" as const,features:points.map(p=>({type:"Feature" as const,geometry:{type:"Point" as const,coordinates:[p.longitude!,p.latitude!]},properties:{name:p.name,category:p.category,address:p.address,notes:p.notes}}))};
+}

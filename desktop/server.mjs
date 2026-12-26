@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.107";
+const VERSION = "2.1-desktop-alpha.108";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -249,6 +249,32 @@ function geoImportPreview(store,raw){
  }
  const digest=createHash("sha256").update(raw).update(JSON.stringify(items)).digest("hex");
  return {digest,total:data.features.length,skipped,items};
+}
+// Local listing import: explicitly supplied data only, no site requests or inferred prices.
+function listingKey(p){
+ if(p.url){try{const u=new URL(p.url);u.hash="";return "url:"+u.href;}catch{}}
+ const norm=x=>String(x??"").trim().normalize("NFC").toLocaleLowerCase("pt-BR");
+ return "fields:"+JSON.stringify([norm(p.title),norm(p.make),norm(p.model),p.year,p.odometer,p.unit,norm(p.provider)]);
+}
+function listingPreview(store,raw){
+ if(typeof raw!=="string"||!raw.trim()||Buffer.byteLength(raw)>1024*1024)fail(400,"Arquivo de anúncios vazio ou maior que 1 MiB");
+ let data;try{data=JSON.parse(raw.replace(/^\uFEFF/,""));}catch{fail(400,"JSON de anúncios inválido");}
+ if(!Array.isArray(data)||!data.length||data.length>200)fail(400,"Use uma lista JSON de 1 a 200 anúncios");
+ const allowed=["title","make","model","year","odometer","unit","price","currency","provider","url","notes","date"];
+ const known=new Set(store.list("vehicleRecords").filter(p=>p.kind==="anuncio").map(listingKey)),seen=new Set(),items=[];let skipped=0;
+ for(const [index,x] of data.entries()){
+  if(!plain(x)||Object.keys(x).some(k=>!allowed.includes(k))){skipped++;continue;}
+  const p={kind:"anuncio",title:x.title,make:x.make??"",model:x.model??"",year:x.year??null,odometer:x.odometer??null,unit:x.unit??"mi",amountCents:null,currency:x.currency??"USD",provider:x.provider??"",url:x.url??"",notes:x.notes??"",date:x.date??"",status:"ativo"};
+  if(Object.entries({title:200,make:80,model:100,provider:200,url:2000,notes:5000,date:10}).some(([k,max])=>typeof p[k]!=="string"||p[k].length>max||!p[k].isWellFormed()||/[\u0000-\u0008\u000b-\u001f\u007f]/.test(p[k]))||!p.title.trim()||p.year!==null&&(!Number.isInteger(p.year)||p.year<1886||p.year>2200)||p.odometer!==null&&(!Number.isSafeInteger(p.odometer)||p.odometer<0||!Object.hasOwn(x,"unit"))||!["mi","km"].includes(p.unit)||!["USD","BRL","EUR","CAD"].includes(p.currency)||p.date&&!validDay(p.date)){skipped++;continue;}
+  if(x.price!==undefined&&x.price!==null&&x.price!==""){
+   if(typeof x.price!=="string"||!/^\d{1,10}(?:\.\d{1,2})?$/.test(x.price)||!Object.hasOwn(x,"currency")){skipped++;continue;}
+   const [whole,fraction=""]=x.price.split(".");p.amountCents=Number(whole)*100+Number(fraction.padEnd(2,"0"));if(p.amountCents>100000000000){skipped++;continue;}
+  }
+  if(p.url){try{const u=new URL(p.url);if(u.protocol!=="https:"||u.username||u.password)throw Error("URL");u.hash="";p.url=u.href;if(p.url.length>2000)throw Error("URL");}catch{skipped++;continue;}}
+  p.title=p.title.trim();
+  const key=listingKey(p),status=known.has(key)?"existing":seen.has(key)?"duplicate":"new";seen.add(key);items.push({index,status,place:p});
+ }
+ return {digest:createHash("sha256").update(raw).update(JSON.stringify(items)).digest("hex"),total:data.length,skipped,items};
 }
 function vehicleCompare(store,b){
  if(!plain(b)||Object.keys(b).join(",")!=="ids"||!Array.isArray(b.ids)||b.ids.length<2||b.ids.length>10||b.ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(b.ids).size!==b.ids.length)fail(400,"Selecione de 2 a 10 veículos ou anúncios distintos");
@@ -1275,6 +1301,24 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           return json(res,{imported},201);
         }
         fail(400,"Operação de GeoJSON inválida");
+      }
+      if(kind==="vehicle-listings"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de anúncios inválida");
+        const b=await jsonBody(req);
+        if(parts[2]==="preview"&&plain(b)&&Object.keys(b).join(",")==="raw")return json(res,listingPreview(s,b.raw));
+        if(parts[2]==="import"){
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,raw,selected"||b.confirmed!==true||typeof b.digest!=="string"||!Array.isArray(b.selected)||!b.selected.length||b.selected.length>200||b.selected.some(i=>!Number.isSafeInteger(i)||i<0)||new Set(b.selected).size!==b.selected.length)fail(400,"Confirme somente anúncios selecionados");
+          const imported=s.transaction(()=>{
+            const preview=listingPreview(s,b.raw);
+            if(preview.digest!==b.digest)fail(409,"Anúncios ou arquivo mudaram; gere nova prévia");
+            const candidates=new Map(preview.items.filter(x=>x.status==="new").map(x=>[x.index,x.place]));
+            if(b.selected.some(i=>!candidates.has(i)))fail(400,"Selecione somente anúncios novos");
+            for(const i of b.selected)s.add("vehicleRecords",candidates.get(i));
+            return b.selected.length;
+          });
+          return json(res,{imported},201);
+        }
+        fail(400,"Operação de anúncios inválida");
       }
       if(kind==="geo-plan"||kind==="vehicle-compare"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de planejamento inválida");

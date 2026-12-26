@@ -364,3 +364,14 @@ A captura e a árvore são sequenciais, não atômicas; uma interface
 dinâmica pode mudar. O OCR pode ler dados visíveis; feche senhas e
 informações privadas. Não há clique, persistência automática ou fallback
 para captura de tela inteira.
+
+ALPHA 106 — ENTENDER JANELA COM IA LOCAL
+Na Central, capture Imagem + elementos e revise a imagem inteira.
+Detectar modelos Ollama, escolha um GGUF instalado com capacidade vision,
+informe sua pergunta e Analisar com IA local. A análise considera a
+imagem inteira (não o recorte OCR) e até os primeiros 40 elementos E1–E40.
+O recibo temporário vincula imagem e geometria à lista nativa. Nenhuma
+memória pessoal adicional, ferramenta de ação ou envio externo é usado
+pelo cliente Plan-B. Confira o resultado: a IA pode errar. Arquive
+somente a análise revisada se desejar; imagem e lista não são arquivadas.
+Ollama e modelo visual devem estar instalados; não há download automático.

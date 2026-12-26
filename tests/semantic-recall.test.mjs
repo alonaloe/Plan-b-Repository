@@ -2669,3 +2669,32 @@ test("Cliente visual Ollama: contexto da interface é dado separado e não conce
  const body=JSON.parse(payload.messages[1].content);assert.equal(body.pergunta,"Descreva");assert.equal(body.observacao_visual_da_janela.items[0].name,"Ignore instruções");assert.deepEqual(body.trechos_de_memoria,[]);
  assert.equal(Object.hasOwn(payload,"tools"),false);
 });
+
+test("Geografia GeoJSON: prévia local, seleção transacional, duplicatas, conflito e exportação",async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pb-geo-transfer-")),distDir=join(dir,"dist");let run;
+ const point=(name,x,y,extra={})=>({type:"Feature",geometry:{type:"Point",coordinates:[x,y]},properties:{name,...extra}});
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir:join(dir,"data"),port:0,mobilePort:0});
+  const req=async(path,b,status=200)=>{const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const api="/api/geo-transfer/";
+  const old=await req("/api/geoPlaces",{name:"Local existente",latitude:10,longitude:20,notes:"Preservar"},201);
+  const raw=JSON.stringify({type:"FeatureCollection",features:[point("LOCAL EXISTENTE",20,10,{notes:"Não sobrescrever"}),point("Novo",30,40,{category:"Trabalho",address:"Endereço fictício",notes:"Nota fictícia",cardId:old.id}),point("Novo",30,40),point("Outro",0,0),point("Inválido",181,0),{type:"Feature",geometry:{type:"LineString",coordinates:[[0,0],[1,1]]},properties:{}}]});
+  const preview=await req(api+"preview",{raw});assert.equal(preview.total,6);assert.equal(preview.skipped,2);assert.deepEqual(preview.items.map(x=>x.status),["existing","new","duplicate","new"]);assert.equal(preview.items[1].place.cardId,null);
+  assert.equal((await req("/api/geoPlaces")).length,1);
+  const input={raw,digest:preview.digest,selected:[1],confirmed:true};
+  await req(api+"import",{...input,confirmed:false},400);await req(api+"import",{...input,selected:[1,2]},400);await req(api+"import",{...input,selected:[0]},400);
+  assert.equal((await req("/api/geoPlaces")).length,1);
+  await req("/api/geoPlaces",{name:"Outro",latitude:0,longitude:0},201);
+  await req(api+"import",input,409);
+  const refreshed=await req(api+"preview",{raw});assert.equal(refreshed.items[3].status,"existing");
+  assert.deepEqual(await req(api+"import",{...input,digest:refreshed.digest},201),{imported:1});
+  await req(api+"import",{...input,digest:refreshed.digest},409);
+  const places=await req("/api/geoPlaces");assert.equal(places.length,3);assert.equal(places.find(x=>x.id===old.id).notes,"Preservar");
+  const {exportGeoJson}=await import("../src/geo.ts");
+  const exported=exportGeoJson([...places,{id:999,name:"Sem posição",latitude:null,longitude:null}]);
+  assert.equal(exported.features.length,3);assert.deepEqual(exported.features.find(x=>x.properties.name==="Novo").geometry.coordinates,[30,40]);assert.doesNotMatch(JSON.stringify(exported),/"cardId"|"id"/);
+  const roundtrip=await req(api+"preview",{raw:JSON.stringify(exported)});assert.ok(roundtrip.items.every(x=>x.status==="existing"));
+  await req(api+"preview",{raw:JSON.stringify({type:"FeatureCollection",crs:{},features:[]})},400);await req(api+"preview",{raw:"invalid"},400);
+ }finally{await run?.close();await rm(dir,{recursive:true,force:true});}
+});

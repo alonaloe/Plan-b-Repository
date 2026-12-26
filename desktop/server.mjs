@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.106";
+const VERSION = "2.1-desktop-alpha.107";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -229,6 +229,26 @@ function geoPlan(store,b){
  if(b.returnToStart)ordered.push(ordered[0]);
  const legs=[];let total=0;for(let i=1;i<ordered.length;i++){const km=airKm(ordered[i-1],ordered[i]);total+=km;legs.push({fromId:ordered[i-1].id,toId:ordered[i].id,km:Math.round(km*1000)/1000});}
  return {method:b.optimize?"nearest-neighbor":"selected-order",distanceType:"great-circle",stops:ordered.map(({id,name,latitude,longitude})=>({id,name,latitude,longitude})),legs,totalKm:Math.round(total*1000)/1000};
+}
+// GeoJSON point transfer is local only. No URLs, external CRS, or executable properties.
+const geoCategories=["Casa","Trabalho","Saúde","Serviços","Comércio","Veículos","Espiritualidade","Viagem","Outro"];
+function geoImportKey(p){return JSON.stringify([p.name.trim().normalize("NFC").toLocaleLowerCase("pt-BR"),Math.round(p.latitude*1e6),Math.round(p.longitude*1e6)]);}
+function geoImportPreview(store,raw){
+ if(typeof raw!=="string"||!raw.trim()||Buffer.byteLength(raw)>2*1024*1024)fail(400,"GeoJSON vazio ou maior que 2 MiB");
+ let data;try{data=JSON.parse(raw.replace(/^\uFEFF/,""));}catch{fail(400,"GeoJSON inválido");}
+ if(!plain(data)||data.type!=="FeatureCollection"||Object.hasOwn(data,"crs")||!Array.isArray(data.features)||data.features.length>500)fail(400,"Use FeatureCollection GeoJSON WGS84 com até 500 elementos");
+ const known=new Set(store.list("geoPlaces").filter(p=>p.latitude!==null&&p.longitude!==null).map(geoImportKey)),seen=new Set(),items=[];let skipped=0;
+ for(const [index,f] of data.features.entries()){
+  const g=f?.geometry,c=g?.coordinates,props=f?.properties??{};
+  if(!plain(f)||f.type!=="Feature"||!plain(g)||Object.hasOwn(f,"crs")||Object.hasOwn(g,"crs")||g.type!=="Point"||!Array.isArray(c)||c.length!==2||!c.every(n=>typeof n==="number"&&Number.isFinite(n))||Math.abs(c[0])>180||Math.abs(c[1])>90||!plain(props)){skipped++;continue;}
+  const name=props.name??props.title??("Ponto "+c[1]+", "+c[0]),address=props.address??"",notes=props.notes??"";
+  if([[name,160],[address,500],[notes,4000]].some(([v,max])=>typeof v!=="string"||v.length>max||!v.isWellFormed()||/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v))||!name.trim()){skipped++;continue;}
+  const place={name:name.trim(),category:geoCategories.includes(props.category)?props.category:"Outro",address,notes,latitude:c[1],longitude:c[0],cardId:null};
+  const key=geoImportKey(place),status=known.has(key)?"existing":seen.has(key)?"duplicate":"new";
+  seen.add(key);items.push({index,status,place});
+ }
+ const digest=createHash("sha256").update(raw).update(JSON.stringify(items)).digest("hex");
+ return {digest,total:data.features.length,skipped,items};
 }
 function vehicleCompare(store,b){
  if(!plain(b)||Object.keys(b).join(",")!=="ids"||!Array.isArray(b.ids)||b.ids.length<2||b.ids.length>10||b.ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(b.ids).size!==b.ids.length)fail(400,"Selecione de 2 a 10 veículos ou anúncios distintos");
@@ -1238,6 +1258,24 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         fail(400,"Operação Autopilot inválida");
       }
       if(kind==="nucleo-local"&&parts.length===3&&method==="POST"){const b=await jsonBody(req);if(parts[2]==="record")return json(res,s.createNucleoRecord(b),201);if(parts[2]==="undo")return json(res,s.undoNucleoRecord(b));fail(404,"Operação não encontrada");}
+      if(kind==="geo-transfer"){
+        if(parts.length!==3||q.size||method!=="POST")fail(405,"Operação de GeoJSON inválida");
+        const b=await jsonBody(req);
+        if(parts[2]==="preview"&&plain(b)&&Object.keys(b).join(",")==="raw")return json(res,geoImportPreview(s,b.raw));
+        if(parts[2]==="import"){
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,digest,raw,selected"||b.confirmed!==true||typeof b.digest!=="string"||!Array.isArray(b.selected)||!b.selected.length||b.selected.length>500||b.selected.some(i=>!Number.isSafeInteger(i)||i<0)||new Set(b.selected).size!==b.selected.length)fail(400,"Confirme os pontos selecionados");
+          const imported=s.transaction(()=>{
+            const preview=geoImportPreview(s,b.raw);
+            if(preview.digest!==b.digest)fail(409,"Locais ou arquivo mudaram; gere nova prévia");
+            const candidates=new Map(preview.items.filter(x=>x.status==="new").map(x=>[x.index,x.place]));
+            if(b.selected.some(i=>!candidates.has(i)))fail(400,"Selecione somente pontos novos");
+            for(const i of b.selected)s.add("geoPlaces",candidates.get(i));
+            return b.selected.length;
+          });
+          return json(res,{imported},201);
+        }
+        fail(400,"Operação de GeoJSON inválida");
+      }
       if(kind==="geo-plan"||kind==="vehicle-compare"){
         if(parts.length!==2||q.size||method!=="POST")fail(405,"Operação de planejamento inválida");
         const b=await jsonBody(req);return json(res,kind==="geo-plan"?geoPlan(s,b):vehicleCompare(s,b));

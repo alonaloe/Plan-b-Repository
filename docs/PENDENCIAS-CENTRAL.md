@@ -69,3 +69,5 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 108: importação local de anúncios JSON com seleção transacional, duplicatas por URL ou identidade descritiva, comparação lado a lado de 2–10 anúncios, sem conversão monetária. Pendente ingestão de fontes autorizadas, pesquisa/validação de anúncios reais, cotação e integração oficial de seguradoras/Marketplace; nenhuma automação externa de compra.
 
 - Alpha 109: pesquisa paginada de extratos Mamon por conta, período, descrição e direção, totais precisos por moeda e exportação JSON confirmada vinculada à consulta. Pendentes conectores bancários autorizados, classificação automática revisável, importação de passivos e suporte a outros formatos de extrato.
+
+- Alpha 110: categorização revisável de extratos Mamon com regras locais em português/inglês, prévia paginada e confirmação transacional, totais por categoria e persistência em backup. Pendente regras personalizadas e aprendizagem revisável, análise mensal, conectores oficiais e validação física. Não é classificador semântico por IA e não executa transações.

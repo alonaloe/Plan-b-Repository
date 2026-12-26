@@ -11,7 +11,7 @@ import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} 
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
 import { createAutoControl, autoControlSummary, validateScreenCapture, validWindowTarget, validateWindowElements, validateWindowVisual } from "./autocontrol.mjs";
-import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory} from "./mamon-bridge.mjs";
+import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,financePeriodReport,statementHistory,statementClassification,statementCategories} from "./mamon-bridge.mjs";
 import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.109";
+const VERSION = "2.1-desktop-alpha.110";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -40,7 +40,7 @@ const schema = {
   chords: { name:"",frets:"",notes:"" },
   lessons: { text:"",source:"manual",active:true },
   improvements: { title:"",description:"",area:"geral",priority:"media",status:"proposta",source:"owner" },
-  financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0},
+  financeMovements: {accountId:null,key:"",date:"",description:"",amountCents:0,category:null},
   financeAccounts: {name:"",provider:"",kind:"ativo",currency:"USD",balanceCents:0,asOf:"",notes:""},
   rateObservations: {productId:"",name:"",currency:"USD",apyBps:0,feeMonthlyCents:0,capCents:null,fallbackBps:null,promoMonths:12,observedOn:"",validUntil:"",eligibility:"unknown",sourceUrl:"",notes:""},
   vehicleRecords: {kind:"veiculo",title:"",vehicleId:null,make:"",model:"",year:null,vin:"",plate:"",odometer:null,unit:"mi",amountCents:null,currency:"USD",date:"",dueDate:"",provider:"",url:"",status:"ativo",notes:"",cardId:null,geoId:null,transactionId:null},
@@ -302,7 +302,8 @@ function createStore(dataDir) {
     if(kind==="financeMovements"){
       if(!Number.isSafeInteger(row.accountId)||row.accountId<1||typeof row.key!=="string"||!(/^[a-f0-9]{64}$/).test(row.key)||!validDay(row.date)||typeof row.description!=="string"||!row.description.trim()||row.description.length>500||!Number.isSafeInteger(row.amountCents)||Math.abs(row.amountCents)>100000000000||row.amountCents===0)fail(400,"Lançamento de extrato inválido");
       requireRecord("financeAccounts",row.accountId);
-      if(list("financeMovements").some(r=>r.accountId===row.accountId&&r.key===row.key))fail(409,"ID de extrato já cadastrado");
+      if(row.category!=null&&!statementCategories.includes(row.category))fail(400,"Categoria inválida");
+      if(list("financeMovements").some(r=>r.id!==row.id&&r.accountId===row.accountId&&r.key===row.key))fail(409,"ID de extrato já cadastrado");
     }
     if(kind==="financeAccounts"||kind==="rateObservations"){
       const date=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
@@ -1334,6 +1335,22 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         const account=s.requireRecord("financeAccounts",b.accountId),existing=s.list("financeMovements").filter(r=>r.accountId===account.id);
         if(parts[2]==="list")return json(res,{rows:existing.slice(0,2000),total:existing.length,currency:account.currency});
         if(parts[2]==="search"||parts[2]==="export")return json(res,statementHistory(account,existing,b,parts[2]==="export"));
+        if(parts[2]==="classify-preview")return json(res,statementClassification(account,existing,b));
+        if(parts[2]==="classify-apply"){
+          if(Object.keys(b).sort().join(",")!=="accountId,choices,confirmed,digest,from,page,to"||b.confirmed!==true||typeof b.digest!=="string"||!Array.isArray(b.choices)||b.choices.length<1||b.choices.length>50||
+             b.choices.some(c=>!plain(c)||Object.keys(c).sort().join(",")!=="category,id"||!Number.isSafeInteger(c.id)||c.id<1||!(c.category===null||statementCategories.includes(c.category)))||new Set(b.choices.map(c=>c.id)).size!==b.choices.length)fail(400,"Confirme categorias válidas e distintas");
+          const filter={accountId:account.id,from:b.from,to:b.to,page:b.page};
+          const updated=s.transaction(()=>{
+            const preview=statementClassification(account,s.list("financeMovements"),filter);
+            if(preview.digest!==b.digest)fail(409,"Classificação desatualizada; consulte novamente");
+            const permitted=new Map(preview.items.map(r=>[r.id,r]));
+            if(b.choices.some(c=>!permitted.has(c.id)))fail(400,"Selecione apenas movimentos da página revisada");
+            let changed=0;
+            for(const c of b.choices)if(permitted.get(c.id).category!==c.category){s.save("financeMovements",c.id,{category:c.category});changed++;}
+            return changed;
+          });
+          return json(res,{updated});
+        }
         if(parts[2]==="reconcile")return json(res,{...reconcile(existing,b.from,b.to,b.openingCents,b.closingCents),currency:account.currency});
         if(!["preview","import"].includes(parts[2]))fail(404,"Operação não encontrada");
         if(account.kind!=="ativo")fail(400,"Esta versão importa apenas extratos de ativos");

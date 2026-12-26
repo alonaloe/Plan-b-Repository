@@ -12,7 +12,7 @@ const timeout=setTimeout(()=>{console.error("Tempo de teste do supervisor excedi
 try{
  const result=await supervise({getVersion:()=>({dir:root}),dataDir,signal:controller.signal,maxRestarts:0,log:(message,url)=>{
   if(message==="Servidor local em execução:"&&!probe){
-   probe=(async()=>{const r=await fetch(url+"/api/ping");assert.equal(r.status,200);assert.equal((await r.json()).version,"2.1-desktop-alpha.109");})().finally(()=>controller.abort());
+   probe=(async()=>{const r=await fetch(url+"/api/ping");assert.equal(r.status,200);assert.equal((await r.json()).version,"2.1-desktop-alpha.110");})().finally(()=>controller.abort());
   }
  }});
  assert.ok(probe,"Servidor não notificou prontidão");await probe;assert.equal(result.reason,"stopped");

@@ -49,3 +49,6 @@ Cada alteração na branch `main` é publicada automaticamente pelo Netlify (`np
 
 ### Desktop Alpha 109 (branch de desenvolvimento)
 Mamon: busca local paginada por descrição, período e direção em extratos importados; totais em centavos e exportação JSON confirmada. Não envia dados financeiros a terceiros.
+
+### Desktop Alpha 110 (branch de desenvolvimento)
+Mamon: categorias dos movimentos por regras locais de palavras-chave, revisão e confirmação por página, totais por categoria e persistência. Sem alterar extratos ou realizar operações financeiras.

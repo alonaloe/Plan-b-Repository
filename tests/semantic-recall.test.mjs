@@ -2758,3 +2758,44 @@ test("Mamon histórico: acessa após 2 mil registros e limita exportação exten
  assert.equal(page.count,5101);assert.equal(page.rows.length,1);assert.equal(page.credits,5101);assert.equal(page.exportable,false);
  assert.throws(()=>statementHistory(account,rows,{...filter,digest:page.digest,confirmed:true},true),/5 mil/);
 });
+
+test("Mamon categorias: sugestões locais, revisão transacional, isolamento, persistência e backup",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-mamon-category-")),distDir=join(root,"dist"),dataDir=join(root,"data");let run;
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const req=async(path,b,status=200,method=b===undefined?"GET":"POST")=>{const r=await fetch(run.url+path,{method,headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
+  const account=await req("/api/financeAccounts",{name:"Conta demonstração",currency:"USD",kind:"ativo",balanceCents:9000,asOf:"2026-01-31"},201);
+  const other=await req("/api/financeAccounts",{name:"Outra demonstração",currency:"BRL",kind:"ativo",balanceCents:100,asOf:"2026-01-31"},201);
+  async function ingest(accountId,lines){const csv="id,date,description,amount\n"+lines.join("\n");const p=await req("/api/mamon-statement/preview",{accountId,csv});return req("/api/mamon-statement/import",{accountId,csv,digest:p.digest,confirmed:true},201);}
+  await ingest(account.id,["a,2026-01-01,Salário,100.00","b,2026-01-02,Café,-2.25","c,2026-01-03,Gasolina supermercado,-10.00","d,2026-01-04,Descrição desconhecida,-3.00","e,2026-01-05,Pix,5.00","f,2026-02-01,Rent,-10.00"]);
+  await ingest(other.id,["z,2026-01-02,Café,-50.00"]);
+  const preview="/api/mamon-statement/classify-preview",apply="/api/mamon-statement/classify-apply",filter={accountId:account.id,from:"2026-01-01",to:"2026-01-31",page:1};
+  const list=()=>req("/api/mamon-statement/list",{accountId:account.id});
+  const before=await list(),p=await req(preview,filter);assert.equal(p.count,5);assert.equal(p.summary.length,1);assert.deepEqual(p.summary[0],{category:null,count:5,credits:10500,debits:1525});
+  const find=(name)=>p.items.find(r=>r.description===name),salary=find("Salário"),coffee=find("Café"),ambiguous=find("Gasolina supermercado"),unknown=find("Descrição desconhecida"),pix=find("Pix");
+  assert.equal(salary.suggestion,"Renda");assert.equal(coffee.suggestion,"Alimentação");assert.equal(ambiguous.suggestion,null);assert.equal(ambiguous.reason,"Descrição ambígua");assert.equal(unknown.suggestion,null);assert.equal(pix.suggestion,"Transferências");
+  assert.deepEqual(await list(),before);
+  const choices=[{id:salary.id,category:"Renda"},{id:coffee.id,category:"Alimentação"},{id:ambiguous.id,category:"Transporte"},{id:pix.id,category:"Transferências"}];
+  const body={...filter,digest:p.digest,confirmed:true,choices};
+  await req(apply,{...body,confirmed:false},400);
+  await req(apply,{...body,choices:[...choices,{id:unknown.id,category:"Inventada"}]},400);
+  const otherRow=(await req(preview,{...filter,accountId:other.id})).items[0];
+  await req(apply,{...body,choices:[...choices,{id:otherRow.id,category:"Alimentação"}]},400);
+  await req(apply,{...body,choices:[choices[0],choices[0]]},400);
+  assert.deepEqual(await list(),before);
+  assert.equal((await req(apply,body)).updated,4);await req(apply,body,409);
+  const after=await list();assert.deepEqual(after.rows.map(({id,key,date,description,amountCents,accountId})=>({id,key,date,description,amountCents,accountId})),before.rows.map(({id,key,date,description,amountCents,accountId})=>({id,key,date,description,amountCents,accountId})));
+  const q=await req(preview,filter);assert.equal(q.summary.find(x=>x.category==="Alimentação").debits,225);assert.equal(q.summary.find(x=>x.category==="Renda").credits,10000);assert.equal(q.summary.find(x=>x.category===null).debits,300);
+  assert.equal((await req(preview,{...filter,accountId:other.id})).items[0].category,null);
+  assert.equal((await req("/api/financeAccounts")).find(a=>a.id===account.id).balanceCents,9000);
+  await req("/api/financeMovements/"+coffee.id,{category:"Outros"},405,"PATCH");
+  const backup=await req("/api/export");assert.equal(backup.financeMovements.find(r=>r.id===coffee.id).category,"Alimentação");
+  await req("/api/import",backup);const copied=(await req("/api/financeAccounts")).find(a=>a.id!==account.id&&a.name===account.name);assert.ok(copied);
+  assert.equal((await req(preview,{...filter,accountId:copied.id})).summary.find(x=>x.category==="Alimentação").debits,225);
+  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});
+  const persisted=await req(preview,filter);assert.equal(persisted.items.find(r=>r.id===coffee.id).category,"Alimentação");
+  assert.equal((await req(apply,{...filter,digest:persisted.digest,confirmed:true,choices:[{id:coffee.id,category:null}]})).updated,1);
+  assert.equal((await req(preview,filter)).items.find(r=>r.id===coffee.id).category,null);
+  const report=await req("/api/mamon-report",{from:filter.from,to:filter.to});assert.equal(report.accounts.find(a=>a.id===account.id).net,8975);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

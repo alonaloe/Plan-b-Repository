@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 130 (PAREAMENTO E FILA MÓVEL)
+PLAN-B DESKTOP 2.1 — ALPHA 131 (PREPARAÇÃO AUTOMÁTICA LOCAL)
 
 JANELA NATIVA
 Extraia em pasta nova. Com as duas versões fechadas, faça backup e copie a pasta Dados anterior para a pasta nova. Abra Plan-B.exe (Windows x64). O servidor inicia e encerra com a janela. Runtime Microsoft Edge WebView2 oficial necessário; Node e .NET inclusos. Não abra servidor separado ao mesmo tempo. Launcher.cmd continua disponível para manutenção. Links HTTPS externos só abrem no navegador padrão após confirmação. Executável experimental sem assinatura.
@@ -457,3 +457,17 @@ ALPHA 117 — CLAUDE ONLINE NO MESMO NÚCLEO
 
 ALPHA 130 — LINK TEMPORÁRIO E CONTINUIDADE DA FILA
 No Desktop, gere link e código de pareamento. Copie/cole o link na barra de endereço do mesmo navegador do telefone, confira o nome e toque Vincular. Uso único, 10 minutos; transfira só por meio privado. Após revogação, o destino do último PC persiste localmente sem token, inclusive para novas capturas e documentos; vincule novamente à mesma instalação. Outro PC não recebe pendências com destino anterior. Não limpe os dados do navegador; a fila é isolada por endereço e perfil. Mantenha os documentos originais e exporte capturas importantes. Se o cache antigo ainda estiver ativo, feche todas as abas da ponte e reabra antes de gerar um novo link. Teste físico segue pendente.
+
+ALPHA 131 — PREPARAÇÃO AUTOMÁTICA ANTES DE ABRIR
+- Abra Plan-B.exe normalmente. Se não houver preferência explícita anterior,
+  a abertura Windows verifica Ollama e inicia a instalação padrão local se
+  necessário. O servidor aguarda uma tentativa limitada antes de liberar a
+  janela; se falhar, o restante do Plan-B continua disponível.
+- A opção Núcleo > Preparar Ollama ao abrir o Plan-B permite desativar a
+  preparação. Uma desativação anterior é preservada.
+- Nenhum download de programa/modelo é automático. Se ainda faltar Ollama ou
+  um modelo conversacional, faça a preparação inicial uma vez com internet
+  via Preparar-IA-Offline.cmd e depois abra apenas Plan-B.exe.
+- O serviço iniciado pelo Plan-B usa loopback e OLLAMA_NO_CLOUD=1. Se Ollama
+  já estiver aberto, a configuração de nuvem dele não é alterada nem validada.
+  O Plan-B não encerra processos externos nem reenvia perguntas.

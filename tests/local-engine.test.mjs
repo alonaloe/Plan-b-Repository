@@ -115,3 +115,86 @@ test("Desktop: recuperação opt-in persistente, recursos locais e recuperação
   await req(base+"engine-recovery",{confirmed:true,enabled:false});await run.close();run=null;run=await open();assert.equal((await req(base+"status")).engine.recovery.enabled,false);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Alpha 131: abertura Windows prepara antes de retornar, desativação anterior preservada e falha opcional não impede tarefas",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-startup-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run;
+ const open=()=>startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:f.opts,autoStartDefault:true});
+ const request=async(path,b,code=200)=>{
+  const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});
+  assert.equal(r.status,code,await r.clone().text());return r.json();
+ };
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await open();
+  assert.equal(f.counters().launches,1); // no polling after ready
+  const a=await request("/api/nucleo-assistant/status");
+  assert.equal(a.engine.autoStart,true);assert.equal(a.engine.starting,false);assert.equal(a.state,"ready");
+  assert.equal((await request("/api/nucleo-assistant/chat",{prompt:"Teste fictício"})).text,"Resposta fictícia");
+  await run.close();run=null;f.installed(false);
+  run=await open();
+  const missing=await request("/api/nucleo-assistant/status");
+  assert.equal(missing.engine.result,"not-installed");assert.equal(missing.state,"unavailable");
+  assert.ok((await request("/api/spaces")).length);
+  assert.match((await request("/api/nucleo-assistant/chat",{prompt:"Teste"},503)).error,/Ollama não foi encontrado/);
+  await request("/api/nucleo-assistant/engine-auto",{confirmed:true,enabled:false});
+  await run.close();run=null;f.installed(true);
+  run=await open();
+  assert.equal((await request("/api/nucleo-assistant/status")).engine.autoStart,false);
+  assert.equal(f.counters().launches,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 131: deadline e cancelamento interrompem a preparação sem iniciar processo tardio",async()=>{
+ const f=fixture();
+ const stalled={models:signal=>new Promise((resolve,reject)=>signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true}))};
+ const manager=createLocalEngineManager({...f.opts,ollama:stalled,startTimeoutMs:40});
+ try{
+  const out=await manager.start();assert.equal(out.result,"unresponsive");assert.equal(out.starting,false);assert.equal(f.counters().launches,0);
+  const task=manager.start();manager.cancelStart();assert.equal((await task).result,"cancelled");assert.equal(f.counters().launches,0);
+ }finally{await manager.close();}
+});
+
+test("Alpha 131: preparação pode iniciar motor sem modelo; nunca baixa nem usa modelo de nuvem",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-startup-model-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run;
+ f.ollama.chatModels=async()=>{await f.ollama.models();return [];};
+ f.ollama.chat=async()=>assert.fail("Não pode executar inferência sem modelo");
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:f.opts,autoStartDefault:true});
+  const status=await (await fetch(run.url+"/api/nucleo-assistant/status")).json();
+  assert.equal(status.engine.result,"running");assert.equal(status.state,"no-model");
+  const r=await fetch(run.url+"/api/nucleo-assistant/chat",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({prompt:"Teste"})});
+  assert.equal(r.status,503);assert.match((await r.json()).error,/Nenhum modelo conversacional/);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 131: pergunta feita durante preparação manual espera a mesma tentativa de inicialização",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-engine-wait-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run,release,gate=new Promise(r=>release=r),probes=0;
+ const models=f.ollama.models;
+ f.ollama.models=async signal=>{if(++probes===1){await gate;}return models(signal);};
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:f.opts});
+  const post=(action,body)=>fetch(run.url+"/api/nucleo-assistant/"+action,{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify(body)});
+  assert.equal((await post("engine-start",{confirmed:true})).status,202);
+  const chat=post("chat",{prompt:"Teste fictício"});
+  await new Promise(r=>setTimeout(r,50));
+  assert.equal(f.counters().launches,0);assert.equal(probes,1);
+  release();const response=await chat;
+  assert.equal(response.status,200);assert.equal((await response.json()).text,"Resposta fictícia");assert.equal(f.counters().launches,1);
+ }finally{release();await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 131: prazo esgotado encerra apenas o processo próprio em preparação",async()=>{
+ const f=fixture();let launched=0,killed=0;
+ const manager=createLocalEngineManager({...f.opts,startTimeoutMs:50,ollama:{models:async signal=>{
+  if(!launched)throw Error("offline");
+  return new Promise((resolve,reject)=>signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true}));
+ }},spawnProcess:()=>{launched++;const child=new EventEmitter();child.kill=()=>{killed++;child.emit("exit",1);};return child;}});
+ try{
+  const out=await manager.start();assert.equal(out.result,"unresponsive");assert.equal(out.managed,false);assert.equal(launched,1);assert.equal(killed,1);
+ }finally{await manager.close();}
+});

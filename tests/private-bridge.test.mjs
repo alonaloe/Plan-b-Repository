@@ -55,3 +55,63 @@ test("Desktop: ativação verificada exige online, recusa Funnel, para e revoga 
   const manual=await req(base+"start",{...confirmed,origin:""});assert.equal(manual.verification,null);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
 });
+
+test("Tailscale: configura apenas a rota vazia com argumentos fixos e verifica de novo",async()=>{
+ const {createTailscaleSetup}=await import("../desktop/mobile-gateway.mjs");
+ let serve={},calls=[];
+ const setup=createTailscaleSetup({run:async args=>{
+  calls.push(args);
+  if(args[0]==="status")return JSON.stringify(status);
+  if(args[1]==="status")return JSON.stringify(serve);
+  serve=config();return "";
+ }});
+ assert.deepEqual(await setup(4190),{state:"ready",origin});
+ assert.deepEqual(calls,[["status","--json"],["serve","status","--json"],["serve","--bg","--https=443","http://127.0.0.1:4190"],["status","--json"],["serve","status","--json"]]);
+ for(const existing of [config(4187),{...config(),AllowFunnel:{[host+":443"]:true}},{Services:{test:{}}},config()]){
+  serve=existing;calls=[];
+  await setup(4190);
+  assert.deepEqual(calls,[["status","--json"],["serve","status","--json"]]);
+ }
+ serve={};calls=[];
+ await assert.rejects(setup(4190,()=>false),/cancelada/);
+ assert.equal(calls.length,2);
+ const failed=createTailscaleSetup({run:async args=>{
+  if(args[0]==="status")return JSON.stringify(status);
+  if(args[1]==="status")return "{}";
+  throw Error("secret account URL");
+ }});
+ assert.deepEqual(await failed(4190),{state:"setup-failed",origin,command:"tailscale serve --bg --https=443 http://127.0.0.1:4190"});
+});
+test("Desktop: configurar Serve não ativa ponte, bloqueia offline e concorrência, exige nova ativação",async()=>{
+ const {createTailscaleSetup}=await import("../desktop/mobile-gateway.mjs");
+ const root=await mkdtemp(join(tmpdir(),"pb-setup-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const socket=createServer();await new Promise(resolve=>socket.listen(0,"127.0.0.1",resolve));const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));
+ let run,serve={},release,entered,hold,commands=0;
+ const runner=async args=>{
+  if(args[0]==="status")return JSON.stringify(status);
+  if(args[1]==="status")return JSON.stringify(serve);
+  assert.deepEqual(args,["serve","--bg","--https=443","http://127.0.0.1:"+port]);
+  commands++;entered?.();if(hold)await hold;serve=config(port);return "";
+ };
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:port,privateProbe:createTailscaleProbe({run:runner}),privateSetup:createTailscaleSetup({run:runner})});
+  const base="/api/mobile-bridge/",confirmed={confirmed:true};
+  async function req(path,b,code=200){const r=await fetch(run.url+path,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,code,await r.clone().text());return r.json();}
+  await req(base+"configure-private",confirmed,409);
+  await req("/api/desktop-mode",{mode:"online",confirmed:true});
+  await req(base+"configure-private",{...confirmed,command:"funnel"},400);
+  assert.equal(commands,0);
+  hold=new Promise(r=>release=r);const waiting=new Promise(r=>entered=r);
+  const configuring=req(base+"configure-private",confirmed,409);await waiting;
+  await req(base+"configure-private",confirmed,409);await req(base+"start-verified",confirmed,409);
+  await req("/api/desktop-mode",{mode:"offline",confirmed:true});release();await configuring;
+  assert.equal((await req(base+"status")).enabled,false);
+  hold=null;entered=null;serve={};await req("/api/desktop-mode",{mode:"online",confirmed:true});
+  assert.equal((await req(base+"configure-private",confirmed)).state,"ready");
+  assert.equal(commands,2);
+  assert.equal((await req(base+"status")).enabled,false);
+  assert.equal((await req(base+"start-verified",confirmed)).verification,"verified");
+  await req(base+"configure-private",confirmed,409);
+ }finally{release?.();await run?.close();await rm(root,{recursive:true,force:true});}
+});

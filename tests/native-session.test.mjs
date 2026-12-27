@@ -26,7 +26,7 @@ function launch(root){
 test("Native shell lifecycle: verified package, real loopback, private shutdown and no production data",{timeout:25000},async()=>{
  const root=await fixture();let r;
  try{
-  r=launch(root);const url=await r.ready;assert.equal((await (await fetch(url+"/api/ping")).json()).version,"2.1-desktop-alpha.128");
+  r=launch(root);const url=await r.ready;assert.equal((await (await fetch(url+"/api/ping")).json()).version,"2.1-desktop-alpha.129");
   await assert.rejects(access(join(root,"Dados")));
   r.child.stdin.end("shutdown\n");assert.equal(await r.done,0);
   await assert.rejects(fetch(url+"/api/ping"));

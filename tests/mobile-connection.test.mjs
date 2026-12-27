@@ -53,6 +53,6 @@ test("PWA: diagnóstico recolhido e módulo incluído no cache de assets",async(
  const html=await readFile(new URL("../public/mobile/index.html",import.meta.url),"utf8"),app=await readFile(new URL("../public/mobile/app.js",import.meta.url),"utf8"),sw=await readFile(new URL("../public/mobile/sw.js",import.meta.url),"utf8");
  assert.match(html,/<details class="panel"><summary><strong>Diagnóstico da conexão com o PC/);
  for(const id of ["testConnection","cancelConnectionTest","connectionTestStatus"])assert.ok(html.includes('id="'+id+'"')&&app.includes('$("'+id+'")')||html.includes('id="'+id+'"')&&app.includes('"'+id+'"'));
- assert.match(sw,/planb-mobile-capture-v15/);assert.match(sw,/"\/connection-test.js"/);
+ assert.match(sw,/planb-mobile-capture-v16/);assert.match(sw,/"\/connection-test.js"/);
  assert.match(app,/post\("\/check",p,k,5000,signal\)/);
 });

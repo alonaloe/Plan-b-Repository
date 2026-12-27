@@ -8,7 +8,7 @@ import { registerSW } from "./pwa";
 import { setVoiceRate, voiceSupported } from "./voice";
 import { isDesktop, isOnline, ping, useNet } from "./net";
 import { onOutbox, syncOfflineChat, syncOutbox } from "./offline";
-/* Todos os módulos no mesmo pacote: depois de aberto uma vez, o Plan-B inteiro funciona sem internet. */
+/* Interface compartilhada; os recursos dependem das APIs e dos dados disponíveis no host. */
 import Central from "./modules/Central";
 import Mapas from "./modules/Mapas";
 import Mamon from "./modules/Mamon";
@@ -99,7 +99,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
       const spaces = await api.get<Space[]>("/api/spaces");
       set(2, { state: "ok", info: `${spaces.length} mapas · ${st.cards} cartões` });
       set(3, { state: "run" }); await pause(160);
-      set(3, { state: "ok", info: isDesktop ? "voz local ainda não disponível" : voiceSupported() ? "voz pronta" : "voz indisponível neste navegador" });
+      set(3, { state: "ok", info: isDesktop ? "voz local sob demanda · consulte a preparação do Núcleo" : voiceSupported() ? "voz pronta" : "voz indisponível neste navegador" });
       set(4, { state: "run" });
       const sw = await registerSW();
       set(4, { state: "ok", info: isDesktop ? "arquivos instalados na pasta" : sw ? "cache do programa ativo" : "cache ainda não confirmado" });

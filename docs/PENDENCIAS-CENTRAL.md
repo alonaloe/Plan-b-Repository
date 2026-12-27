@@ -107,3 +107,6 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 ### Alpha 132 — diagnóstico de dependências locais (CC-02/05)
 - Pastas fixas de voz e motores de documentos preparadas na abertura Windows; diagnóstico integrado e ação de reparação explícita, bloqueio de redirecionamentos/arquivos existentes. Descoberta de motores portáteis por operação sem reinício.
 - Pendente: instalador autenticado e fontes oficiais com assinatura/hash, teste físico de voz/PDF/OCR com DLLs e idiomas, inferência real e atualização preservando dados. Nada baixado automaticamente.
+
+### Alpha 133 — Plan-B Universal (CC-02/10/11)
+Fluxo de instalação comum para interface web e página privada do PC; desktop nativo não pede instalação web. Eventos tardios, cancelamento, confirmação distinta de solicitação, detecção de janela instalada e fallback de navegador; arquivo compartilhado cacheado na ponte. Menu Sistema comunica o host em uso, direciona à ponte e mantém ZIP antigo como opção secundária. Próximo: ampliar módulos da interface comum por capacidades explícitas e APIs privadas de escopo mínimo, identidade de conta/instalação e sincronização autenticada com conflitos. Não publicar servidor local na internet, não misturar bases nem usar o PIN para login na nuvem. Teste físico Android/iOS e Mac/Linux pendente.

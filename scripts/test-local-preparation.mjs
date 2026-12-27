@@ -34,5 +34,39 @@ try{
  await section.getByText("Motores de documentos",{exact:true}).waitFor();
  assert.ok(await section.getByText("Motor encontrado",{exact:true}).count()>0);
  assert.equal((await (await fetch(run.url+"/api/cards")).json()).length,0);
+ // A real narrow Desktop window shows its local role, not a browser installer.
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(run.url+"/#/sistema");
+ await page.getByText("Plan-B neste dispositivo",{exact:true}).waitFor();
+ await page.getByText("Núcleo central neste computador",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Abrir Captura rápida e ponte celular"}).click();
+ await page.getByText("Ponte celular",{exact:true}).waitFor();
+
+ // Cloud-shell presentation only: same compiled HTML, private marker removed
+ // on this test page, with temporary SQLite fixture and no external traffic.
+ const cloud=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:"block"});
+ const web=await cloud.newPage();
+ await web.route("**/*",async route=>{
+  const u=new URL(route.request().url());
+  if(u.origin!==run.url)return route.abort();
+  if(route.request().isNavigationRequest()){
+   const r=await route.fetch();return route.fulfill({response:r,body:(await r.text()).replace(/<meta name="planb-desktop" content="local">/g,"")});
+  }
+  if(u.pathname==="/api/ping")return route.fulfill({json:{ok:true}});
+  return route.continue();
+ });
+ await web.goto(run.url+"/#/sistema");
+ await web.getByText("Plan-B pelo navegador",{exact:true}).waitFor();
+ await web.evaluate(()=>{
+  const e=new Event("beforeinstallprompt",{cancelable:true});
+  Object.assign(e,{prompt:async()=>{},userChoice:Promise.resolve({outcome:"accepted"})});window.dispatchEvent(e);
+ });
+ await web.getByRole("button",{name:"Instalar o Plan-B neste dispositivo"}).click();
+ await web.getByText("Pedido aceito.",{exact:false}).waitFor();
+ await web.evaluate(()=>window.dispatchEvent(new Event("appinstalled")));
+ await web.waitForFunction(()=>document.querySelector('[data-testid="device-install-status"]')?.textContent.includes("Instalação confirmada pelo navegador."));
+ assert.equal(await web.getByRole("button",{name:"Baixar atalho web (.zip)"}).isVisible(),false);
+ await cloud.close();
+ console.log("PASS: painel universal local e web, tela de 390px e ciclo de instalação simulado");
  console.log("PASS: abertura automática do painel, pastas, atualização de motores e nenhuma inferência real");
 }finally{await browser?.close();await run?.close();await rm(temp,{recursive:true,force:true,maxRetries:3});}

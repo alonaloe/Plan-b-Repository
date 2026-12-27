@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Download, Upload, MonitorDown, Smartphone, Trash2, Brain, Activity, History, Settings2, Plus, AlertCircle, Info, Volume2, CheckCircle2, FolderDown, Sparkles, Lightbulb, GraduationCap, WifiOff, RefreshCw, BarChart3, Palette } from "lucide-react";
 import { api, type Improvement, type JobView, type Lesson, type LogEntry, type Memory, type Settings, type Status } from "../api";
 import { MODEL_LABEL, useApp } from "../store";
 import { Field, PageHead, fmtDate, useData, useToast } from "../ui";
 import { speak } from "../voice";
-import { canInstall, install, isInstalled, registerSW } from "../pwa";
+import { deviceInstall, registerSW } from "../pwa";
+import { installMessages, installResults } from "../device-install.mjs";
 import { prepareOfflineData } from "../prepareOffline";
 import { downloadDesktop, productionUrl } from "../desktop";
 import { isDesktop, useNet } from "../net";
@@ -228,7 +229,7 @@ export const VERSIONS = [
 ];
 
 export default function Sistema() {
-  const { pulse, currency, setCurrency, bump, reloadSpaces, settings } = useApp();
+  const { pulse, currency, setCurrency, bump, reloadSpaces, settings, go } = useApp();
   const toast = useToast();
   const { data: status, reload: reloadStatus } = useData<Status>("/api/status", pulse);
   const [level, setLevel] = useState<"" | "erro" | "info">("");
@@ -240,7 +241,8 @@ export default function Sistema() {
   const [includeProfile, setIncludeProfile] = useState(false);
   const [importing, setImporting] = useState(false);
   const [backupReceipt, setBackupReceipt] = useState("");
-  const [, force] = useState(0);
+  const installState = useSyncExternalStore(deviceInstall.subscribe, deviceInstall.state);
+  const [installStatus, setInstallStatus] = useState("");
   const net = useNet();
   const [preparing, setPreparing] = useState(false);
   const [offlineStatus, setOfflineStatus] = useState("");
@@ -307,7 +309,7 @@ export default function Sistema() {
           <div>
             <div className="kicker">Versão instalada</div>
             <h2 className="display">Plan-B {status?.version ?? "2.1"}</h2>
-            <p className="muted small">{isDesktop ? "Versão local: os dados ficam nesta pasta; atualizações e sincronização com a nuvem ainda são manuais." : "Atualiza sozinho: cada nova versão publicada chega no PC e no celular ao abrir o programa."}</p>
+            <p className="muted small">{isDesktop ? "Versão local: os dados ficam nesta pasta; atualizações e sincronização com a nuvem ainda são manuais." : "Usa a mesma interface no computador e no celular. Atualizações do navegador são aplicadas quando a nova versão estiver disponível e as janelas antigas forem fechadas."}</p>
           </div>
         </div>
         <div className="checks">
@@ -321,34 +323,41 @@ export default function Sistema() {
 
       <div className="sys-grid">
         <section className="panel">
-          <header className="panel-head"><h3><MonitorDown size={16} /> Programa no computador</h3></header>
-          <div className="pad">
-            {isDesktop && <p className="ok-text">Executando a partir da pasta no computador. Núcleo local de comandos; não usa a IA online.</p>}
-            {!isDesktop && <>
+          <header className="panel-head"><h3><MonitorDown size={16} /> Plan-B neste dispositivo</h3></header>
+          <div className="pad universal-install">
             <div className="desk-box">
-              <FolderDown size={26} className="accent" />
+              <Smartphone size={24} className="accent" />
               <div className="grow">
-                <strong>Pasta Plan-B para Windows</strong>
-                <p className="muted small">Baixe, extraia e dê dois cliques em <span className="mono">Plan-B.cmd</span>: abre em janela própria, com ícone, como programa. Inclui “Criar atalhos” para a Área de Trabalho e o Menu Iniciar. O login e a cópia offline ficam dentro da pasta.</p>
+                <strong>{isDesktop ? "Núcleo central neste computador" : "Plan-B pelo navegador"}</strong>
+                <p className="muted small" role="status" data-testid="device-install-status">{installMessages[installState]}</p>
               </div>
-              <button className="btn btn-accent" onClick={() => downloadDesktop().catch((e) => toast((e as Error).message, "erro"))}><Download size={15} /> Baixar pasta (.zip)</button>
             </div>
-            <p className="muted xs">Abre: <span className="mono">{productionUrl()}</span> · Na primeira abertura, entre na sua conta Netlify dentro da janela.</p>
-            <div className="kicker" style={{ marginTop: 14 }}>Preparar para uso offline</div>
-            <p className="muted small">Guarde os dados dos módulos neste aparelho antes de desconectar. O Núcleo offline usa comandos locais; os modelos online precisam de internet.</p>
-            <button className="btn btn-ghost" disabled={preparing || !net.online} onClick={prepareOffline}><Download size={15} /> {preparing ? "Preparando…" : "Preparar cópia offline"}</button>
-            {offlineStatus && <p role="status" className="muted small">{offlineStatus}</p>}
-            <div className="kicker" style={{ marginTop: 14 }}>Ou instale direto pelo navegador</div>
-            {isInstalled() ? <p className="ok-text"><CheckCircle2 size={14} /> Você está usando o Plan-B instalado, em janela própria.</p> : canInstall() ? (
-              <button className="btn btn-accent" onClick={async () => { await install(); force((n) => n + 1); }}><MonitorDown size={15} /> Instalar o Plan-B neste dispositivo</button>
-            ) : <p className="muted small">Se o botão de instalar não aparecer, use o menu do navegador:</p>}
-            <ol className="steps">
-              <li><strong>Windows (Edge ou Chrome):</strong> menu ⋯ → Aplicativos → Instalar Plan-B. Ele ganha ícone no Menu Iniciar e na barra de tarefas e abre em janela própria, como um programa.</li>
-              <li><strong>Android (Chrome):</strong> menu ⋮ → Adicionar à tela inicial / Instalar app.</li>
-              <li><strong>iPhone (Safari):</strong> Compartilhar → Adicionar à Tela de Início.</li>
-            </ol>
+            {isDesktop ? <>
+              <p className="muted small">Os dados e a IA local pertencem a esta instalação. O telefone pode acessar as funções autorizadas do PC pela ponte privada, sem instalar outra versão executável. A interface da ponte ainda oferece apenas parte dos módulos.</p>
+              <button className="btn btn-accent" onClick={() => go({module:"captura"})}><Smartphone size={15} /> Abrir Captura rápida e ponte celular</button>
+              <p className="muted small">O PC deve estar ligado e a conexão privada configurada. A fila do telefone não é a mesma base de dados da versão web.</p>
+            </> : <>
+              <p className="muted small">Abra o mesmo endereço da versão web nos seus dispositivos e use o acesso autorizado. O modo web e o servidor local do PC ainda são separados; instalar o atalho não sincroniza os dois bancos.</p>
+              {(installState==="prompt"||installState==="busy") && <button className="btn btn-accent" disabled={installState==="busy"} onClick={async()=>setInstallStatus(installResults[await deviceInstall.install()])}><MonitorDown size={15} /> Instalar o Plan-B neste dispositivo</button>}
+              {installStatus && <p className="muted small" role="status">{installStatus}</p>}
+              {["manual","prompt","busy"].includes(installState)&&<details className="install-help"><summary>Instalar pelo menu do navegador</summary>
+                <ol className="steps">
+                  <li><strong>Windows, Mac ou Linux:</strong> procure Instalar app no menu do navegador compatível.</li>
+                  <li><strong>Android:</strong> menu do Chrome → Adicionar à tela inicial / Instalar app.</li>
+                  <li><strong>iPhone/iPad:</strong> Safari → Compartilhar → Adicionar à Tela de Início.</li>
+                </ol>
+              </details>}
+              <div className="kicker" style={{ marginTop: 14 }}>Preparar para uso offline</div>
+              <p className="muted small">Guarde os dados dos módulos neste aparelho antes de desconectar. O Núcleo offline usa comandos locais; os modelos online precisam de internet.</p>
+              <button className="btn btn-ghost" disabled={preparing || !net.online} onClick={prepareOffline}><Download size={15} /> {preparing ? "Preparando…" : "Preparar cópia offline"}</button>
+              {offlineStatus && <p role="status" className="muted small">{offlineStatus}</p>}
+              <details className="install-help">
+                <summary>Alternativa antiga para Windows (atalho web)</summary>
+                <p className="muted small">Este ZIP antigo abre a versão web em uma janela. Não instala a IA local, nem o servidor Desktop. O navegador é a opção principal para todos os dispositivos.</p>
+                <button className="btn btn-ghost" onClick={() => downloadDesktop().catch((e) => toast((e as Error).message, "erro"))}><FolderDown size={15} /> Baixar atalho web (.zip)</button>
+                <p className="muted xs">Abre: <span className="mono">{productionUrl()}</span></p>
+              </details>
             </>}
-            <p className="muted small"><Smartphone size={12} /> {isDesktop ? "Os dados desta instalação são independentes da nuvem. Use importação/exportação manual de registros." : "Os dados ficam na nuvem: o que você faz no PC aparece no celular e vice-versa."}</p>
           </div>
         </section>
 

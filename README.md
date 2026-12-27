@@ -149,3 +149,6 @@ Em Captura rápida > Ponte celular, gere o link e código de pareamento. Copie o
 
 ### Alpha 132 — preparação integrada local
 A abertura do Desktop Windows cria somente as pastas fixas de dependências (Voz, Documentos/Poppler/bin e Documentos/Tesseract) sem sobrescrever arquivos ou seguir redirecionamentos. O painel de preparação do Núcleo reúne Ollama, voz, PDF e OCR com estado das pastas e ação explícita de preparação. Poppler/Tesseract portáteis são redetectados na próxima consulta/operação; variáveis de ambiente alteradas externamente ainda requerem reinício. A detecção por presença de arquivos não comprova funcionamento ou autenticidade; não instala componentes automaticamente.
+
+### Alpha 133 — instalação universal
+O menu Sistema destaca instalar a interface web no aparelho pelo navegador, com confirmação real do evento de instalação, instruções de fallback e preparação offline explícita. O ZIP legado é apenas um atalho web e fica em opção secundária; não instala o servidor/IA. No Desktop, o mesmo menu aponta para a ponte privada. O módulo de instalação é compartilhado com o aplicativo de captura da ponte e o cache offline inclui seu arquivo. O acesso privado permanece limitado a operações autorizadas; as origens de nuvem e PC continuam separadas, sem conta comum ou sincronização bidirecional completa.

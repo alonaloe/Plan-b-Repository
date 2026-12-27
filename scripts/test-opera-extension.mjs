@@ -23,7 +23,7 @@ try{
  const worker=context.serviceWorkers()[0]??await context.waitForEvent("serviceworker",{timeout:20000});
  const extensionId=new URL(worker.url()).hostname;
  assert.match(extensionId,/^[a-p]{32}$/);
- await context.route("https://example.com/planb-fixture**",route=>route.fulfill({status:200,contentType:"text/html",body:'<html><body><p id="selection">Trecho fictício para o Hub</p><textarea id="editable">não capturar</textarea></body></html>'}));
+ await context.route("https://example.com/planb-fixture**",route=>route.fulfill({status:200,contentType:"text/html; charset=utf-8",body:'<html><head><meta charset="utf-8"></head><body><p id="selection">Trecho fictício para o Hub</p><textarea id="editable">não capturar</textarea></body></html>'}));
  const source=await context.newPage();
  const sourceUrl="https://example.com/planb-fixture?secret=fictitious#fragment";
  await source.goto(sourceUrl);
@@ -31,6 +31,7 @@ try{
  const snapshot=await source.evaluate(selectionFromPage);
  const draft=draftFromSelection(snapshot,sourceUrl);
  assert.equal(draft,"Origem: https://example.com/planb-fixture\n\nTrecho fictício para o Hub");
+ console.log("PASS: selected text and sanitized address in synthetic HTTPS page");
  await source.locator("#editable").focus();assert.equal((await source.evaluate(selectionFromPage)).blocked,true);
  // The direct extension tab simulates a popup's reviewed editable input. No test-only host grants.
  // The activeTab grant on the real Opera toolbar remains a physical acceptance test.
@@ -44,7 +45,7 @@ try{
   await review.waitForFunction(expected=>document.querySelector("#capture")?.value===expected,draft,{timeout:20000});
   return review;
  }
- let review=await handoff();
+ let review=await handoff();console.log("PASS: extension popup opens and fills local review");
  const before=await (await localPost("/api/capture-hub/list",{state:"pendente"},ownerCookie)).json();
  assert.equal(before.total,0,"Extension handoff must not store automatically");
  await review.locator("#save").click();

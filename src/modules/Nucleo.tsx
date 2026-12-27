@@ -29,6 +29,8 @@ type PerformanceSample={at:string;model:string;elapsedMs:number;metrics:LocalMet
 type LoadedPerformance={at:string;loaded:{state:"available"|"unavailable";models:{name:string;sizeBytes:number;vramBytes:number|null;contextTokens:number|null}[]};recent:PerformanceSample[]};
 const seconds=(v:number|null|undefined)=>v==null?"indisponível":(v/1000).toFixed(2)+" s";
 const gib=(v:number|null)=>v==null?"indisponível":(v/1073741824).toFixed(2)+" GiB";
+type BenchmarkRow={model:string;status:"completed"|"error"|"skipped";elapsedMs?:number;score?:number;total?:number;formatValid?:boolean;truncated?:boolean;metrics?:LocalMetrics;reason?:string};
+type BenchmarkResult={id:string;at:string;rows:BenchmarkRow[]};
 type AssistantStatus = {latestPerformance?:PerformanceSample|null;engine?:LocalEngineStatus;resources?:EngineResources;mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
 type CloudStatus={configured:boolean;models:string[];verifiedAt:string|null;mode:"offline"|"online";busy:boolean};
 type AssistantAnswer={model:string;text:string;truncated:boolean;usage?:{inputTokens:number|null;outputTokens:number|null};historyMessages?:number;performance?:PerformanceSample};
@@ -326,6 +328,20 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const [assistantModel,setAssistantModel]=useState(()=>localStorage.getItem("pb.assistantModel")??"");
   const [checkingAssistant,setCheckingAssistant]=useState(false);
   const [performanceView,setPerformanceView]=useState<LoadedPerformance|null>(null),[checkingPerformance,setCheckingPerformance]=useState(false),[performanceError,setPerformanceError]=useState("");
+  const [benchmarkModels,setBenchmarkModels]=useState<string[]>([]),[benchmarkResult,setBenchmarkResult]=useState<BenchmarkResult|null>(null),[benchmarkError,setBenchmarkError]=useState(""),[benchmarkBusy,setBenchmarkBusy]=useState(false);
+  const benchmarkAbort=useRef<AbortController|null>(null);
+  useEffect(()=>()=>benchmarkAbort.current?.abort(),[]);
+  const validBenchmarkModels=benchmarkModels.filter(m=>assistantStatus?.models.some(x=>x.name===m));
+  async function runBenchmark(){
+    if(benchmarkAbort.current||!validBenchmarkModels.length||validBenchmarkModels.length>3)return;
+    const controller=new AbortController();benchmarkAbort.current=controller;setBenchmarkBusy(true);setBenchmarkError("");setBenchmarkResult(null);
+    try{
+      const response=await fetch("/api/nucleo-assistant/benchmark",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({confirmed:true,models:validBenchmarkModels}),signal:controller.signal});
+      const data=await response.json();if(!response.ok)throw Error(data.error??"Teste não concluído");
+      setBenchmarkResult(data as BenchmarkResult);
+    }catch(e){setBenchmarkError(controller.signal.aborted?"Teste cancelado. Nenhuma nova tarefa será iniciada.":e instanceof Error?e.message:"Teste indisponível");}
+    finally{if(benchmarkAbort.current===controller){benchmarkAbort.current=null;setBenchmarkBusy(false);}}
+  }
   const performanceLock=useRef(false);
   async function refreshPerformance(){
     if(performanceLock.current)return;performanceLock.current=true;setCheckingPerformance(true);setPerformanceError("");
@@ -475,6 +491,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
 
   async function send(raw: string) {
     const t = raw.trim();
+    if(benchmarkAbort.current){toast("Aguarde ou cancele a comparação da IA local.","erro");return;}
     if ((!t && !files.length) || sendLock.current || state === "thinking") return;
     if(isDesktop&&/\bsk-ant-[A-Za-z0-9_-]{15,}/.test(t)){
       toast("Parece uma chave de API Claude. Use o campo Chave de API Claude, não o chat. Nenhuma mensagem foi enviada.","erro");return;
@@ -654,6 +671,30 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
               {!!performanceView.recent.length&&<details><summary className="small">Respostas recentes desta sessão ({performanceView.recent.length}/12)</summary>{performanceView.recent.map((r,i)=><div key={r.at+"-"+i} className="small" style={{padding:"4px 0"}}>{r.model} · {seconds(r.elapsedMs)} · {r.metrics?.tokensPerSecond==null?"velocidade indisponível":r.metrics.tokensPerSecond.toFixed(1)+" tokens/s"}</div>)}</details>}
             </>}
             <span className="small muted">Só números de desempenho e nome do modelo, mantidos em memória até fechar o servidor. Nenhum conteúdo de conversa neste diagnóstico.</span>
+          </div>
+        </details>
+        <details>
+          <summary className="small" style={{cursor:"pointer"}}>Comparar modelos locais</summary>
+          <div style={{display:"grid",gap:8,marginTop:8}}>
+            <span className="small muted">Escolha até três modelos já instalados. Um exercício fictício igual por modelo mede cinco acertos objetivos, tempo e tokens/s; não é avaliação geral de inteligência. O teste pode carregar modelos e consumir RAM por até cerca de três minutos. Não usa suas conversas nem a nuvem.</span>
+            {assistantStatus?.models.map(m=><label key={m.name} className="small"><input type="checkbox" checked={validBenchmarkModels.includes(m.name)} disabled={benchmarkBusy||state==="thinking"||!validBenchmarkModels.includes(m.name)&&validBenchmarkModels.length>=3} onChange={e=>setBenchmarkModels(old=>e.target.checked?[...old.filter(x=>assistantStatus?.models.some(a=>a.name===x)),m.name]:old.filter(x=>x!==m.name))}/> {m.name}</label>)}
+            {!assistantStatus?.models.length&&<span className="small muted">Nenhum modelo conversacional local verificado.</span>}
+            <button className="chip" type="button" disabled={benchmarkBusy||state==="thinking"||!validBenchmarkModels.length} onClick={()=>void runBenchmark()}>{benchmarkBusy?"Comparando modelos em sequência…":"Executar comparação local"}</button>
+            {benchmarkBusy&&<button className="chip" type="button" onClick={()=>benchmarkAbort.current?.abort()}>Cancelar comparação</button>}
+            {benchmarkError&&<span role="status" className="small">{benchmarkError}</span>}
+            {benchmarkResult&&<div style={{display:"grid",gap:6}}>
+              <strong className="small">Resultado · exercício {benchmarkResult.id} · {new Date(benchmarkResult.at).toLocaleTimeString("pt-BR")}</strong>
+              {benchmarkResult.rows.map(row=><div key={row.model} className="panel" style={{padding:8,display:"grid",gap:4}}>
+                <strong>{row.model}</strong>
+                {row.status==="completed"?<>
+                  <span className="small">Acertos: {row.score}/{row.total} · Formato JSON: {row.formatValid?"válido":"incompleto ou inválido"}{row.truncated?" · truncado":""}</span>
+                  <progress max={row.total??5} value={row.score??0} style={{width:"100%"}}/>
+                  <span className="small">Tempo no servidor: {seconds(row.elapsedMs)} · Velocidade: {row.metrics?.tokensPerSecond==null?"indisponível":row.metrics.tokensPerSecond.toFixed(1)+" tokens/s"}</span>
+                  <span className="small muted">Carregamento: {seconds(row.metrics?.loadMs)} · Geração: {seconds(row.metrics?.generationMs)}</span>
+                </>:<span className="small muted">{row.status==="skipped"?"Não executado: pressão de recursos":"Não concluído: motor indisponível ou tempo excedido"}</span>}
+              </div>)}
+              <span className="small muted">Uma amostra por modelo; cache, modelos já carregados e hardware podem afetar os tempos. Não muda automaticamente o modelo escolhido nem salva as respostas do exercício.</span>
+            </div>}
           </div>
         </details>
         {engineError&&<span className="small" role="alert">{engineError}</span>}

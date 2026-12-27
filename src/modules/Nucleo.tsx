@@ -21,6 +21,9 @@ type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; 
 type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 type LocalModel = {name:string;size:number};
 type AssistantStatus = {mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
+type CloudStatus={configured:boolean;models:string[];verifiedAt:string|null;mode:"offline"|"online";busy:boolean};
+type AssistantAnswer={model:string;text:string;truncated:boolean;usage?:{inputTokens:number|null;outputTokens:number|null};historyMessages?:number};
+const CLAUDE_LABEL:Record<string,string>={"claude-haiku-5-5":"Haiku 5.5 · rápido","claude-sonnet-5-5":"Sonnet 5.5 · equilibrado","claude-opus-5-5":"Opus 5.5 · avançado"};
 type ContextRef = {id:number;title:string;source:string;start:number;excerpt:string;digest:string};
 type LocalAiReply = {profileApplied?:boolean;model:string;text:string;references:Array<{id:number;title:string;source:string}>;truncated:boolean};
 
@@ -255,7 +258,7 @@ function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 |
       )}
       {m.role === "assistant" && (
         <div className="bubble-foot">
-          {m.meta?.offline ? <span className="muted"><WifiOff size={11} /> {m.meta.model ? "IA local · "+m.meta.model : "modo local"}</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
+          {m.meta?.cloud ? <span className="muted"><Globe size={11}/> Claude online · {m.meta.model}{m.meta.cloudUsage?.outputTokens!=null?" · "+m.meta.cloudUsage.outputTokens+" tokens de saída":""}</span> : m.meta?.offline ? <span className="muted"><WifiOff size={11} /> {m.meta.model ? "IA local · "+m.meta.model : "modo local"}</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
           <div className="spacer" />
           {isDesktop && m.meta?.undoToken && (m.meta.undoDone ? <span className="muted small">Desfeito</span> : <button className="chip" disabled={undoing} onClick={async () => {
             if (!confirm("Desfazer a criação deste registro local? A operação não altera sua conta bancária nem registros de terceiros.")) return;
@@ -313,6 +316,56 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const [assistantStatus,setAssistantStatus]=useState<AssistantStatus|null>(null);
   const [assistantModel,setAssistantModel]=useState(()=>localStorage.getItem("pb.assistantModel")??"");
   const [checkingAssistant,setCheckingAssistant]=useState(false);
+  const [cloudStatus,setCloudStatus]=useState<CloudStatus|null>(null),[cloudModel,setCloudModel]=useState("");
+  const [engine,setEngine]=useState<"local"|"cloud">("local"),[includeRecent,setIncludeRecent]=useState(false);
+  const [cloudBusy,setCloudBusy]=useState(false),[cloudError,setCloudError]=useState("");
+  const cloudKeyRef=useRef<HTMLInputElement>(null),cloudOpLock=useRef(false);
+  const assistantAbort=useRef<AbortController|null>(null);
+  const [assistantGenerating,setAssistantGenerating]=useState(false);
+  function updateCloud(status:CloudStatus){
+    setCloudStatus(status);
+    setCloudModel(old=>status.models.includes(old)?old:status.models[0]??"");
+    if(status.mode!=="online"||!status.configured){setEngine("local");setIncludeRecent(false);}
+  }
+  async function refreshCloud(){
+    try{updateCloud(await api.get<CloudStatus>("/api/nucleo-assistant/cloud-status"));}
+    catch{setCloudStatus(null);setEngine("local");setIncludeRecent(false);}
+  }
+  useEffect(()=>{
+    if(!isDesktop)return;
+    void refreshCloud();
+    const changed=()=>void refreshCloud();window.addEventListener("pb:desktop-mode",changed);
+    const timer=window.setInterval(()=>{if(!cloudOpLock.current)void refreshCloud();},5000);
+    return()=>{window.clearInterval(timer);window.removeEventListener("pb:desktop-mode",changed);assistantAbort.current?.abort();if(cloudKeyRef.current)cloudKeyRef.current.value="";};
+  },[]);
+  async function connectCloud(){
+    const key=cloudKeyRef.current?.value.trim()??"";
+    if(!key||cloudOpLock.current||cloudStatus?.mode!=="online")return;
+    if(!confirm("Verificar esta chave na API oficial da Anthropic (Claude)? A chave ficará na memória do servidor local, não no banco. Consultas de IA podem gerar cobrança separada."))return;
+    if(cloudKeyRef.current)cloudKeyRef.current.value="";
+    cloudOpLock.current=true;setCloudBusy(true);setCloudError("");
+    try{const status=await api.post<CloudStatus>("/api/nucleo-assistant/cloud-connect",{key,confirmed:true});updateCloud(status);setEngine("cloud");}
+    catch(e){setCloudError(e instanceof Error?e.message:"Não foi possível verificar a chave");}
+    finally{cloudOpLock.current=false;setCloudBusy(false);}
+  }
+  async function disconnectCloud(){
+    if(cloudOpLock.current)return;
+    cloudOpLock.current=true;setCloudBusy(true);setCloudError("");
+    try{updateCloud(await api.post<CloudStatus>("/api/nucleo-assistant/cloud-disconnect",{confirmed:true}));}
+    catch(e){setCloudError(e instanceof Error?e.message:"Não foi possível desconectar");}
+    finally{cloudOpLock.current=false;setCloudBusy(false);}
+  }
+  async function askDesktop(path:string,body:unknown){
+    const controller=new AbortController();assistantAbort.current=controller;setAssistantGenerating(true);
+    try{
+      const response=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify(body),signal:controller.signal});
+      const data=await response.json();
+      if(!response.ok)throw Error(data.error??"Consulta não concluída");
+      return data as AssistantAnswer;
+    }catch(e){if(controller.signal.aborted)throw Error("Geração cancelada. Se uma solicitação online já foi recebida pelo provedor, ela ainda pode ser cobrada.");throw e;}
+    finally{if(assistantAbort.current===controller){assistantAbort.current=null;setAssistantGenerating(false);}}
+  }
+
   async function refreshAssistant(){
     setCheckingAssistant(true);
     try{const status=await api.get<AssistantStatus>("/api/nucleo-assistant/status");setAssistantStatus(status);setAssistantModel(old=>status.models.some(m=>m.name===old)?old:status.models[0]?.name??"");}
@@ -368,19 +421,23 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
 
   async function sendLocal(t: string, selected: PermissionMode) {
     let r = await localNucleo(t, spaces, selected);
-    let usedModel: string | undefined;
+    let usedModel: string | undefined, usedCloud=false, cloudUsage:AssistantAnswer["usage"];
     if(isDesktop && r.needsAssistant){
+      const online=engine==="cloud";
       try{
-        const reply=await api.post<{model:string;text:string;truncated:boolean}>("/api/nucleo-assistant/chat",{prompt:t,...(assistantModel?{model:assistantModel}:{})});
-        usedModel=reply.model;
+        const reply=online
+          ?await askDesktop("/api/nucleo-assistant/cloud-chat",{prompt:t,model:cloudModel,includeRecent,confirmed:true})
+          :await askDesktop("/api/nucleo-assistant/chat",{prompt:t,...(assistantModel?{model:assistantModel}:{})});
+        usedModel=reply.model;usedCloud=online;cloudUsage=reply.usage;
         r={text:reply.text+(reply.truncated?"\n\n(Resposta parcial: peça para continuar.)":""),actions:[],changed:false};
       }catch(e){
-        r={text:"Não criei nenhuma nota. Sua pergunta permanece no histórico da conversa. "+(e instanceof Error?e.message:"Não foi possível consultar a IA local.")+" Use Preparar-IA-Offline.cmd na pasta do Plan-B e clique em Detectar IA. Se o modelo já estiver instalado, abra o Ollama e tente novamente.",actions:[],changed:false};
+        const detail=e instanceof Error?e.message:"Não foi possível concluir a consulta";
+        r={text:"Não criei nenhuma nota. "+detail+(online?" A consulta não foi repetida automaticamente em outro motor. Se desejar, selecione IA local e envie novamente.":" Use Preparar-IA-Offline.cmd e Detectar IA caso o modelo local ainda não esteja preparado."),actions:[],changed:false};
       }
     }
     const now = new Date().toISOString();
-    const meta={offline:true,undoToken:r.undoToken,...(usedModel?{model:usedModel}:{})};
-    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:true}},{role:"assistant",content:r.text,actions:r.actions,meta}]});
+    const meta={offline:!usedCloud,undoToken:r.undoToken,...(usedModel?{model:usedModel}:{}),...(usedCloud?{cloud:true,cloudUsage}:{})};
+    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:!usedCloud,...(usedCloud?{cloud:true}:{})}},{role:"assistant",content:r.text,actions:r.actions,meta}]});
     else { offlineChat.add({ role: "user", content: t, createdAt: now }); offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now }); }
     finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta, createdAt: now }, r.navigate, r.changed);
   }
@@ -388,6 +445,14 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   async function send(raw: string) {
     const t = raw.trim();
     if ((!t && !files.length) || sendLock.current || state === "thinking") return;
+    if(isDesktop&&/\bsk-ant-[A-Za-z0-9_-]{15,}/.test(t)){
+      toast("Parece uma chave de API Claude. Use o campo Chave de API Claude, não o chat. Nenhuma mensagem foi enviada.","erro");return;
+    }
+
+    if(isDesktop&&engine==="cloud"){
+      if(cloudStatus?.mode!=="online"||!cloudStatus.configured||!cloudModel){toast("Claude não está disponível. Selecione IA local ou conecte novamente.","erro");return;}
+      if(!confirm("Enviar esta pergunta ao Claude pela internet? Comandos locais explícitos continuam no computador. "+(includeRecent?"Esta consulta poderá incluir até 6 mensagens de trocas online anteriores. ":"Somente o texto atual será enviado. ")+"Não serão enviados anexos, arquivos, perfil ou banco de dados. Pode haver cobrança na sua conta Claude."))return;
+    }
     const selected = permissionRef.current;
     if (selected === "administrar" && !confirm("Autorizar esta mensagem a alterar configurações, lições e mini-apps? Exclusões automáticas continuam bloqueadas.")) return;
     sendLock.current = true;
@@ -402,7 +467,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     setState("thinking");
     try {
       if (!net.online) {
-        if (sending.length) toast("Sem internet os arquivos não podem ser analisados; enviei só o texto.", "erro");
+        if (sending.length) toast(isDesktop?"O chat Desktop de texto não envia anexos ao motor escolhido; enviei só o texto.":"Sem internet os arquivos não podem ser analisados; enviei só o texto.", "erro");
         await sendLocal(t, selected);
         return;
       }
@@ -507,13 +572,13 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <div>
             <div className="kicker">{name} · inteligência central</div>
             <h1>Fale, e o Plan-B faz.</h1>
-            <p className="muted">{isDesktop ? "Converse com a IA instalada no computador e organize seus registros locais, mesmo sem internet." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
+            <p className="muted">{isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
           </div>
         </div>
       )}
       {isDesktop ? <div className="net-strip" style={{display:"grid",gap:8}}>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-          <DesktopModeBadge/><span className="small muted">Seus dados ficam no PC</span>
+          <DesktopModeBadge/><span className="small muted">Banco local · envio à nuvem somente quando escolhido</span>
           <a className="chip" href="https://plan-b-new.netlify.app" target="_blank" rel="noopener noreferrer">Abrir Plan-B online ↗</a>
         </div>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
@@ -522,7 +587,29 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           {!!assistantStatus?.models.length&&<select className="input" aria-label="Modelo do chat local" value={assistantModel} disabled={state==="thinking"} onChange={e=>setAssistantModel(e.target.value)}>{assistantStatus.models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}
         </div>
         {assistantStatus?.state!=="ready"&&<span className="small muted">Na pasta do Plan-B, execute Preparar-IA-Offline.cmd uma vez com internet. Depois, mantenha o Ollama aberto; não há download automático ao conversar.</span>}
-        <span className="small muted">O chat Desktop continua local em ambos os modos. O botão online permite conectores; o site Netlify é separado e não recebe seu banco local.</span>
+        <div className="seg" aria-label="Inteligência do chat">
+          <button type="button" className={engine==="local"?"on":""} disabled={state==="thinking"} onClick={()=>setEngine("local")}><Cpu size={13}/> IA local</button>
+          <button type="button" className={engine==="cloud"?"on":""} disabled={state==="thinking"||cloudStatus?.mode!=="online"||!cloudStatus.configured} onClick={()=>setEngine("cloud")}><Globe size={13}/> Claude online</button>
+        </div>
+        <details style={{borderTop:"1px solid var(--line)",paddingTop:8}} open={cloudStatus?.mode==="online"&&!cloudStatus.configured?true:undefined}>
+          <summary style={{cursor:"pointer"}}><strong>Claude na nuvem</strong> · {cloudStatus?.configured?(cloudStatus.mode==="online"?"credencial verificada":"pausado, modo offline"):"não conectado"}</summary>
+          <div style={{display:"grid",gap:8,marginTop:8}}>
+            <span className="small muted">Use uma chave de API própria da Anthropic. Assinaturas Netlify/Claude não garantem créditos de API. A credencial fica somente na memória do servidor até desconectar, bloquear o acesso local ou fechar o programa.</span>
+            {!cloudStatus?.configured&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <input ref={cloudKeyRef} className="input" type="password" autoComplete="off" aria-label="Chave de API Claude" placeholder="Chave de API Claude" disabled={cloudBusy||cloudStatus?.mode!=="online"||state==="thinking"}/>
+              <button className="chip" type="button" disabled={cloudBusy||cloudStatus?.mode!=="online"||state==="thinking"} onClick={()=>void connectCloud()}>{cloudBusy?"Verificando…":"Conectar e verificar"}</button>
+              <a className="chip" href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Gerenciar chave ↗</a>
+            </div>}
+            {cloudStatus?.configured&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <select className="input" aria-label="Modelo Claude online" value={cloudModel} disabled={cloudStatus.mode!=="online"||state==="thinking"} onChange={e=>setCloudModel(e.target.value)}>{cloudStatus.models.map(m=><option key={m} value={m}>{CLAUDE_LABEL[m]??m}</option>)}</select>
+              <button className="chip" type="button" disabled={cloudBusy||state==="thinking"} onClick={()=>void disconnectCloud()}>Desconectar chave</button>
+            </div>}
+            {cloudError&&<span className="small" role="alert">{cloudError}</span>}
+          </div>
+        </details>
+        {engine==="cloud"&&<label className="small"><input type="checkbox" checked={includeRecent} disabled={state==="thinking"} onChange={e=>setIncludeRecent(e.target.checked)}/> Incluir até 6 mensagens de trocas Claude anteriores (opcional)</label>}
+        {assistantGenerating&&<button className="chip" type="button" onClick={()=>assistantAbort.current?.abort()}>Cancelar geração</button>}
+        <span className="small muted">{engine==="cloud"?"Claude recebe a pergunta cuja transmissão você confirmar. Não acessa nem altera automaticamente seus arquivos, perfil ou registros locais.":"Modo IA local: nenhuma pergunta é encaminhada à nuvem. Conectores online são independentes."} Netlify permanece separado.</span>
       </div> : <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
         {net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
           : <><WifiOff size={13} /> <strong>Offline</strong> · {isDesktop ? "Desktop local: comandos simples, banco no computador" : "modo local: comandos simples, sincroniza quando a internet voltar"}{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
@@ -611,7 +698,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <textarea
             value={text}
             rows={1}
-            placeholder={isDesktop ? "Pergunte à IA local ou dê um comando…" : net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
+            placeholder={isDesktop ? (engine==="cloud"?"Pergunte ao Claude online ou dê um comando…":"Pergunte à IA local ou dê um comando…") : net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => { const imgs = Array.from(e.clipboardData.files); if (imgs.length) { e.preventDefault(); addFiles(imgs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}

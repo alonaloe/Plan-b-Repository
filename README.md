@@ -77,3 +77,9 @@ Portabilidade de pontos GPX/KML, duração/franquia/cobertura nos seguros e suge
 - Núcleo: pergunta comum no chat principal segue para modelo Ollama GGUF instalado com capacidade conversacional. Histórico recente limitado ao próprio chat local; comandos explícitos preservados. Sem criação de nota automática no Desktop.
 - Detecção do modelo, seletor e alternância de conectores online/offline no Núcleo. Atalho separado para o Plan-B Netlify, sem sincronizar dados locais.
 - Preparar-IA-Offline.cmd orienta instalação oficial do motor e oferece download inicial do modelo leve qwen2.5:1.5b. Funciona sem baixar pesos a cada uso. Requer validação física de inferência com internet desligada; o pacote não contém pesos.
+
+### Desktop Alpha 117 (branch de desenvolvimento)
+- Chat principal do Núcleo: alternância explícita IA local / Claude online, três modelos Claude 5.5 quando disponibilizados pela conta e verificados pela API oficial. Use chave própria de API Anthropic; não suponha inclusão de créditos na assinatura Netlify.
+- A chave fica na memória do servidor, nunca no SQLite, histórico ou exportação. A consulta online exige modo online permitido e confirmação de cada pergunta; nenhum arquivo, perfil, cartão ou memória local é enviado automaticamente. Pode incluir, por escolha explícita, até três pares de mensagens Claude anteriores, limitados a 800 caracteres por mensagem. Sem ferramentas ou ações remotas; comandos determinísticos locais continuam no computador. A resposta permanece no histórico local.
+- Desligar online cancela requisições Claude e bloqueia novas; a credencial permanece em memória para retomar na mesma sessão. Desconectar, bloquear acesso local ou fechar o servidor elimina a chave da sessão. Não há reenvio automático ou fallback silencioso. Cancelamento não garante estorno do provedor.
+- Acesso real com chave e inferência Ollama no Windows físico continuam pendentes. Testes de Claude usam HTTP simulado, não geram cobrança.

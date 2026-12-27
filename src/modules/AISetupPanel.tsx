@@ -62,7 +62,9 @@ export default function AISetupPanel(){
 type Starter={name:string;label:string;estimatedBytes:number;recommendedFreeGiB:number};
 type Storage={state:"unknown"|"measured";freeMiB:number|null;reason:string|null};
 type Job={id:string;model:string;state:string;phase:string;layer:string|null;completedBytes:number|null;totalBytes:number|null;error:string|null;storage:Storage|null};
-type Preparation={models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
+type InstallerJob={id:string;state:string;version:string|null;size:number|null;received:number;error:string|null};
+type InstallerStatus={supported:boolean;active:boolean;job:InstallerJob|null};
+type Preparation={installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
  const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
@@ -90,8 +92,9 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   }
  },[data]);
  const selected=data?.models.find(m=>m.name===chosen),job=data?.job;
- const engine=data?.engine;
- const engineLabels:Record<string,string>={idle:"Motor não verificado nesta sessão",external:"Ollama externo responde",running:"Ollama iniciado pelo Plan-B",checking:"Verificando motor…",starting:"Iniciando motor…","not-installed":"Instalação do Ollama não encontrada","port-in-use":"Porta do motor ocupada",unresponsive:"Motor sem resposta",exited:"Motor encerrado",failed:"Não foi possível preparar o motor"};
+ const engine=data?.engine,installer=data?.installer,ij=installer?.job;
+ const installBlocked=!!installer?.active||["opening","opened","launch-uncertain"].includes(ij?.state??"");
+ const engineLabels:Record<string,string>={idle:"Motor não verificado nesta sessão","installation-pending":"Conclua a instalação assistida antes de iniciar o motor",external:"Ollama externo responde",running:"Ollama iniciado pelo Plan-B",checking:"Verificando motor…",starting:"Iniciando motor…","not-installed":"Instalação do Ollama não encontrada","port-in-use":"Porta do motor ocupada",unresponsive:"Motor sem resposta",exited:"Motor encerrado",failed:"Não foi possível preparar o motor"};
  useEffect(()=>{setStorage(null);setAllowUnknownStorage(false);},[engine?.result,engine?.managed,chosen]);
  const storageMessage=(s:Storage)=>s.state==="measured"&&s.freeMiB!==null?`${(s.freeMiB/1024).toFixed(2)} GiB livres — medição no destino esperado do motor gerenciado.`:s.reason==="external"?"O Ollama externo não informa a unidade de modelos ao Plan-B.":s.reason==="redirected"?"Destino redirecionado; não foi possível confirmar a unidade.":"Não foi possível confirmar a unidade de modelos.";
  async function verifyStorage(){
@@ -108,11 +111,11 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   finally{revision.current++;action.current=false;setPending(false);}
  }
  async function mode(next:"online"|"offline"){
-  if(!window.confirm(next==="online"?"Ativar os serviços online do Plan-B para permitir a preparação? O modo online também permite outros conectores autorizados. Nenhum modelo será baixado sem confirmação.":"Voltar ao modo offline? Uma preparação em andamento será interrompida."))return;
+  if(!window.confirm(next==="online"?"Ativar os serviços online do Plan-B para permitir a preparação? O modo online também permite outros conectores autorizados. Nenhum modelo será baixado sem confirmação.":"Voltar ao modo offline? Uma transferência ou verificação em andamento será interrompida. Se o instalador gráfico já foi aberto, conclua ou cancele na própria janela."))return;
   await perform(async()=>{await api.post("/api/desktop-mode",{mode:next,confirmed:true});window.dispatchEvent(new Event("pb:desktop-mode"));return api.get<Preparation>(path);});
  }
  async function start(){
-  if(!selected||data?.mode!=="online"||data.busy||data.active)return;
+  if(!selected||data?.mode!=="online"||data.busy||data.active||installBlocked)return;
   if(!window.confirm("Solicitar ao Ollama o modelo "+selected.name+" (aprox. "+(selected.estimatedBytes/1e9).toFixed(2)+" GB)? Recomenda-se "+selected.recommendedFreeGiB+" GiB livres na unidade onde o Ollama armazena os modelos. Se a tag já existir, não será atualizada. O Ollama poderá acessar a internet."+(allowUnknownStorage?" Você autorizou continuar se a unidade não puder ser medida.":" A transferência será bloqueada se a unidade não puder ser medida.")))return;
   await perform(()=>api.post<Preparation>(path,{action:"start",model:selected.name,confirmed:true,allowUnknownStorage}));
   setAllowUnknownStorage(false);
@@ -128,8 +131,8 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   {error&&<span role="alert">{error}</span>}
   {data?<><div className="small" role="status">{engineLabels[engine?.result??""]??"Verifique o motor local"}</div>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-    <button className="btn" disabled={pending||data.busy||data.active||engine?.starting} onClick={()=>void prepareEngine()}>Preparar motor local</button>
-    <button className="btn" disabled={pending||data.active||engine?.starting} onClick={()=>void verifyStorage()}>Verificar espaço dos modelos</button>
+    <button className="btn" disabled={pending||data.busy||data.active||engine?.starting||installBlocked} onClick={()=>void prepareEngine()}>Preparar motor local</button>
+    <button className="btn" disabled={pending||data.active||engine?.starting||installBlocked} onClick={()=>void verifyStorage()}>Verificar espaço dos modelos</button>
    </div>
    {engine&&!engine.installed&&engine.result!=="external"&&<a href="https://ollama.com/download/windows" target="_blank" rel="noreferrer">Obter instalador oficial do Ollama</a>}
    {storage&&<span className="small" role="status">{storageMessage(storage)} O espaço será verificado novamente antes de uma transferência.</span>}
@@ -138,12 +141,13 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
     <button className="btn" disabled={pending||data.mode==="online"} onClick={()=>void mode("online")}>Permitir rede para preparar</button>
     <button className="btn" disabled={pending||data.mode==="offline"} onClick={()=>void mode("offline")}>Voltar ao modo offline</button>
    </div>
+   {installer?.supported&&(!engine?.installed||ij)&&<OllamaInstallationPanel status={installer} busy={pending||data.busy||data.active||!!engine?.starting||!!engine?.managed||!!engine?.installed||engine?.result==="external"} pending={pending} online={data.mode==="online"} perform={perform}/>}
    <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
    {selected&&<span className="small muted">Recomendação: {selected.recommendedFreeGiB} GiB livres na unidade de modelos do Ollama (pode ser diferente da unidade do Plan-B). A solicitação de download será impedida se a medição estiver abaixo da recomendação.</span>}
    {storage?.state==="measured"&&storage.freeMiB!==null&&selected&&storage.freeMiB<selected.recommendedFreeGiB*1024&&<span role="alert">Espaço medido abaixo do recomendado. Uma tag já instalada ainda pode ser verificada sem download.</span>}
    <label className="small"><input type="checkbox" checked={allowUnknownStorage} disabled={pending||data.active} onChange={e=>setAllowUnknownStorage(e.target.checked)}/> Confirmo o espaço na unidade do Ollama caso o Plan-B não consiga medi-lo; autorizo somente esta tentativa.</label>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-    <button className="btn" disabled={pending||data.mode!=="online"||data.busy||data.active||!selected} onClick={()=>void start()}>Baixar modelo local</button>
+    <button className="btn" disabled={pending||data.mode!=="online"||data.busy||data.active||installBlocked||!selected} onClick={()=>void start()}>Baixar modelo local</button>
     {data.active&&<button className="btn" disabled={pending||job?.state==="cancelling"} onClick={()=>void cancel()}>Cancelar preparação</button>}
    </div>
    {job&&<div style={{display:"grid",gap:4}}><span role="status">{job.model} · {labels[job.state]??"Estado desconhecido"}</span>
@@ -154,5 +158,30 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
     {job.error&&<span role="alert">{job.error}</span>}
    </div>}
   </>:<span className="small">Consultando estado da preparação…</span>}
+ </div>;
+}
+
+const installerLabels:Record<string,string>={checking:"Consultando versão oficial…",available:"Versão oficial localizada",downloading:"Baixando instalador…",verifying:"Verificando integridade e assinatura Windows…",verified:"Instalador verificado; aguardando autorização para abrir",rechecking:"Verificando novamente…",opening:"Abrindo instalador gráfico…",opened:"Instalador gráfico aberto. Conclua ou cancele na janela do Windows.", "launch-uncertain":"A abertura não foi confirmada; confira o Windows.",cancelling:"Cancelando…",cancelled:"Preparação cancelada",failed:"Instalação assistida não concluída",finished:"Etapa gráfica encerrada pelo usuário; prepare o motor local para testar."};
+function OllamaInstallationPanel({status,busy,pending,online,perform}:{status:InstallerStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
+ const j=status.job,state=j?.state??"",terminal=["","finished","failed","cancelled"].includes(state);
+ async function act(action:"check"|"download"|"launch"|"cancel"|"finish"){
+  const prompts={check:"Consultar a versão estável do instalador oficial no GitHub? Não baixa nem executa o instalador.",download:"Baixar Ollama "+j?.version+" ("+((j?.size??0)/1e9).toFixed(2)+" GB)? O Plan-B verificará espaço, SHA-256 e assinatura do Windows. Nenhuma execução nesta etapa.",launch:"Abrir o instalador gráfico oficial verificado? Isso inicia o instalador no Windows. Conclua ou cancele na janela dele. Não haverá instalação silenciosa.",cancel:"Cancelar e descartar a preparação que ainda não foi aberta?",finish:"A janela do instalador está fechada e você terminou ou cancelou a instalação?"};
+  if(!window.confirm(prompts[action]))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/ollama-installer",{action,confirmed:true,...(action==="check"?{}:{id:j?.id})}));
+ }
+ return <div className="panel" style={{display:"grid",gap:6,padding:10}}>
+  <strong>Instalar o Ollama pelo Plan-B · Windows</strong>
+  <span className="small muted">Se o motor não estiver instalado, consulte, baixe e valide o instalador oficial antes de abrir sua janela. É necessário permitir a rede e confirmar cada etapa.</span>
+  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+   {(terminal||state==="available")&&<button className="btn" disabled={busy||!online||status.active} onClick={()=>void act("check")}>Consultar instalador oficial</button>}
+   {state==="available"&&<button className="btn" disabled={busy||!online||status.active} onClick={()=>void act("download")}>Baixar instalador oficial</button>}
+   {state==="verified"&&<button className="btn" disabled={busy||!online||status.active} onClick={()=>void act("launch")}>Abrir instalador verificado</button>}
+   {["checking","available","downloading","verifying","verified","rechecking","cancelling"].includes(state)&&<button className="btn" disabled={pending||state==="cancelling"} onClick={()=>void act("cancel")}>Cancelar instalação assistida</button>}
+   {["opened","launch-uncertain"].includes(state)&&<button className="btn" disabled={pending||status.active} onClick={()=>void act("finish")}>Concluí ou cancelei o instalador</button>}
+  </div>
+  {j&&<><span role="status">{installerLabels[state]??"Estado desconhecido"}{j.version?" · "+j.version:""}{j.size!==null?" · "+(j.size/1e9).toFixed(2)+" GB":""}</span>
+   {["downloading","verifying"].includes(state)&&j.size!==null&&<progress aria-label="Progresso do instalador" value={j.received} max={j.size} style={{width:"100%"}}/>}
+   {j.error&&<span role="alert">{j.error}</span>}
+  </>}
  </div>;
 }

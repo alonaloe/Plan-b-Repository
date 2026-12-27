@@ -526,3 +526,13 @@ ALPHA 138 — PREPARAÇÃO E ESPAÇO DOS MODELOS
   abaixo de 3 GiB (1.5B) ou 5 GiB (3B). Uma tag compatível já instalada é
   verificada sem download. A medida não reserva disco e pode mudar. Nenhuma
   inferência de teste, instalação automática, remoção ou migração de pesos.
+
+ALPHA 139 — INSTALAÇÃO ASSISTIDA DO OLLAMA
+Núcleo > Configurações do Núcleo > Preparação local: permita a rede, consulte
+o instalador oficial, confirme o download e, depois da validação Windows,
+confirme a abertura gráfica. Conclua ou cancele a instalação na janela
+do Windows, informe o encerramento no Plan-B e prepare o motor local.
+Sem instalação silenciosa, atualização ou execução de scripts remotos.
+Se não for possível confirmar espaço, SHA-256 ou assinatura do publicador
+Ollama Inc., use o instalador oficial manualmente. O ZIP não inclui o motor
+ou modelos. Depois da abertura, o arquivo permanece no temporário do Windows.

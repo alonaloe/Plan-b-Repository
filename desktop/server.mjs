@@ -6,6 +6,7 @@ import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createS
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createModelPreparation,createModelPreparationClient,STARTER_MODELS,modelStorageTarget,createStorageProbe,normalizeStorage} from "./model-preparation.mjs";
+import {createOllamaInstallation,createOllamaInstallerClient} from "./ollama-installer.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
 import {createMobileLinkRegistry} from "./mobile-links.mjs";
@@ -234,7 +235,7 @@ function localPortBusy(){
   socket.setTimeout(1000,()=>done(true));socket.once("connect",()=>done(true));socket.once("error",e=>done(e.code!=="ECONNREFUSED"));
  });
 }
-export function createLocalEngineManager({ollama,findExecutable=installedOllama,spawnProcess=spawn,portBusy=localPortBusy,wait=waitFor,attempts=20,intervalMs=500,startTimeoutMs=15000,clock=Date.now,recoveryEnabled=()=>false,recoveryPressure=()=>[],recoveryBusy=()=>false,storagePlatform=process.platform,storageProbe=createStorageProbe()}){
+export function createLocalEngineManager({ollama,findExecutable=installedOllama,spawnProcess=spawn,portBusy=localPortBusy,wait=waitFor,attempts=20,intervalMs=500,startTimeoutMs=15000,clock=Date.now,recoveryEnabled=()=>false,recoveryPressure=()=>[],recoveryBusy=()=>false,installationPending=()=>false,storagePlatform=process.platform,storageProbe=createStorageProbe()}){
  let child=null,pending=null,controller=null,closed=false,result="idle",readyChild=null,ownedStorageTarget=null;
  let recoveryAttempts=0,retryAt=null,recoveryState="idle";
  let demandAttempts=0,demandUntil=null,demandState="idle",demandOwned=false;
@@ -264,6 +265,7 @@ export function createLocalEngineManager({ollama,findExecutable=installedOllama,
  function start(isRecovery=false){
   if(!isRecovery)cancelRecovery();
   if(closed)return Promise.resolve(status());
+  if(installationPending()){result="installation-pending";return Promise.resolve(status());}
   if(pending)return pending.then(()=>status());
   controller=new AbortController();
   const signal=controller.signal;
@@ -318,7 +320,7 @@ export function createLocalEngineManager({ollama,findExecutable=installedOllama,
   demandState="cancelled";cancelStart();
  }
  async function prepareForQuestion({enabled,signal}){
-  if(closed||signal?.aborted)return false;
+  if(closed||signal?.aborted||installationPending())return false;
   if(!enabled){demandState="disabled";return false;}
   if(pending){await pending;return !closed&&!signal?.aborted&&["running","external"].includes(result);}
   // Never kill/restart a live process, even if its HTTP interface is hung.
@@ -1026,7 +1028,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),modelPreparationClient=createModelPreparationClient(),modelPreparationPressure,modelStorageProbe,claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),modelPreparationClient=createModelPreparationClient(),modelPreparationPressure,modelStorageProbe,ollamaInstallerClient=createOllamaInstallerClient(),installerPortBusy=localPortBusy,claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -1037,7 +1039,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
   const ownerAccess=createOwnerAccess(s);
   const engineAutoKey="localEngineAutoStartV1",engineRecoveryKey="localEngineRecoveryV1";
   const health=createHostHealth({dataDir:resolve(dataDir)});
-  const localEngine=createLocalEngineManager({ollama,recoveryPressure:()=>health.status().pressure,recoveryBusy:()=>aiRunning||voice.isRunning(),...localEngineOptions,recoveryEnabled:()=>s.meta(engineRecoveryKey)===true});
+  const localEngine=createLocalEngineManager({ollama,recoveryPressure:()=>health.status().pressure,recoveryBusy:()=>aiRunning||voice.isRunning()||installer.blocksEngine(),...localEngineOptions,installationPending:()=>installer.blocksEngine(),recoveryEnabled:()=>s.meta(engineRecoveryKey)===true});
   // A missing preference in a real Windows launch means automatic preparation.
   // Explicit false (including from older versions) is never overwritten.
   const engineAuto=()=>s.meta(engineAutoKey)??autoStartDefault;
@@ -1076,7 +1078,12 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
       if(!["running","external"].includes(result.result))fail(424,"Ollama não está pronto");
     }finally{signal.removeEventListener("abort",cancel);}
   }});
-  const preparationStatus=()=>({...modelPreparation.status(),mode:networkMode,busy:aiRunning||voice.isRunning(),engine:localEngine.status()});
+  const installer=createOllamaInstallation({client:ollamaInstallerClient,onFinished:()=>{aiRunning=false;},ensureAbsent:async signal=>{
+    const state=localEngine.status();
+    if(state.installed||state.managed||state.starting||await installerPortBusy())fail(409,"Motor ou serviço existente");
+    if(signal.aborted)throw Error("cancelado");
+  }});
+  const preparationStatus=()=>({...modelPreparation.status(),installer:installer.status(),mode:networkMode,busy:aiRunning||voice.isRunning(),engine:localEngine.status()});
   const documentVisionTickets=new Map();
   const documentPdfTickets=new Map();
   // Provenance is written only by a confirmed PDF/OCR import, never inferred from text.
@@ -1354,7 +1361,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         else{
           if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
           if(action==="disable"){cookie=ownerAccess.disable(b);clearClaude();}
-          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();modelPreparation.cancelActive();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();modelPreparation.cancelActive();installer.cancelActive();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
           else fail(400,"Operação inválida");
         }
         return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
@@ -1374,8 +1381,21 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         if(parts.length===3&&parts[2]==="model-download"&&method==="GET"){
           return json(res,preparationStatus());
         }
+        if(parts.length===3&&parts[2]==="ollama-installer"&&method==="GET")return json(res,preparationStatus());
+        if(parts.length===3&&parts[2]==="ollama-installer"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||b.confirmed!==true||!["check","download","launch","cancel","finish"].includes(b.action)||Object.keys(b).sort().join(",")!==(b.action==="check"?"action,confirmed":"action,confirmed,id")||(b.action!=="check"&&typeof b.id!=="string"))fail(400,"Confirme uma etapa da instalação oficial");
+          if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+          if(b.action==="cancel"){await installer.cancel(b.id);return json(res,preparationStatus());}
+          if(b.action==="finish"){installer.finish(b.id);return json(res,preparationStatus());}
+          requireOnline();
+          if(aiRunning||voice.isRunning()||installer.blocksEngine())fail(409,"Já existe uma operação em andamento");
+          if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(409,"Computador sob pressão de recursos; confira o diagnóstico");
+          aiRunning=true;
+          try{installer.start(b.action,b.id);return json(res,preparationStatus(),202);}catch(e){aiRunning=false;throw e;}
+        }
         if(parts.length===3&&parts[2]==="model-storage"&&method==="GET"){
-          if(modelPreparation.status().active)fail(409,"Aguarde a preparação atual para medir novamente");
+          if(modelPreparation.status().active||installer.blocksEngine())fail(409,"Aguarde a preparação atual para medir novamente");
           const storage=await inspectPreparationStorage();
           if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
           return json(res,storage);
@@ -1385,7 +1405,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
           if(!plain(b)||Object.keys(b).sort().join(",")!=="action,allowUnknownStorage,confirmed,model"||b.action!=="start"||typeof b.allowUnknownStorage!=="boolean"||b.confirmed!==true||!STARTER_MODELS.some(m=>m.name===b.model))fail(400,"Confirme a aquisição de um modelo do catálogo fixo");
           requireOnline();
           if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
-          if(aiRunning||voice.isRunning())fail(409,"Já existe uma operação de IA ou voz em andamento");
+          if(aiRunning||voice.isRunning()||installer.blocksEngine())fail(409,"Já existe uma operação de IA ou voz em andamento");
           if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(409,"Computador sob pressão de recursos; confira o diagnóstico");
           aiRunning=true;
           try{modelPreparation.start(b.model,{allowUnknownStorage:b.allowUnknownStorage});return json(res,preparationStatus(),202);}
@@ -1866,6 +1886,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         if(action==="engine-start"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a inicialização da IA local");
+          if(installer.blocksEngine())fail(409,"Conclua ou cancele a instalação assistida");
           void localEngine.start();
           return json(res,engineStatus(),202);
         }
@@ -1971,7 +1992,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         const b=await jsonBody(req);
         if(!plain(b)||!["offline","online"].includes(b.mode)||b.confirmed!==true||Object.keys(b).some(k=>!["mode","confirmed"].includes(k)))fail(400,"Confirme o modo de conexão");
         networkMode=b.mode;
-        if(networkMode==="offline"){modelPreparation.cancelActive();cancelClaude();google.clear();alpaca.clear();await mobile.stop();}
+        if(networkMode==="offline"){modelPreparation.cancelActive();installer.cancelActive();cancelClaude();google.clear();alpaca.clear();await mobile.stop();}
         return json(res,modeStatus());
       }
       if(kind==="physical-acceptance"){
@@ -2648,7 +2669,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
     startupSignal?.addEventListener("abort",cancel,{once:true});
     try{await localEngine.start();}finally{startupSignal?.removeEventListener("abort",cancel);}
   }
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;modelPreparation.cancelActive();activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await modelPreparation.close();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;modelPreparation.cancelActive();installer.cancelActive();activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await modelPreparation.close();await installer.close();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

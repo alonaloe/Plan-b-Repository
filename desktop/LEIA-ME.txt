@@ -500,3 +500,16 @@ ALPHA 136 — PREPARAÇÃO SOB DEMANDA DO CHAT LOCAL
 - Se não houver Ollama ou modelo local instalado, prepare uma vez com
   internet. Nenhum download de binários/modelos ou uso de nuvem é
   iniciado por esta rotina. O restante do Plan-B segue disponível.
+
+ALPHA 137 — PRIMEIRO MODELO LOCAL
+  Núcleo > Configurações > Preparação local > Preparar primeiro modelo local.
+  Ollama oficial deve estar instalado. Permita rede e confirme separadamente
+  a aquisição do modelo inicial de 1.5B ou 3B. O painel acompanha a transferência
+  informada pelo serviço e verifica a presença e capacidade declarada no catálogo.
+  Não atualiza modelo existente, não instala o motor, não baixa automaticamente
+  ao abrir o programa, não executa inferência nem remove arquivos parciais.
+  A recomendação de espaço refere-se à unidade usada pelo Ollama. O Plan-B não
+  verifica essa unidade específica. Voltar ao offline, cancelar, bloquear a
+  sessão ou fechar o Desktop interrompe a solicitação local; operações externas
+  do Ollama e arquivos parciais podem permanecer. Após preparar, volte ao modo
+  offline se desejado e teste uma pergunta não pessoal no computador.

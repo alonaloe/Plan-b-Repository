@@ -1,10 +1,11 @@
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {Cpu} from "lucide-react";
 import {api} from "../api";
 type Folder={id:string;path:string;state:"ready"|"missing"|"blocked"};
 type Report={platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
 const folderLabels={ready:"Disponível",missing:"Ausente",blocked:"Bloqueada ou redirecionada"};
 export default function AISetupPanel(){
+ const [open,setOpen]=useState(false);
  const [r,setR]=useState<Report|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const lock=useRef(false);
  async function check(prepare=false){
@@ -16,7 +17,7 @@ export default function AISetupPanel(){
   }catch(e){setError(e instanceof Error?e.message:"Não foi possível verificar.");}
   finally{lock.current=false;setBusy(false);}
  }
- return <details className="net-strip" style={{display:"block"}} onToggle={e=>{if(e.currentTarget.open&&!r&&!lock.current)void check();}}>
+ return <details className="net-strip" style={{display:"block"}} onToggle={e=>{setOpen(e.currentTarget.open);if(e.currentTarget.open&&!r&&!lock.current)void check();}}>
   <summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>Preparação local · IA, voz e documentos</strong></summary>
   <div style={{display:"grid",gap:10,marginTop:10}}>
    <p className="small muted">Verificação dos componentes locais. Nenhum instalador ou modelo é baixado automaticamente.</p>
@@ -25,6 +26,7 @@ export default function AISetupPanel(){
     <button className="btn" disabled={busy} onClick={()=>void check(true)}>Preparar pastas locais</button>
    </div>
    {error&&<p role="alert">{error}</p>}
+   {open&&<ModelPreparationPanel onReady={()=>void check()}/>}
    {r&&<>
     <div className="panel" style={{display:"grid",padding:10,gap:5}}>
      <strong>Recursos do computador</strong><span>{r.platform} · {r.arch} · {r.cores} núcleos lógicos</span><span>RAM livre: {(r.ramFreeMiB/1024).toFixed(1)} de {(r.ramTotalMiB/1024).toFixed(1)} GiB</span><span>Disco livre na unidade Plan-B: {r.diskFreeMiB===null?"indisponível":(r.diskFreeMiB/1024).toFixed(1)+" GiB"}</span>
@@ -55,4 +57,77 @@ export default function AISetupPanel(){
    </>}
   </div>
  </details>;
+}
+
+type Starter={name:string;label:string;estimatedBytes:number;recommendedFreeGiB:number};
+type Job={id:string;model:string;state:string;phase:string;layer:string|null;completedBytes:number|null;totalBytes:number|null;error:string|null};
+type Preparation={models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean};
+function ModelPreparationPanel({onReady}:{onReady:()=>void}){
+ const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
+ const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),ready=useRef(onReady);
+ ready.current=onReady;
+ const path="/api/ai-setup/model-download";
+ useEffect(()=>{
+  let live=true,reading=false;
+  async function refresh(){
+   if(reading||action.current||!live)return;
+   reading=true;const at=revision.current;
+   try{
+    const result=await api.get<Preparation>(path);
+    if(live&&at===revision.current&&!action.current){setData(result);setChosen(prev=>prev||result.models[0]?.name||"");}
+   }catch(e){if(live&&at===revision.current)setError(e instanceof Error?e.message:"Não foi possível consultar a preparação.");}
+   finally{reading=false;}
+  }
+  void refresh();const timer=window.setInterval(refresh,1500);window.addEventListener("pb:desktop-mode",refresh);
+  return()=>{live=false;window.clearInterval(timer);window.removeEventListener("pb:desktop-mode",refresh);};
+ },[]);
+ useEffect(()=>{
+  const j=data?.job;
+  if(j&&["ready","already-installed"].includes(j.state)&&acknowledged.current!==j.id){
+   acknowledged.current=j.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));
+  }
+ },[data]);
+ const selected=data?.models.find(m=>m.name===chosen),job=data?.job;
+ async function perform(fn:()=>Promise<Preparation>){
+  if(action.current)return;
+  action.current=true;revision.current++;setPending(true);setError("");
+  try{setData(await fn());}catch(e){setError(e instanceof Error?e.message:"Não foi possível executar a preparação.");}
+  finally{revision.current++;action.current=false;setPending(false);}
+ }
+ async function mode(next:"online"|"offline"){
+  if(!window.confirm(next==="online"?"Ativar os serviços online do Plan-B para permitir a preparação? O modo online também permite outros conectores autorizados. Nenhum modelo será baixado sem confirmação.":"Voltar ao modo offline? Uma preparação em andamento será interrompida."))return;
+  await perform(async()=>{await api.post("/api/desktop-mode",{mode:next,confirmed:true});window.dispatchEvent(new Event("pb:desktop-mode"));return api.get<Preparation>(path);});
+ }
+ async function start(){
+  if(!selected||data?.mode!=="online"||data.busy||data.active)return;
+  if(!window.confirm("Solicitar ao Ollama o modelo "+selected.name+" (aprox. "+(selected.estimatedBytes/1e9).toFixed(2)+" GB)? Recomenda-se "+selected.recommendedFreeGiB+" GiB livres na unidade onde o Ollama armazena os modelos. Se a tag já existir, não será atualizada. O Ollama poderá acessar a internet."))return;
+  await perform(()=>api.post<Preparation>(path,{action:"start",model:selected.name,confirmed:true}));
+ }
+ async function cancel(){
+  if(!job||!data?.active||!window.confirm("Interromper a solicitação de preparação? O Ollama poderá manter arquivos parciais ou compartilhados."))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/model-cancel",{id:job.id,confirmed:true}));
+ }
+ const labels:Record<string,string>={preparing:"Preparando o serviço local…",running:"Preparação em andamento",cancelling:"Interrompendo solicitação…",cancelled:"Solicitação interrompida. O Ollama pode manter arquivos parciais ou compartilhados.",failed:"Preparação não concluída",ready:"Modelo encontrado no catálogo e declarado conversacional local.", "already-installed":"Modelo já encontrado no catálogo; nenhuma atualização solicitada."};
+ return <div className="panel" style={{padding:10,display:"grid",gap:8}}>
+  <strong>Preparar primeiro modelo local</strong>
+  <span className="small muted">Use o Ollama oficial já instalado. O download é feito pelo serviço local somente após confirmação. Não instala o Ollama, não apaga modelos e não executa inferência de teste.</span>
+  {error&&<span role="alert">{error}</span>}
+  {data?<><div className="small">Modo Desktop: {data.mode==="online"?"Online":"Offline"}</div>
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+    <button className="btn" disabled={pending||data.mode==="online"} onClick={()=>void mode("online")}>Permitir rede para preparar</button>
+    <button className="btn" disabled={pending||data.mode==="offline"} onClick={()=>void mode("offline")}>Voltar ao modo offline</button>
+   </div>
+   <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
+   {selected&&<span className="small muted">Recomendação: {selected.recommendedFreeGiB} GiB livres na unidade de modelos do Ollama (pode ser diferente da unidade do Plan-B). Espaço nessa unidade não verificado.</span>}
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+    <button className="btn" disabled={pending||data.mode!=="online"||data.busy||data.active||!selected} onClick={()=>void start()}>Baixar modelo local</button>
+    {data.active&&<button className="btn" disabled={pending||job?.state==="cancelling"} onClick={()=>void cancel()}>Cancelar preparação</button>}
+   </div>
+   {job&&<div style={{display:"grid",gap:4}}><span role="status">{job.model} · {labels[job.state]??"Estado desconhecido"}</span>
+    {job.phase==="downloading"&&data.active&&job.totalBytes!==null&&job.totalBytes>0&&<><progress aria-label="Progresso de transferência" value={job.completedBytes??undefined} max={job.totalBytes} style={{width:"100%"}}/><span className="small">Transferência atual informada pelo Ollama: {job.completedBytes===null?"aguardando início":(job.completedBytes/1e6).toFixed(1)+" MB"} de {(job.totalBytes/1e6).toFixed(1)} MB. Não representa necessariamente o download total.</span></>}
+    {data.active&&job.phase==="verifying"&&<span className="small">Verificando o catálogo local…</span>}
+    {job.error&&<span role="alert">{job.error}</span>}
+   </div>}
+  </>:<span className="small">Consultando estado da preparação…</span>}
+ </div>;
 }

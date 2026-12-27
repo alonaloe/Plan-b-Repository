@@ -5,6 +5,7 @@ import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch,hubArchiveSource,listArchiveOptIns,configureArchiveOptIn,configureArchiveOptInBatch} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
+import {createModelPreparation,createModelPreparationClient,STARTER_MODELS} from "./model-preparation.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
 import {createMobileLinkRegistry} from "./mobile-links.mjs";
@@ -1019,7 +1020,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),modelPreparationClient=createModelPreparationClient(),modelPreparationPressure,claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -1054,6 +1055,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
   const elementsAvailable=windowCaptureEngine?typeof windowCaptureEngine.elements==="function"&&windowAvailable:windowAvailable;
   let origin;
   let aiRunning=false,backupWorker=null;
+  const modelPreparation=createModelPreparation({client:modelPreparationClient,onFinished:()=>{aiRunning=false;},ensureReady:async signal=>{
+    if(signal.aborted)throw Error("cancelado");
+    // Explicit model acquisition authorizes starting the existing local
+    // service, without changing the startup preference. Only cancel a
+    // pending start that this acquisition initiated.
+    const ownsStart=!localEngine.status().starting;
+    const cancel=()=>{if(ownsStart)localEngine.cancelStart();};
+    signal.addEventListener("abort",cancel,{once:true});
+    try{
+      const result=await localEngine.start();
+      if(signal.aborted)throw Error("cancelado");
+      if(!["running","external"].includes(result.result))fail(424,"Ollama não está pronto");
+    }finally{signal.removeEventListener("abort",cancel);}
+  }});
   const documentVisionTickets=new Map();
   const documentPdfTickets=new Map();
   // Provenance is written only by a confirmed PDF/OCR import, never inferred from text.
@@ -1331,7 +1346,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         else{
           if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
           if(action==="disable"){cookie=ownerAccess.disable(b);clearClaude();}
-          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();modelPreparation.cancelActive();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
           else fail(400,"Operação inválida");
         }
         return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
@@ -1348,7 +1363,26 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
           if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a preparação das pastas locais fixas");
           return json(res,{folders:inspectDependencyFolders(dataDir,{prepare:true})});
         }
-        fail(405,"Somente diagnóstico e preparação confirmada das pastas locais");
+        if(parts.length===3&&parts[2]==="model-download"&&method==="GET"){
+          return json(res,{...modelPreparation.status(),mode:networkMode,busy:aiRunning||voice.isRunning()});
+        }
+        if(parts.length===3&&parts[2]==="model-download"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="action,confirmed,model"||b.action!=="start"||b.confirmed!==true||!STARTER_MODELS.some(m=>m.name===b.model))fail(400,"Confirme a aquisição de um modelo do catálogo fixo");
+          requireOnline();
+          if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+          if(aiRunning||voice.isRunning())fail(409,"Já existe uma operação de IA ou voz em andamento");
+          if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(409,"Computador sob pressão de recursos; confira o diagnóstico");
+          aiRunning=true;
+          try{return json(res,{...modelPreparation.start(b.model),mode:networkMode,busy:true},202);}
+          catch(e){aiRunning=false;throw e;}
+        }
+        if(parts.length===3&&parts[2]==="model-cancel"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,id"||b.confirmed!==true||typeof b.id!=="string")fail(400,"Confirme a interrupção da preparação");
+          return json(res,{...modelPreparation.cancel(b.id),mode:networkMode,busy:aiRunning||voice.isRunning()});
+        }
+        fail(405,"Somente diagnóstico e preparação confirmada dos componentes locais");
       }
       if(kind==="personal-profile"){
         if(parts.length!==2||q.size)fail(404,"Rota inválida");
@@ -1923,7 +1957,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         const b=await jsonBody(req);
         if(!plain(b)||!["offline","online"].includes(b.mode)||b.confirmed!==true||Object.keys(b).some(k=>!["mode","confirmed"].includes(k)))fail(400,"Confirme o modo de conexão");
         networkMode=b.mode;
-        if(networkMode==="offline"){cancelClaude();google.clear();alpaca.clear();await mobile.stop();}
+        if(networkMode==="offline"){modelPreparation.cancelActive();cancelClaude();google.clear();alpaca.clear();await mobile.stop();}
         return json(res,modeStatus());
       }
       if(kind==="physical-acceptance"){
@@ -2600,7 +2634,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
     startupSignal?.addEventListener("abort",cancel,{once:true});
     try{await localEngine.start();}finally{startupSignal?.removeEventListener("abort",cancel);}
   }
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;modelPreparation.cancelActive();activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await modelPreparation.close();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

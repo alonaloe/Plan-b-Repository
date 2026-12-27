@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync,existsSync,cpSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {createHash} from "node:crypto";
 import {startDesktop} from "../desktop/server.mjs";
 import {createBackup,restoreBackup,makeManifest,verifyPackage,activeVersion,installUpdate,rollbackVersion} from "../desktop/maintenance.mjs";
 const prepare=(root,label)=>{
  mkdirSync(join(root,"dist"),{recursive:true});mkdirSync(join(root,"desktop"),{recursive:true});
  writeFileSync(join(root,"dist","index.html"),"<html><head></head><body>"+label+"</body></html>");
- for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
+ for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs","mobile-capabilities.mjs","mobile-links.mjs","model-preparation.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
  return makeManifest(root);
 };
 test("backup SQLite verificável inclui anexos, bloqueia servidor ativo e restaura com cópia de segurança",async()=>{
@@ -106,4 +107,26 @@ test("manifesto Alpha 99 inclui motor documental e rejeita alteração no módul
  try{const m=prepare(root,"engine");assert.ok(m.files["desktop/document-text.mjs"]);assert.equal(verifyPackage(root).id,m.id);
  writeFileSync(join(root,"desktop","document-text.mjs"),"alterado");assert.throws(()=>verifyPackage(root),/Arquivo alterado/);}
  finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test("Alpha 137: manifesto cobre os módulos importados pelo servidor, atualização os copia e rejeita omissão/adulteração",()=>{
+ const root=mkdtempSync(join(tmpdir(),"pb-model-manifest-")),old=join(root,"old"),next=join(root,"next"),paths=["desktop/model-preparation.mjs","desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs"];
+ try{
+  prepare(old,"old");const m=prepare(next,"next");
+  for(const path of paths)assert.ok(m.files[path],path);
+  assert.equal(verifyPackage(next).id,m.id);
+  assert.equal(installUpdate(old,next).id,m.id);
+  const installed=activeVersion(old).dir;
+  for(const path of paths)assert.deepEqual(readFileSync(join(installed,path)),readFileSync(join(next,path)));
+  for(const path of paths){
+   const reduced={...m,files:{...m.files}};delete reduced.files[path];reduced.id=createHash("sha256").update(JSON.stringify(reduced.files)).digest("hex");
+   writeFileSync(join(next,"package-manifest.json"),JSON.stringify(reduced));assert.throws(()=>verifyPackage(next),/Manifesto inválido/);
+   writeFileSync(join(next,"package-manifest.json"),JSON.stringify(m));
+   const original=readFileSync(join(next,path));writeFileSync(join(next,path),"alterado");assert.throws(()=>verifyPackage(next),/Arquivo alterado/);writeFileSync(join(next,path),original);
+  }
+  // Legacy manifests previously omitted the additional files; allow verifying
+  // that original manifest without claiming it protects these modules.
+  const legacy={...m,version:"2.1-desktop-alpha.136",files:{...m.files}};for(const path of paths)delete legacy.files[path];legacy.id=createHash("sha256").update(JSON.stringify(legacy.files)).digest("hex");
+  writeFileSync(join(next,"package-manifest.json"),JSON.stringify(legacy));assert.equal(verifyPackage(next).id,legacy.id);
+ }finally{rmSync(root,{recursive:true,force:true});}
 });

@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.121";
+const VERSION = "2.1-desktop-alpha.122";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -129,6 +129,22 @@ export function ollamaChatMetrics(r){
  const rate=outputTokens!==null&&elapsed!==null&&elapsed>0?outputTokens*1e9/elapsed:null;
  return {totalMs:millis(r?.total_duration),loadMs:millis(r?.load_duration),promptTokens:nonnegativeInt(r?.prompt_eval_count),promptMs:millis(r?.prompt_eval_duration),outputTokens,generationMs:millis(elapsed),tokensPerSecond:rate!==null&&Number.isFinite(rate)?Math.round(rate*10)/10:null};
 }
+// A fixed synthetic exercise, not a general intelligence score. No user data or history.
+const benchmarkId="planb-local-v1";
+const benchmarkPrompt="Exercício fictício. Um depósito possui 17 caixas e recebe mais 26. Cada caixa nova contém 2 peças; quantas peças chegaram? O pedido urgente tem código SOL-48, e a lista de itens é lápis, papel e pasta. Há três visitas: A às 15h, B às 9h, C às 11h. Responda apenas um objeto JSON com exatamente estas chaves: caixas (total de caixas, número), pecas (peças recebidas, número), codigo (código urgente, string), itens (quantidade de itens, número), ordem (array de letras das visitas em ordem cronológica).";
+export function scoreLocalBenchmark(text){
+ let parsed=null;
+ if(typeof text==="string"&&text.length<=8192){try{parsed=JSON.parse(text);}catch{}}
+ const obj=plain(parsed)?parsed:{};
+ const checks=[
+  {id:"caixas",passed:obj.caixas===43},
+  {id:"pecas",passed:obj.pecas===52},
+  {id:"codigo",passed:obj.codigo==="SOL-48"},
+  {id:"itens",passed:obj.itens===3},
+  {id:"ordem",passed:Array.isArray(obj.ordem)&&obj.ordem.length===3&&obj.ordem[0]==="B"&&obj.ordem[1]==="C"&&obj.ordem[2]==="A"}
+ ];
+ return {score:checks.filter(c=>c.passed).length,total:checks.length,checks,formatValid:!!plain(parsed)&&Object.keys(parsed).sort().join(",")==="caixas,codigo,itens,ordem,pecas"};
+}
 export function createOllamaClient(fetchImpl=fetch){
   async function request(path,body,timeout,signal){
     try{
@@ -176,6 +192,14 @@ export function createOllamaClient(fetchImpl=fetch){
     if(r.done!==true||r.message?.role!=="assistant"||typeof r.message?.content!=="string"||!r.message.content.trim()||r.message.content.length>20000||r.message.tool_calls?.length)fail(503,"Resposta textual do modelo não disponível");
     return {model,text:r.message.content,references:references.map(({id,title,source})=>({id,title,source})),truncated:r.done_reason==="length",...(collectMetrics===true?{metrics:ollamaChatMetrics(r)}:{})};
   }
+  async function benchmark(model,signal){
+    if(!modelName(model)||!(await models(signal)).some(m=>m.name===model))fail(400,"Modelo local instalado não encontrado");
+    const d=await request("/api/show",{model},5000,signal);
+    if(remoteModel(d)||d.details?.format!=="gguf"||!Array.isArray(d.capabilities)||!d.capabilities.includes("completion"))fail(400,"Modelo não confirmado como conversacional local");
+    const r=await request("/api/chat",{model,messages:[{role:"system",content:"Resolva exclusivamente o exercício fictício fornecido. Retorne JSON sem ferramentas."},{role:"user",content:benchmarkPrompt}],stream:false,format:"json",options:{temperature:0,num_predict:192},keep_alive:"30s"},45000,signal);
+    if(r.done!==true||r.message?.role!=="assistant"||typeof r.message?.content!=="string"||r.message.content.length>8192||r.message.tool_calls?.length)fail(503,"Resposta do teste não disponível");
+    return {...scoreLocalBenchmark(r.message.content),metrics:ollamaChatMetrics(r),truncated:r.done_reason==="length"};
+  }
   async function embeddingIdentity(model,signal){
     if(!modelName(model))fail(400,"Modelo inválido");
     const data=await request("/api/tags",undefined,5000,signal);
@@ -194,7 +218,7 @@ export function createOllamaClient(fetchImpl=fetch){
     if(r.model!==model||!Array.isArray(r.embeddings)||r.embeddings.length!==input.length)fail(503,"Resposta de embeddings inválida");
     return r.embeddings;
   }
-  return {models,chatModels,chat,embed,embeddingIdentity,loadedModels};
+  return {models,chatModels,chat,embed,embeddingIdentity,loadedModels,benchmark};
 }
 // Start only the official installed Windows CLI, never download models or terminate an external service.
 function installedOllama(){
@@ -955,7 +979,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -965,6 +989,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const health=createHostHealth({dataDir:resolve(dataDir)});
   const localEngine=createLocalEngineManager({ollama,recoveryPressure:()=>health.status().pressure,recoveryBusy:()=>aiRunning||voice.isRunning(),...localEngineOptions,recoveryEnabled:()=>s.meta(engineRecoveryKey)===true});
   const engineStatus=()=>({...localEngine.status(),autoStart:s.meta(engineAutoKey)===true});
+  let activeBenchmarkController=null;
   const recentLocalPerformance=[]; // Process-only, no prompt, response, attachment or persistent storage.
   const engineResources=()=>{const h=health.status();return {at:h.at,cpuPercent:h.cpuPercent,memoryTotalMiB:h.memoryTotalMiB,memoryFreeMiB:h.memoryFreeMiB,memoryUsedPercent:h.memoryUsedPercent,serverRssMiB:h.serverRssMiB,diskFreeMiB:h.diskFreeMiB,pressure:h.pressure};};
   const auditDir=join(resolve(dataDir),"AutoControl");
@@ -1259,7 +1284,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         else{
           if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
           if(action==="disable"){cookie=ownerAccess.disable(b);clearClaude();}
-          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
           else fail(400,"Operação inválida");
         }
         return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
@@ -1699,6 +1724,37 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
             try{loaded={state:"available",models:await ollama.loadedModels()};}catch{}
           }
           return json(res,{at:now(),loaded,recent:recentLocalPerformance.slice()});
+        }
+        if(action==="benchmark"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,models"||b.confirmed!==true||!Array.isArray(b.models)||b.models.length<1||b.models.length>3||!b.models.every(modelName)||new Set(b.models).size!==b.models.length)fail(400,"Confirme de um a três modelos locais distintos");
+          if(typeof ollama.benchmark!=="function")fail(503,"Teste comparativo indisponível");
+          if(aiRunning||voice.isRunning())fail(409,"Aguarde outra operação local");
+          const pressure=benchmarkPressure??(()=>health.status().pressure);
+          if(pressure().length)fail(409,"Computador sob pressão de recursos; aguarde e tente novamente");
+          aiRunning=true;const controller=new AbortController();activeBenchmarkController=controller;
+          const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
+          try{
+            const available=await ollama.chatModels(controller.signal);
+            if(res.destroyed)return;if(controller.signal.aborted)fail(409,"Comparação cancelada");
+            if(!b.models.every(m=>available.some(a=>a.name===m)))fail(400,"Selecione apenas modelos conversacionais locais instalados");
+            const rows=[];
+            let stopped=false;
+            for(const model of b.models){
+              if(res.destroyed)return;if(controller.signal.aborted)fail(409,"Comparação cancelada");
+              if(stopped||pressure().length){stopped=true;rows.push({model,status:"skipped",reason:"pressure"});continue;}
+              const started=performance.now();
+              try{
+                const result=await ollama.benchmark(model,controller.signal);
+                if(res.destroyed)return;if(controller.signal.aborted)fail(409,"Comparação cancelada");
+                rows.push({model,status:"completed",elapsedMs:Math.round(performance.now()-started),...result});
+              }catch{
+                if(res.destroyed)return;if(controller.signal.aborted)fail(409,"Comparação cancelada");
+                rows.push({model,status:"error",reason:"unavailable"});
+              }
+            }
+            return json(res,{id:benchmarkId,at:now(),rows});
+          }finally{res.off("close",cancel);activeBenchmarkController=null;aiRunning=false;}
         }
         if(action==="engine-start"&&method==="POST"){
           const b=await jsonBody(req);
@@ -2449,7 +2505,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   let closed=false;
   const recoveryTimer=setInterval(()=>{try{localEngine.tickRecovery();}catch{}},engineRecoveryTickMs);recoveryTimer.unref();
   if(s.meta(engineAutoKey)===true)void localEngine.start();
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

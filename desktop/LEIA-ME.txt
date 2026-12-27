@@ -1,7 +1,9 @@
-PLAN-B DESKTOP 2.1 — ALPHA 125 (JANELA NATIVA WINDOWS)
+PLAN-B DESKTOP 2.1 — ALPHA 126 (NAVEGACAO NATIVA WINDOWS)
 
 JANELA NATIVA
 Extraia em pasta nova. Com as duas versões fechadas, faça backup e copie a pasta Dados anterior para a pasta nova. Abra Plan-B.exe (Windows x64). O servidor inicia e encerra com a janela. Runtime Microsoft Edge WebView2 oficial necessário; Node e .NET inclusos. Não abra servidor separado ao mesmo tempo. Launcher.cmd continua disponível para manutenção. Links HTTPS externos só abrem no navegador padrão após confirmação. Executável experimental sem assinatura.
+
+NAVEGAÇÃO: menu Navegação abre área online independente dentro da janela. Escolha Sites ou digite HTTPS público. Plan-B retorna ao Núcleo e encerra a visualização web. Copiar link exige confirmação e não grava nada sozinho; cole em Captura rápida para revisar. Perfil em Dados/Navegacao-Web, não compartilhe. Navegação online não muda modo da IA. ChatGPT e outros atalhos não garantem login compatível; não usa sessão Opera.
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).

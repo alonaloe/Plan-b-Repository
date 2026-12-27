@@ -7,6 +7,7 @@ import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./ca
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
 import {createMobileGateway} from "./mobile-gateway.mjs";
+import {createMobileLinkRegistry} from "./mobile-links.mjs";
 import {saveCapture,previewCaptureBatch,importCaptureBatch,saveDocumentCapture} from "./quick-capture.mjs";
 import {createHostHealth} from "./host-health.mjs";
 import {createAutopilot} from "./autopilot.mjs";
@@ -1097,7 +1098,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const localVoice=voiceEngine??createLocalVoice({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,privateProbe,privateSetup,verifyIntervalMs:bridgeVerifyIntervalMs,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
+  const mobile=createMobileGateway({store:s,distDir:root,linkRegistry:createMobileLinkRegistry({dataDir,instance:s.meta("instance")}),port:mobilePort,privateProbe,privateSetup,verifyIntervalMs:bridgeVerifyIntervalMs,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     if(!localVoice.status().ready)fail(409,"Motor de voz local não instalado no PC");
     aiRunning=true;
@@ -1596,10 +1597,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
           return json(res,await mobile.configurePrivate(()=>networkMode==="online"&&ownerAccess.hasSession(req)));
         }
         if(action==="start-verified"){
-          if(Object.keys(b).join(",")!=="confirmed")fail(400,"Confirme a rota detectada");
+          if(Object.keys(b).some(k=>!["confirmed","resumeSaved"].includes(k))||b.resumeSaved!==undefined&&typeof b.resumeSaved!=="boolean")fail(400,"Confirme a rota detectada");
           requireOnline();
           if(mobilePort===port||mobilePort===4187)fail(409,"Porta da ponte deve ser separada");
-          const started=await mobile.startVerified();
+          const started=await mobile.startVerified(b.resumeSaved===true);
           if(networkMode!=="online"){await mobile.stop();fail(409,"Modo offline");}
           return json(res,{...started,networkMode});
         }
@@ -1611,8 +1612,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair"){
-          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed","alertsAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
-          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false,b.alertsAllowed??false));
+          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed","alertsAllowed","remember"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false,b.alertsAllowed??false,b.remember??false));
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");
@@ -2550,7 +2551,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
     startupSignal?.addEventListener("abort",cancel,{once:true});
     try{await localEngine.start();}finally{startupSignal?.removeEventListener("abort",cancel);}
   }
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

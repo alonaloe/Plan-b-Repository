@@ -37,6 +37,17 @@ jobs:
         run: |
           & "desktop-release/Plan-B/runtime/node.exe" "scripts/smoke-supervisor.mjs"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verificar chat em janela pequena no navegador
+        timeout-minutes: 2
+        continue-on-error: true
+        run: node scripts/test-nucleo-layout.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Plan-B-UI-check-${{ github.sha }}
+          path: ui-checks/
+          if-no-files-found: ignore
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: Plan-B-Desktop-Windows-${{ github.sha }}

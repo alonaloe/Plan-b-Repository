@@ -1,6 +1,6 @@
 import {createPdfTextEngine,createDocumentOcrEngine,OCR_LANGUAGES,documentEnginePaths} from "./document-text.mjs";
 import {Worker} from "node:worker_threads";
-import {listBackupCatalog} from "./maintenance.mjs";
+import {listBackupCatalog,DESKTOP_VERSION as VERSION} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch,hubArchiveSource,listArchiveOptIns,configureArchiveOptIn,configureArchiveOptInBatch} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
@@ -24,7 +24,6 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.129";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);

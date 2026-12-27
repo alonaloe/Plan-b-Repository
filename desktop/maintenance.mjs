@@ -5,7 +5,7 @@ import { createHash, randomUUID, randomBytes, scryptSync, createCipheriv, create
 import { acquireDataLock } from "./lock.mjs";
 import {isMainThread,parentPort,workerData} from "node:worker_threads";
 
-export const DESKTOP_VERSION="2.1-desktop-alpha.139";
+export const DESKTOP_VERSION="2.1-desktop-alpha.140";
 
 // Bound memory use even for large voice/attachment-rich databases.
 const sha=path=>{
@@ -19,8 +19,9 @@ const regular=p=>{const st=lstatSync(p);return st.isFile()&&!st.isSymbolicLink()
 const validId=id=>typeof id==="string"&&/^[0-9a-f]{20,64}$/.test(id);
 const preparationModules=["desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs","desktop/model-preparation.mjs"];
 const installerModule="desktop/ollama-installer.mjs";
-const packageModules=[...preparationModules,installerModule];
-const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text|mobile-capabilities|mobile-links|model-preparation|ollama-installer)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
+const dataModule="desktop/component-preparation.mjs";
+const packageModules=[...preparationModules,installerModule,dataModule];
+const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text|mobile-capabilities|mobile-links|model-preparation|ollama-installer|component-preparation)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
 
 function inspectDb(file){
   if(!regular(file))throw Error("Banco não é um arquivo regular");
@@ -270,7 +271,7 @@ export function verifyPackage(root){
   if(m.format!==1||m.schema!==1||!validId(m.id)||typeof m.version!=="string"||!m.files||Array.isArray(m.files))throw Error("Pacote incompatível");
   const list=Object.keys(m.files).sort();
   const required=["dist/index.html","desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs"];
-  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");if(version&&Number(version[1])>=137)required.push(...preparationModules);if(version&&Number(version[1])>=139)required.push(installerModule);
+  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");if(version&&Number(version[1])>=137)required.push(...preparationModules);if(version&&Number(version[1])>=139)required.push(installerModule);if(version&&Number(version[1])>=140)required.push(dataModule);
   if(list.length>5000||!required.every(p=>list.includes(p))||list.some(p=>!allowedPath(p)||!(/^[0-9a-f]{64}$/.test(m.files[p]))))throw Error("Manifesto inválido");
   const agents=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agents.length===1)throw Error("Pacote AutoControl incompleto");

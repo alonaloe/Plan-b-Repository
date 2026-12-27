@@ -55,7 +55,7 @@ static class LocalPolicy
 sealed class PlanBWindow : Form
 {
     readonly bool smoke;
-    readonly string root = AppContext.BaseDirectory;
+    readonly string root = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
     readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
         Text = "Iniciando Plan-B no computador…", ForeColor = Color.FromArgb(224,164,88), Font = new Font("Segoe UI", 15) };
     readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
@@ -162,18 +162,19 @@ sealed class PlanBWindow : Form
                     }
                     if (!success) Result = 3;
                     else {
-                        var pane = new BrowserPane(Path.Combine(smokeProfile!, "Teste-Web"), true, () => {});
+                        string webSmokeProfile = Path.Combine(Path.GetTempPath(), "planb-web-smoke-" + Guid.NewGuid().ToString("N"));
+                        var pane = new BrowserPane(webSmokeProfile, true, () => {});
                         Controls.Add(pane); pane.BringToFront();
-                        try { if (!await pane.SmokeAsync(origin)) Result = 5; }
-                        finally { pane.Dispose(); }
+                        try { if (!await pane.SmokeAsync(origin)) { SmokeLog("Isolated navigation test failed"); Result = 5; } }
+                        finally { pane.Dispose(); try { Directory.Delete(webSmokeProfile, true); } catch { } }
                     }
-                } catch { Result = 3; }
+                } catch (Exception ex) { SmokeLog(ex.ToString()); Result = 3; }
                 Close();
             };
             status.Visible = false; view.Visible = true; view.BringToFront(); menu.Visible = !smoke; menu.BringToFront();
             core.Navigate(origin.AbsoluteUri);
         }
-        catch (Exception ex) { if (!closing) Fail(ex is WebView2RuntimeNotFoundException ? "Microsoft WebView2 Runtime não encontrado. Instale-o pela página oficial da Microsoft." : ex.Message); }
+        catch (Exception ex) { if (smoke) SmokeLog(ex.ToString()); if (!closing) Fail(ex is WebView2RuntimeNotFoundException ? "Microsoft WebView2 Runtime não encontrado. Instale-o pela página oficial da Microsoft." : ex.Message); }
     }
     async Task ShowBrowser(string? url = null)
     {
@@ -224,8 +225,13 @@ sealed class PlanBWindow : Form
             "Link externo ao Plan-B", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             try { Process.Start(new ProcessStartInfo(url){UseShellExecute=true}); } catch { MessageBox.Show(this,"Não foi possível abrir o link."); }
     }
+    void SmokeLog(string message)
+    {
+        if (smoke) try { File.AppendAllText(Path.Combine(root, "native-smoke.log"), message + Environment.NewLine); } catch { }
+    }
     void Fail(string message)
     {
+        SmokeLog(message);
         Result = 1;
         view.Visible = false; status.Visible = true;
         status.Text = message;

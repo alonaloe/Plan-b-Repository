@@ -43,12 +43,27 @@ jobs:
           $p = Start-Process -FilePath (Resolve-Path "desktop-release/Plan-B/Plan-B.exe") -ArgumentList "--policy-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           Write-Output "Native URL policy passed"
+      - name: Preparar WebView2 Runtime se ausente
+        shell: pwsh
+        run: |
+          $key = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $paths = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$key", "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$key")
+          $versions = @($paths | ForEach-Object { (Get-ItemProperty -Path $_ -Name pv -ErrorAction SilentlyContinue).pv } | Where-Object { $_ -and $_ -ne "0.0.0.0" })
+          if (!$versions.Count) {
+            $installer = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $installer
+            $signature = Get-AuthenticodeSignature $installer
+            if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "Microsoft Corporation") { throw "Invalid WebView2 installer signature" }
+            $p = Start-Process $installer -ArgumentList "/silent", "/install" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "WebView2 installer exited $($p.ExitCode)" }
+          } else { Write-Output "WebView2 runtime: $versions" }
       - name: Testar janela nativa real com banco temporário
-        timeout-minutes: 3
-        continue-on-error: true
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $p = Start-Process -FilePath (Resolve-Path "desktop-release/Plan-B/Plan-B.exe") -ArgumentList "--smoke-test" -Wait -PassThru
+          $log = "desktop-release/Plan-B/native-smoke.log"
+          if (Test-Path $log) { Get-Content $log; Remove-Item $log }
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           Write-Output "Native WebView2 loaded Plan-B, isolated external test page, rejected local navigation and closed the server"
 

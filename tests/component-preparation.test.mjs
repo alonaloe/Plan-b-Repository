@@ -1,4 +1,5 @@
 import {test} from "node:test";
+import {writeFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import {mkdtemp,mkdir,writeFile,readFile,readdir,rm,symlink} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -83,4 +84,12 @@ test("Alpha 140: HTTP SQLite real valida escopo, confirmação, offline, exclus�
   const unlock=await req("/api/owner-access/unlock",creds);cookie=unlock.headers.get("set-cookie").split(";")[0];await state("cancelled");assert.deepEqual(await readFile(file(dataDir,"ocr-por")),bytes);
   assert.deepEqual(await (await req("/api/cards")).json(),[]);
  }finally{await run?.close();}
+}));
+
+test("Alpha 140: arquivo fechado é relido; link não sobrescreve uma chegada no instante da publicação",()=>temp(async root=>{
+ const altered=client(root,{download:async(_a,h)=>{await h.writeFile(Buffer.alloc(bytes.length,1));await h.sync();}});
+ await assert.rejects(altered.acquire("whisper-base",signal()),{status:503});assert.deepEqual(await readdir(join(root,"Voz")),[]);
+ let stage;const c=client(root);
+ await assert.rejects(c.acquire("whisper-base",signal(),()=>{},p=>{stage=p;if(p==="publishing")writeFileSync(file(root,"whisper-base"),"owner-wins",{flag:"wx"});}));
+ assert.equal(stage,"publishing");assert.equal(await readFile(file(root,"whisper-base"),"utf8"),"owner-wins");assert.deepEqual(await readdir(join(root,"Voz")),["ggml-base.bin"]);
 }));

@@ -75,19 +75,20 @@ async function hashFile(handle,size,signal,onProgress=()=>{}){
  abort(signal);const end=await handle.stat();if(end.size!==stat.size||end.mtimeMs!==stat.mtimeMs||end.ctimeMs!==stat.ctimeMs)return null;
  return hash.digest("hex");
 }
-const sameFile=(a,b)=>a.isFile()&&b.isFile()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
+const sameObject=(a,b)=>a?.isFile()&&b?.isFile()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino;
+const sameFile=(a,b)=>sameObject(a,b)&&a.size===b.size;
 export function createComponentClient({dataDir,platform=process.platform,fetchImpl=fetch,storage=createStorageProbe(),download=downloadComponent,catalog=COMPONENT_DATA}={}){
  const root=resolve(dataDir),supported=platform==="win32";
  const status=()=>catalog.map(a=>publicAsset(a,destination(root,a).state));
  async function verify(id,signal,onProgress){
   if(!supported)fail(405,"Preparação assistida disponível no Windows");
   const asset=getAsset(id,catalog),d=destination(root,asset);if(d.state!=="present")fail(409,"Arquivo ausente ou bloqueado");
-  abort(signal);const before=await lstat(d.file);if(!samePath(d.file,await realpath(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
+  abort(signal);const before=await lstat(d.file,{bigint:true});if(!samePath(d.file,await realpath(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
   const handle=await open(d.file,"r");
   try{
-   const opened=await handle.stat();if(!sameFile(opened,before))fail(409,"Arquivo alterado durante verificação");
+   const opened=await handle.stat({bigint:true});if(!sameFile(opened,before))fail(409,"Arquivo alterado durante verificação");
    const sha=await hashFile(handle,asset.size,signal,onProgress);
-   if(!sameFile(await handle.stat(),await lstat(d.file))||destination(root,asset).state!=="present")fail(409,"Arquivo alterado durante verificação");
+   if(!sameFile(await handle.stat({bigint:true}),await lstat(d.file,{bigint:true}))||destination(root,asset).state!=="present")fail(409,"Arquivo alterado durante verificação");
    return sha===asset.sha256?"verified":"different";
   }finally{await handle.close();}
  }
@@ -100,10 +101,19 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
   const d=destination(root,asset,true);if(d.state!=="missing"||!d.folder||!d.file)fail(409,"Destino bloqueado ou já existe");
   const staged=join(d.folder,".planb-component-"+randomUUID()+".part");let handle,identity=null;
   try{
-   handle=await open(staged,"wx+",0o600);identity=await handle.stat();onPhase("downloading");await download(asset,handle,{signal,onProgress,fetchImpl});abort(signal);
-   onPhase("verifying");if(await hashFile(handle,asset.size,signal)!==asset.sha256)fail(503,"Integridade em disco divergente");
-   const verified=await handle.stat();await handle.close();handle=null;abort(signal);
-   if(destination(root,asset).state!=="missing"||!samePath(staged,await realpath(staged))||!sameFile(verified,await lstat(staged)))fail(409,"Destino ou arquivo temporário mudou");
+   handle=await open(staged,"wx+",0o600);identity=await handle.stat({bigint:true});onPhase("downloading");await download(asset,handle,{signal,onProgress,fetchImpl});abort(signal);
+   // NTFS may finalize the write timestamp only when the writing handle
+   // closes. Check file identity/size over that boundary, then hash the
+   // closed data using a fresh read-only handle, not stale write metadata.
+   const downloaded=await handle.stat({bigint:true});await handle.close();handle=null;abort(signal);
+   onPhase("verifying");
+   const settled=await lstat(staged,{bigint:true});
+   if(destination(root,asset).state!=="missing"||!samePath(staged,await realpath(staged))||!sameFile(downloaded,settled))fail(409,"Destino ou arquivo temporário mudou");
+   handle=await open(staged,"r");
+   if(!sameFile(settled,await handle.stat({bigint:true})))fail(409,"Arquivo temporário mudou");
+   if(await hashFile(handle,asset.size,signal)!==asset.sha256)fail(503,"Integridade em disco divergente");
+   const verified=await handle.stat({bigint:true});
+   if(destination(root,asset).state!=="missing"||!samePath(staged,await realpath(staged))||!sameFile(verified,await lstat(staged,{bigint:true})))fail(409,"Destino ou arquivo temporário mudou");
    abort(signal);onPhase("publishing");
    // Atomic no-clobber publication on same volume. Do not replace/copy on
    // filesystems where hardlink publication is unsupported.
@@ -111,7 +121,7 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
    return "installed";
   }finally{
    await handle?.close().catch(()=>{});
-   if(identity&&directory(d.folder)==="ready"){const current=await lstat(staged).catch(()=>null);if(current?.isFile()&&!current.isSymbolicLink()&&current.dev===identity.dev&&current.ino===identity.ino)await unlink(staged).catch(()=>{});}
+   if(identity&&directory(d.folder)==="ready"){const current=await lstat(staged,{bigint:true}).catch(()=>null);if(sameObject(identity,current))await unlink(staged).catch(()=>{});}
   }
  }
  return {supported,status,verify,acquire};

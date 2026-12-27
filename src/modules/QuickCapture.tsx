@@ -331,7 +331,7 @@ function DocumentOcr({cardId,fileId,pdf,onSaved}:{cardId:number;fileId:number;pd
   if(action==="save"&&(!ticket||!text.trim()||!window.confirm("Guardar texto OCR revisado como arquivo pesquisável?")))return;
   const c=new AbortController();op.current=c;setBusy(true);setNotice("");
   try{
-   if(action==="status"){const r=await api.get<{available:boolean;pdfAvailable:boolean}>("/api/document-ocr/status");if(!c.signal.aborted)setNotice((pdf?r.pdfAvailable:r.available)?"Motor disponível; confirme também o idioma instalado.":"Configure PLAN_B_TESSERACT"+(pdf?" e PLAN_B_PDFTOPPM":"")+" com caminhos absolutos e reinicie.");return;}
+   if(action==="status"){const r=await api.get<{available:boolean;pdfAvailable:boolean}>("/api/document-ocr/status");if(!c.signal.aborted)setNotice((pdf?r.pdfAvailable:r.available)?"Motor disponível; confirme também o idioma instalado.":"Prepare Tesseract"+(pdf?" e Poppler":"")+" em Dados/Documentos ou configure as variáveis locais. Atualize o diagnóstico.");return;}
    if(action==="preview")reset();
    const r=await fetch("/api/document-ocr/"+action,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify(action==="preview"?{cardId,fileId,page:pdf?page:null,language,confirmed:true}:{ticket,text,confirmed:true})});const data=await r.json();
    if(!r.ok)throw Error(data.error||"OCR indisponível");if(c.signal.aborted)return;
@@ -361,7 +361,7 @@ function DocumentPdf({cardId,fileId,onSaved}:{cardId:number;fileId:number;onSave
   if(action==="preview"&&!window.confirm("Extrair texto deste PDF com o motor instalado, sem enviar à nuvem?"))return;
   const c=new AbortController();op.current=c;setBusy(true);setNotice("");
   try{
-   if(action==="status"){const r=await api.get<{available:boolean}>("/api/document-pdf/status");if(!c.signal.aborted){setEngine(r.available);setNotice(r.available?"Extrator local disponível.":"Instale Poppler e configure PLAN_B_PDFTOTEXT com o caminho absoluto de pdftotext.exe. Reinicie o Plan-B.");}return;}
+   if(action==="status"){const r=await api.get<{available:boolean}>("/api/document-pdf/status");if(!c.signal.aborted){setEngine(r.available);setNotice(r.available?"Extrator local disponível.":"Prepare Poppler em Dados/Documentos/Poppler/bin ou configure PLAN_B_PDFTOTEXT. Atualize o diagnóstico.");}return;}
    if(action==="preview")clear();
    const r=await fetch("/api/document-pdf/"+action,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},signal:c.signal,body:JSON.stringify(action==="preview"?{cardId,fileId,first,last,confirmed:true}:{ticket:preview?.ticket,selected,confirmed:true})});const data=await r.json();if(!r.ok)throw Error(data.error||"Operação PDF indisponível");if(c.signal.aborted)return;
    if(action==="preview"){const p=data as PdfPreview;setPreview(p);setSelected(p.pages.filter(x=>x.text.trim()).map(x=>x.page));setNotice("Prévia local. Páginas sem texto podem precisar de OCR.");}

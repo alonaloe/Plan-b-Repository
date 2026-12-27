@@ -1,4 +1,4 @@
-import {createPdfTextEngine,createDocumentOcrEngine,OCR_LANGUAGES,documentEnginePaths} from "./document-text.mjs";
+import {createRefreshableDocumentEngines,OCR_LANGUAGES,inspectDependencyFolders} from "./document-text.mjs";
 import {Worker} from "node:worker_threads";
 import {listBackupCatalog,DESKTOP_VERSION as VERSION} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
@@ -990,11 +990,14 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
   try{s=createStore(resolve(dataDir));memoryLinks=createMemoryLinks(s);}catch(e){s?.db.close();releaseLock();throw e;}
+  if(prepareFoldersOnStartup)inspectDependencyFolders(dataDir,{prepare:true});
+  const documentEngines=createRefreshableDocumentEngines(dataDir);
+  pdfTextEngine??=documentEngines.pdf;documentOcrEngine??=documentEngines.ocr;
   const ownerAccess=createOwnerAccess(s);
   const engineAutoKey="localEngineAutoStartV1",engineRecoveryKey="localEngineRecoveryV1";
   const health=createHostHealth({dataDir:resolve(dataDir)});
@@ -1309,8 +1312,14 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         fail(401,"Acesso local bloqueado");
       }
       if(kind==="ai-setup"){
-        if(parts.length!==2||q.size||method!=="GET")fail(405,"Somente diagnóstico de preparação local");
-        return json(res,await inspectAiSetup({dataDir:resolve(dataDir),ollama}));
+        if(q.size)fail(405,"Rota de preparação inválida");
+        if(parts.length===2&&method==="GET")return json(res,await inspectAiSetup({dataDir:resolve(dataDir),ollama,documentStatus:{pdf:pdfTextEngine.status(),ocr:documentOcrEngine.status()}}));
+        if(parts.length===3&&parts[2]==="prepare-folders"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a preparação das pastas locais fixas");
+          return json(res,{folders:inspectDependencyFolders(dataDir,{prepare:true})});
+        }
+        fail(405,"Somente diagnóstico e preparação confirmada das pastas locais");
       }
       if(kind==="personal-profile"){
         if(parts.length!==2||q.size)fail(404,"Rota inválida");

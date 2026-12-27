@@ -1,13 +1,14 @@
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync,lstatSync,realpathSync} from "node:fs";
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,lstatSync} from "node:fs";
 import {readFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join,resolve,relative,dirname} from "node:path";
+import {join,resolve,dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createInterface} from "node:readline/promises";
 import {stdin,stdout} from "node:process";
 import {acquireDataLock} from "./lock.mjs";
 import {startDesktop,createOllamaClient} from "./server.mjs";
 import {inspectAiSetup,testLocalModel,createLocalVoice} from "./local-voice.mjs";
+import {inspectDependencyFolders} from "./document-text.mjs";
 
 const dataDir=resolve(process.env.PLANB_DATA_DIR??join(dirname(fileURLToPath(import.meta.url)),"../Dados"));
 const ollama=createOllamaClient();
@@ -35,6 +36,8 @@ async function report(){
  for(const m of r.ollama.models)console.log("  -",m.name,Math.round(m.size/1024/1024),"MiB em disco (não é requisito de RAM)");
  console.log("Voz:");for(const f of r.voice.files)console.log("  -",f.name,f.found?"encontrado":"ausente ou inválido");
  console.log("Presença de arquivos não comprova autenticidade nem funcionamento. O status não comprova isolamento da nuvem.");
+ console.log("Motores de documentos (presença, não execução):",r.documents.pdfText?"PDF texto encontrado":"PDF texto pendente","·",r.documents.imageOcr?"OCR imagem encontrado":"OCR imagem pendente","·",r.documents.pdfOcr?"OCR PDF encontrado":"OCR PDF pendente");
+ for(const f of r.folders)console.log("  "+f.path+": "+({ready:"pasta disponível",missing:"pasta ausente",blocked:"pasta bloqueada ou redirecionada"}[f.state]));
  for(const a of r.advisories)console.log("Aviso:",a);
  return r;
 }
@@ -48,22 +51,19 @@ const instructions=()=>console.log(`
    Coloque os executáveis e dependências DLL confiáveis, além do modelo, em Dados/Voz.
 3. Execute novamente a verificação e depois os testes explícitos.
    Nenhuma instalação, alteração de configuração ou download é executado pelo assistente.`);
-function ensureDirectory(path){
- mkdirSync(path,{recursive:true});const st=lstatSync(path);
- if(!st.isDirectory()||st.isSymbolicLink()||relative(path,realpathSync(path))!=="")throw Error("Pasta redirecionada ou inválida");
-}
 async function menu(){
  const rl=createInterface({input:stdin,output:stdout});
  try{
   for(;;){
-   console.log("\n=== PLAN-B | PREPARAR IA E VOZ ===\n1. Verificar componentes e recursos\n2. Instruções e fontes oficiais\n3. Preparar pasta Dados/Voz\n4. Testar Ollama com pergunta fictícia\n5. Testar voz com arquivo WAV de teste\n0. Voltar");
+   console.log("\n=== PLAN-B | PREPARAR IA E VOZ ===\n1. Verificar componentes e recursos\n2. Instruções e fontes oficiais\n3. Preparar pastas locais de voz e documentos\n4. Testar Ollama com pergunta fictícia\n5. Testar voz com arquivo WAV de teste\n0. Voltar");
    const c=(await rl.question("Escolha: ")).trim();if(c==="0")return;
    try{
     if(c==="1")await report();
     else if(c==="2")instructions();
     else if(c==="3"){
-     ensureDirectory(dataDir);const path=join(dataDir,"Voz");ensureDirectory(path);
-     console.log("Pasta preparada:",path);
+     const folders=inspectDependencyFolders(dataDir,{prepare:true});
+     for(const f of folders)console.log(f.path, f.state==="ready"?"disponível":"não preparada; revise permissões ou redirecionamento");
+     console.log("Nenhum arquivo ou instalador baixado.");
     }else if(c==="4"){
      const r=await report();if(!r.ollama.models.length)continue;
      r.ollama.models.forEach((m,i)=>console.log(i+1,m.name));

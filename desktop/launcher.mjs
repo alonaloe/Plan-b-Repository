@@ -1,4 +1,4 @@
-import {prepareDocumentFolders,documentEngineSetup} from "./document-text.mjs";
+import {prepareDocumentFolders,documentEngineSetup,inspectDependencyFolders} from "./document-text.mjs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readdirSync } from "node:fs";
@@ -52,8 +52,13 @@ function documentSetup(prepare=false){
  console.log("Leitor PDF:",pdf.available?"disponível":"não encontrado","\nOCR imagem:",ocr.available?"disponível":"não encontrado","\nOCR PDF:",ocr.pdfAvailable?"disponível":"não encontrado");
  console.log("Poppler: coloque a pasta bin completa (executáveis e DLLs) em",paths.poppler);
  console.log("Tesseract: coloque instalação portátil completa, com tessdata e idiomas, em",paths.ocrFolder);
- console.log("Nenhum download ou instalação automática foi feito. Use fontes confiáveis. Reinicie o servidor após preparar os motores.");
+ console.log("Nenhum download ou instalação automática foi feito. Use fontes confiáveis. Atualize o diagnóstico após completar a cópia dos motores portáteis (Alpha 132+). Mudanças nas variáveis de ambiente exigem reinício.");
  console.log("Variáveis PLAN_B_PDFTOTEXT, PLAN_B_PDFTOPPM, PLAN_B_TESSERACT continuam opcionais e têm precedência.");
+}
+function prepareVoiceFolder(){
+ const [f]=inspectDependencyFolders(dataDir,{prepare:true,scope:"voice"});
+ if(f.state!=="ready")throw Error("Pasta Voz bloqueada ou redirecionada; nenhum arquivo foi substituído.");
+ console.log("Pasta preparada:",join(dataDir,"Voz"));
 }
 const clean=s=>s.trim().replace(/^"(.*)"$/,"$1");
 async function menu(){
@@ -130,6 +135,7 @@ try{
  else if(command==="setup-ai")diagnostic(["--preparar-ia"]);
  else if(command==="setup-status")diagnostic(["--status-ia"]);
  else if(command==="setup-documents")documentSetup(true);
+ else if(command==="setup-voice-folder")prepareVoiceFolder();
  else if(command==="documents-status")documentSetup(false);
  else if(command==="autocontrol")autoControl();
  else if(command==="status")status();

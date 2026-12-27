@@ -2,7 +2,7 @@
 // No arbitrary URL, archive extraction, process launch, overwrite or update.
 import {createHash,randomUUID} from "node:crypto";
 import {lstatSync,realpathSync,mkdirSync} from "node:fs";
-import {open,link,unlink,lstat,realpath,mkdtemp,rmdir} from "node:fs/promises";
+import {open,link,unlink,mkdtemp,rmdir} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
 import {createStorageProbe} from "./model-preparation.mjs";
 const MiB=1048576;
@@ -81,7 +81,8 @@ async function hashFile(handle,size,signal,onProgress=()=>{}){
 const sameIdentity=(a,b)=>!!a&&!!b&&!a.isSymbolicLink()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino;
 const sameObject=(a,b)=>sameIdentity(a,b)&&a.isFile()&&b.isFile();
 const unchangedFile=(a,b)=>sameObject(a,b)&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
-const pathStat=p=>lstat(p,{bigint:true});
+// Use the same synchronous metadata and canonical-path API as destination().
+const pathStat=async p=>lstatSync(p,{bigint:true});
 const sameDirectory=(a,b)=>sameIdentity(a,b)&&a.isDirectory()&&b.isDirectory();
 export function createComponentClient({dataDir,platform=process.platform,fetchImpl=fetch,storage=createStorageProbe(),download=downloadComponent,catalog=COMPONENT_DATA}={}){
  const root=resolve(dataDir),supported=platform==="win32";
@@ -89,10 +90,10 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
  async function verify(id,signal,onProgress){
   if(!supported)fail(405,"Preparação assistida disponível no Windows");
   const asset=getAsset(id,catalog),d=destination(root,asset);if(d.state!=="present")fail(409,"Arquivo ausente ou bloqueado");
-  abort(signal);const before=await pathStat(d.file);if(!samePath(d.file,await realpath(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
+  abort(signal);const before=await pathStat(d.file);if(!samePath(d.file,realpathSync(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
   const handle=await open(d.file,"r");
   try{
-   if(!unchangedFile(before,await pathStat(d.file))||!samePath(d.file,await realpath(d.file)))fail(409,"Arquivo alterado durante verificação");
+   if(!unchangedFile(before,await pathStat(d.file))||!samePath(d.file,realpathSync(d.file)))fail(409,"Arquivo alterado durante verificação");
    const sha=await hashFile(handle,asset.size,signal,onProgress);
    if(!unchangedFile(before,await pathStat(d.file))||destination(root,asset).state!=="present")fail(409,"Arquivo alterado durante verificação");
    return sha===asset.sha256?"verified":"different";
@@ -119,11 +120,17 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
    // on close; hash the settled contents of the exact staged path.
    await handle.close();handle=null;abort(signal);onPhase("verifying");
    const settled=await pathStat(staged);
-   const safeStage=async()=>directory(work)==="ready"&&sameDirectory(workIdentity,await pathStat(work))&&samePath(staged,await realpath(staged));
+   const safeStage=async()=>{
+    if(directory(work)!=="ready")fail(409,"Pasta temporária não está disponível");
+    if(!sameDirectory(workIdentity,await pathStat(work)))fail(409,"Identidade da pasta temporária mudou");
+    if(!samePath(staged,realpathSync(staged)))fail(409,"Caminho do arquivo temporário mudou");
+    return true;
+   };
    if(destination(root,asset).state!=="missing")fail(409,"Destino mudou");
-   if(!await safeStage()||!sameObject(identity,settled))fail(409,"Identidade do arquivo temporário mudou");
+   await safeStage();
+   if(!sameObject(identity,settled))fail(409,"Identidade do arquivo temporário mudou (tipo="+settled.isFile()+", volume="+(identity.dev===settled.dev)+", índice="+(identity.ino===settled.ino)+")");
    handle=await open(staged,"r");
-   if(!unchangedFile(settled,await pathStat(staged)))fail(409,"Arquivo temporário mudou");
+   if(!unchangedFile(settled,await pathStat(staged)))fail(409,"Metadados do arquivo temporário mudaram ao abrir para leitura");
    if(await hashFile(handle,asset.size,signal)!==asset.sha256)fail(503,"Integridade em disco divergente");
    if(destination(root,asset).state!=="missing"||!await safeStage()||!unchangedFile(settled,await pathStat(staged)))fail(409,"Destino ou arquivo temporário mudou");
    abort(signal);onPhase("publishing");
@@ -136,7 +143,8 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
     if(identity&&sameObject(identity,await pathStat(staged).catch(()=>null)))await unlink(staged).catch(()=>{});
     await rmdir(work).catch(()=>{});
    }
-  } }
+  }
+ }
  return {supported,status,verify,acquire};
 }
 export function createComponentPreparation({client,onFinished=()=>{}}){

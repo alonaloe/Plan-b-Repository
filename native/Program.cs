@@ -61,6 +61,7 @@ sealed class PlanBWindow : Form
     readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
     readonly MenuStrip menu = new() { Visible = false, Dock = DockStyle.Top };
     BrowserPane? browser;
+    Uri? localOrigin;
     Process? server;
     string? smokeProfile;
     bool closing, allowClose;
@@ -120,6 +121,7 @@ sealed class PlanBWindow : Form
             if (!server.Start()) throw new InvalidOperationException("Não foi possível iniciar o servidor local.");
             server.BeginOutputReadLine(); server.BeginErrorReadLine();
             var origin = await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            localOrigin=origin;
             if (closing) return;
             string profile;
             if (smoke) { smokeProfile = Path.Combine(Path.GetTempPath(), "planb-native-profile-"+Guid.NewGuid().ToString("N")); profile = smokeProfile; }
@@ -163,9 +165,9 @@ sealed class PlanBWindow : Form
                     if (!success) Result = 3;
                     else {
                         string webSmokeProfile = Path.Combine(Path.GetTempPath(), "planb-web-smoke-" + Guid.NewGuid().ToString("N"));
-                        var pane = new BrowserPane(webSmokeProfile, true, () => {});
+                        var pane = new BrowserPane(webSmokeProfile, true, () => {}, text=>HubCapture.Save(core,origin,text));
                         Controls.Add(pane); pane.BringToFront();
-                        try { if (!await pane.SmokeAsync(origin)) { SmokeLog("Isolated navigation test failed"); Result = 5; } }
+                        try { if (!await pane.SmokeAsync(origin,(text,receipt)=>HubCapture.VerifySmoke(core,origin,text,receipt))) { SmokeLog("Isolated navigation test failed"); Result = 5; } }
                         finally { pane.Dispose(); try { Directory.Delete(webSmokeProfile, true); } catch { } }
                     }
                 } catch (Exception ex) { SmokeLog(ex.ToString()); Result = 3; }
@@ -180,7 +182,7 @@ sealed class PlanBWindow : Form
     {
         if (closing || Result != 0 || view.CoreWebView2 == null) return;
         if (browser != null) { if (url != null) browser.Navigate(url); return; }
-        var pane = new BrowserPane(Path.Combine(root, "Dados", "Navegacao-Web"), false, CloseBrowser);
+        var pane = new BrowserPane(Path.Combine(root, "Dados", "Navegacao-Web"), false, CloseBrowser, SaveToHub);
         browser = pane;
         Controls.Add(pane);
         view.Visible = false; pane.BringToFront(); menu.BringToFront();
@@ -190,6 +192,12 @@ sealed class PlanBWindow : Form
         } catch {
             if (browser == pane) { CloseBrowser(); MessageBox.Show(this, "Não foi possível iniciar a navegação. O Plan-B local continua disponível.", "Plan-B"); }
         }
+    }
+    async Task<HubReceipt> SaveToHub(string text)
+    {
+        if(closing || localOrigin==null || view.CoreWebView2==null)
+            throw new InvalidOperationException("Abra o Plan-B local antes de salvar.");
+        return await HubCapture.Save(view.CoreWebView2,localOrigin,text);
     }
     void CloseBrowser()
     {

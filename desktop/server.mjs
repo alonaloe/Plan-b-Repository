@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.124";
+const VERSION = "2.1-desktop-alpha.125";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -2508,17 +2508,11 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
-function openWindow(url,dataDir){
-  const candidates=[process.env["ProgramFiles(x86)"],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean).flatMap(base=>[join(base,"Microsoft","Edge","Application","msedge.exe"),join(base,"Google","Chrome","Application","chrome.exe")]);
-  const browser=candidates.find(existsSync);
-  if(process.platform==="win32"&&browser){const child=spawn(browser,["--app="+url,"--user-data-dir="+join(dataDir,"Navegador"),"--no-first-run"],{detached:true,stdio:"ignore"});child.on("error",e=>console.error("Abra manualmente:",url,e.message));child.unref();}
-  else console.log("Abra no navegador:",url);
-}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const folder=dirname(fileURLToPath(import.meta.url)),dataDir=process.env.PLANB_DATA_DIR?resolve(process.env.PLANB_DATA_DIR):resolve(folder,"../Dados"),distDir=resolve(folder,"../dist");
   const run=await startDesktop({distDir,dataDir});
   console.log("Plan-B Desktop local:",run.url,"\nBanco:",join(dataDir,"plan-b.sqlite"),"\nMantenha esta janela aberta. Ctrl+C encerra.");
-  if(process.argv.includes("--open"))openWindow(run.url,dataDir);
+  if(process.argv.includes("--open"))console.log("Este comando mantém apenas o servidor. Encerre-o antes de abrir Plan-B.exe na pasta do programa.");
   const managed=process.argv.includes("--managed")&&typeof process.send==="function";
   let heartbeat,closing=false;
   async function shutdown(){

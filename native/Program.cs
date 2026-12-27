@@ -1,0 +1,221 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+static class Program
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        if (args.SequenceEqual(new[]{"--policy-test"}))
+        {
+            Environment.ExitCode = LocalPolicy.Check() ? 0 : 1;
+            return;
+        }
+        bool smoke = args.SequenceEqual(new[]{"--smoke-test"});
+        if (args.Length != 0 && !smoke) { Environment.ExitCode = 2; return; }
+        ApplicationConfiguration.Initialize();
+        using var form = new PlanBWindow(smoke);
+        Application.Run(form);
+        Environment.ExitCode = form.Result;
+    }
+}
+
+static class LocalPolicy
+{
+    public static bool Ready(string value, bool smoke, out Uri? uri)
+    {
+        return Uri.TryCreate(value, UriKind.Absolute, out uri) &&
+            uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1" &&
+            uri.UserInfo.Length == 0 && uri.AbsolutePath == "/" &&
+            uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
+            (smoke ? uri.Port >= 1024 : uri.Port == 4187);
+    }
+    public static bool Same(string value, Uri expected) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == expected.Scheme &&
+        uri.Host == expected.Host && uri.Port == expected.Port && uri.UserInfo.Length == 0;
+    public static bool External(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 && !uri.IsLoopback;
+    public static bool Check() =>
+        Ready("http://127.0.0.1:4187", false, out var origin) && origin != null &&
+        Same("http://127.0.0.1:4187/#/nucleo", origin) &&
+        !Same("http://127.0.0.1:4190/", origin) &&
+        !Same("https://127.0.0.1:4187/", origin) &&
+        !Same("http://127.0.0.1.evil.test:4187/", origin) &&
+        !Ready("http://127.0.0.1:4187/api/ping", false, out _) &&
+        !Ready("http://user@127.0.0.1:4187/", false, out _) &&
+        !Ready("http://localhost:4187/", false, out _) &&
+        !External("file:///C:/Windows/") && !External("https://localhost/") &&
+        External("https://example.com/");
+}
+
+sealed class PlanBWindow : Form
+{
+    readonly bool smoke;
+    readonly string root = AppContext.BaseDirectory;
+    readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+        Text = "Iniciando Plan-B no computador…", ForeColor = Color.FromArgb(224,164,88), Font = new Font("Segoe UI", 15) };
+    readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
+    Process? server;
+    string? smokeProfile;
+    bool closing, allowClose;
+    public int Result { get; private set; }
+    public PlanBWindow(bool smoke)
+    {
+        this.smoke = smoke;
+        Text = "Plan-B — Desktop";
+        BackColor = Color.FromArgb(20,18,15);
+        StartPosition = FormStartPosition.CenterScreen;
+        Size = new Size(1260, 820);
+        MinimumSize = new Size(380, 480);
+        Controls.Add(view);
+        Controls.Add(status);
+        Shown += async (_, _) => await StartAsync();
+        FormClosing += CloseAsync;
+    }
+
+    async Task StartAsync()
+    {
+        try
+        {
+            VerifyBootstrap();
+            var node = Path.Combine(root, "runtime", "node.exe");
+            var launcher = Path.Combine(root, "desktop", "launcher.mjs");
+            if (!File.Exists(node) || !File.Exists(launcher)) throw new InvalidOperationException("Extraia o pacote completo antes de abrir.");
+            if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
+                throw new InvalidOperationException("Instale o Microsoft Edge WebView2 Runtime oficial e abra novamente.");
+            var info = new ProcessStartInfo(node) {
+                WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
+            };
+            info.ArgumentList.Add(launcher);
+            info.ArgumentList.Add(smoke ? "native-smoke" : "native-serve");
+            var ready = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+            server = new Process { StartInfo = info, EnableRaisingEvents = true };
+            server.OutputDataReceived += (_, e) => {
+                if (e.Data is string line && line.StartsWith("PLANB_NATIVE_READY ", StringComparison.Ordinal) &&
+                    LocalPolicy.Ready(line["PLANB_NATIVE_READY ".Length..], smoke, out var uri) && uri != null)
+                    ready.TrySetResult(uri);
+            };
+            server.ErrorDataReceived += (_, _) => { }; // Drain; do not persist private logs.
+            server.Exited += (_, _) => {
+                ready.TrySetException(new InvalidOperationException("O servidor local não iniciou ou encerrou. Consulte Launcher.cmd → Diagnóstico."));
+                if (IsHandleCreated && !IsDisposed) try { BeginInvoke(new Action(() => {
+                    if (!closing) Fail("Servidor local encerrado. Feche e reabra o Plan-B; consulte o Launcher se persistir.");
+                })); } catch (InvalidOperationException) { }
+            };
+            if (!server.Start()) throw new InvalidOperationException("Não foi possível iniciar o servidor local.");
+            server.BeginOutputReadLine(); server.BeginErrorReadLine();
+            var origin = await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            if (closing) return;
+            string profile;
+            if (smoke) { smokeProfile = Path.Combine(Path.GetTempPath(), "planb-native-profile-"+Guid.NewGuid().ToString("N")); profile = smokeProfile; }
+            else profile = Path.Combine(root, "Dados", "Navegador-Nativo");
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder:profile);
+            await view.EnsureCoreWebView2Async(env);
+            if (closing) return;
+            var core = view.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsWebMessageEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.NavigationStarting += (_, e) => {
+                if (LocalPolicy.Same(e.Uri, origin)) return;
+                e.Cancel = true;
+                if (e.IsUserInitiated) OpenExternal(e.Uri);
+            };
+            core.FrameNavigationStarting += (_, e) => {
+                if (!LocalPolicy.Same(e.Uri, origin) && e.Uri != "about:blank" && e.Uri != "about:srcdoc") e.Cancel = true;
+            };
+            core.NewWindowRequested += (_, e) => {
+                e.Handled = true;
+                if (!e.IsUserInitiated) return;
+                if (LocalPolicy.Same(e.Uri, origin)) core.Navigate(e.Uri);
+                else OpenExternal(e.Uri);
+            };
+            core.PermissionRequested += (_, e) => {
+                if (!LocalPolicy.Same(e.Uri, origin)) e.State = CoreWebView2PermissionState.Deny;
+            };
+            core.NavigationCompleted += async (_, e) => {
+                if (closing) return;
+                if (!e.IsSuccess) { Fail("Não foi possível carregar o Plan-B local."); return; }
+                if (!smoke) return;
+                try {
+                    bool success = false;
+                    for (int i = 0; i < 40; i++) {
+                        var result = await core.ExecuteScriptAsync("!!document.querySelector('.shell') && document.querySelector('meta[name=planb-desktop]')?.content === 'local'");
+                        if (result == "true") { success = true; break; }
+                        await Task.Delay(200);
+                    }
+                    if (!success) Result = 3;
+                } catch { Result = 3; }
+                Close();
+            };
+            status.Visible = false; view.Visible = true; view.BringToFront();
+            core.Navigate(origin.AbsoluteUri);
+        }
+        catch (Exception ex) { if (!closing) Fail(ex is WebView2RuntimeNotFoundException ? "Microsoft WebView2 Runtime não encontrado. Instale-o pela página oficial da Microsoft." : ex.Message); }
+    }
+    void VerifyBootstrap()
+    {
+        string[] required = ["Plan-B.exe", "runtime/node.exe", "desktop/launcher.mjs", "desktop/native-session.mjs", "desktop/maintenance.mjs", "desktop/supervisor.mjs", "desktop/document-text.mjs"];
+        string[] optional = ["WebView2Loader.dll", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"];
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "native-package.json")));
+        if (doc.RootElement.GetProperty("format").GetInt32()!=1) throw new InvalidOperationException("Manifesto nativo incompatível.");
+        var files=doc.RootElement.GetProperty("files");
+        foreach (string path in required) if (!files.TryGetProperty(path,out _)) throw new InvalidOperationException("Pacote nativo incompleto.");
+        foreach (var entry in files.EnumerateObject()) {
+            if (!required.Contains(entry.Name) && !optional.Contains(entry.Name)) throw new InvalidOperationException("Arquivo de inicialização inesperado.");
+            using var stream=File.OpenRead(Path.Combine(root,entry.Name.Replace('/',Path.DirectorySeparatorChar)));
+            string actual=Convert.ToHexString(SHA256.HashData(stream));
+            if (!actual.Equals(entry.Value.GetString(),StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Arquivo de inicialização alterado. Extraia novamente o pacote confiável.");
+        }
+    }
+    void OpenExternal(string url)
+    {
+        if (smoke || !LocalPolicy.External(url)) return;
+        if (MessageBox.Show(this, "Abrir este link HTTPS no navegador padrão do Windows?\n"+new Uri(url).GetLeftPart(UriPartial.Authority),
+            "Link externo ao Plan-B", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            try { Process.Start(new ProcessStartInfo(url){UseShellExecute=true}); } catch { MessageBox.Show(this,"Não foi possível abrir o link."); }
+    }
+    void Fail(string message)
+    {
+        Result = 1;
+        view.Visible = false; status.Visible = true;
+        status.Text = message;
+        status.BringToFront();
+        if (smoke) Close();
+    }
+    async void CloseAsync(object? sender, FormClosingEventArgs e)
+    {
+        if (allowClose) return;
+        e.Cancel = true;
+        if (closing) return;
+        closing = true;
+        status.Text = "Encerrando servidor local e preservando o banco…";
+        view.Visible=false; status.Visible=true; status.BringToFront();
+        // Dispose the view before requesting shutdown; it may hold live HTTP connections.
+        view.Dispose();
+        if (server != null)
+        {
+            try {
+                if (!server.HasExited) {
+                    await server.StandardInput.WriteLineAsync("shutdown");
+                    server.StandardInput.Close();
+                    await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                }
+                if (server.ExitCode != 0) Result = 4;
+            } catch {
+                Result = 4;
+                if (!smoke) MessageBox.Show(this, "O servidor não confirmou encerramento. Não foi finalizado à força. Consulte o Launcher antes de abrir novamente.", "Plan-B");
+            }
+            server.Dispose();
+        }
+        if (smokeProfile != null) try { Directory.Delete(smokeProfile, true); } catch { }
+        allowClose=true;
+        Close();
+    }
+}

@@ -49,7 +49,7 @@ async function runTailscale(args){
  const roots=process.platform==="win32"?[process.env.ProgramFiles,process.env["ProgramFiles(x86)"],"C:\\Program Files"].filter(Boolean).map(p=>join(p,"Tailscale","tailscale.exe")):["/usr/bin/tailscale","/usr/local/bin/tailscale"];
  const exe=roots.find(p=>existsSync(p));
  if(!exe)throw Object.assign(Error("Tailscale ausente"),{code:"ENOENT"});
- const {stdout}=await runFile(exe,args,{encoding:"utf8",windowsHide:true,timeout:5000,maxBuffer:1024*1024});
+ const {stdout}=await runFile(exe,args,{encoding:"utf8",windowsHide:true,timeout:args[0]==="serve"&&args[1]==="--bg"?30000:5000,maxBuffer:1024*1024});
  return stdout;
 }
 export function createTailscaleProbe({run=runTailscale}={}){
@@ -62,6 +62,24 @@ export function createTailscaleProbe({run=runTailscale}={}){
   }catch(e){return result(e?.code==="ENOENT"?"not-installed":"unverified");}
  };
 }
+// Only configure the fixed capture route when the latest inspection finds no mapping.
+export function createTailscaleSetup({run=runTailscale}={}){
+ const probe=createTailscaleProbe({run});
+ return async (port,allowed=()=>true)=>{
+  const before=await probe(port);
+  if(!allowed())fail(409,"Configuração cancelada");
+  if(before.state!=="not-configured")return before;
+  const target="http://127.0.0.1:"+port;
+  try{await run(["serve","--bg","--https=443",target]);}catch{
+   // The CLI may have applied the change before returning an error. Inspect again.
+  }
+  if(!allowed())fail(409,"Configuração cancelada; verifique Serve antes de reativar");
+  const after=await probe(port);
+  if(!allowed())fail(409,"Configuração cancelada");
+  if(after.state==="ready"&&after.origin!==before.origin)return result("changed");
+  return after.state==="not-configured"?{...after,state:"setup-failed"}:after;
+ };
+}
 async function body(req,max){
  if(!String(req.headers["content-type"]).toLowerCase().startsWith("application/json"))fail(415,"JSON obrigatório");
  const declared=Number(req.headers["content-length"]);if(Number.isFinite(declared)&&declared>max)fail(413,"Pedido muito grande");
@@ -69,8 +87,8 @@ async function body(req,max){
  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
 }
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
-export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),verifyIntervalMs=10000}){
- let verification=null,verifyTimer=null,verifyFailure=null,verifyEpoch=0;
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),privateSetup=createTailscaleSetup(),verifyIntervalMs=10000}){
+ let verification=null,verifyTimer=null,verifyFailure=null,verifyEpoch=0,setupTask=null;
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
  const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,verification:verification?"verified":externalOrigin?"manual":null,verifyFailure,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed}))});
  function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false,archiveReadAllowed=false,alertsAllowed=false){
@@ -228,8 +246,21 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   }catch(e){if(res.destroyed)return;if(!res.headersSent)json(res,{error:e.status?e.message:"Ponte indisponível"},e.status??500);else res.end();}
  }
  async function diagnostics(){try{return await privateProbe(port);}catch{return result("unverified");}}
+ async function configurePrivate(allowed){
+  if(server||starting||setupTask)fail(409,"Desligue a ponte e aguarde a configuração anterior");
+  if(!allowed())fail(409,"Modo online e sessão local necessários");
+  const epoch=++verifyEpoch;
+  const current=()=>epoch===verifyEpoch&&allowed();
+  const job=Promise.resolve().then(()=>privateSetup(port,current));
+  setupTask=job;
+  try{
+   const checked=await job;
+   if(!current())fail(409,"Configuração cancelada");
+   return checked;
+  }finally{if(setupTask===job)setupTask=null;}
+ }
  async function startVerified(){
-  if(server||starting)fail(409,"Ponte já iniciada");
+  if(server||starting||setupTask)fail(409,"Ponte já iniciada ou configuração em andamento");
   const epoch=++verifyEpoch;
   const checked=await diagnostics();
   if(epoch!==verifyEpoch)fail(409,"Ativação cancelada");
@@ -253,7 +284,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   return status();
  }
  async function start(rawOrigin){
-  if(server||starting)fail(409,"Ponte já iniciada");
+  if(server||starting||setupTask)fail(409,"Ponte já iniciada ou configuração em andamento");
   externalOrigin=validateMobileOrigin(rawOrigin);verifyFailure=null;
   server=createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:8192},handle);
   starting=new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);});
@@ -267,5 +298,5 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   if(current){await new Promise(resolve=>{current.close(resolve);current.closeAllConnections();});}
   return status();
  }
- return {start,startVerified,diagnostics,stop,status,issue,revoke};
+ return {start,startVerified,configurePrivate,diagnostics,stop,status,issue,revoke};
 }

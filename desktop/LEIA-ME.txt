@@ -513,3 +513,16 @@ ALPHA 137 — PRIMEIRO MODELO LOCAL
   sessão ou fechar o Desktop interrompe a solicitação local; operações externas
   do Ollama e arquivos parciais podem permanecer. Após preparar, volte ao modo
   offline se desejado e teste uma pergunta não pessoal no computador.
+
+ALPHA 138 — PREPARAÇÃO E ESPAÇO DOS MODELOS
+  Núcleo > Configurações > Preparação local > Preparar primeiro modelo local.
+  Use Preparar motor local para iniciar/detectar Ollama já instalado, inclusive
+  Offline. Se ausente, use o link oficial de instalação e repita a verificação.
+  Verificar espaço dos modelos consulta o destino esperado do Ollama iniciado
+  pelo Plan-B (configuração herdada ou padrão Windows), sem alterar a pasta.
+  Para um Ollama externo, o destino não é confirmado: verifique o disco e
+  marque a autorização de espaço desconhecido somente para a tentativa atual.
+  A transferência é bloqueada na pré-verificação se o espaço medido estiver
+  abaixo de 3 GiB (1.5B) ou 5 GiB (3B). Uma tag compatível já instalada é
+  verificada sem download. A medida não reserva disco e pode mudar. Nenhuma
+  inferência de teste, instalação automática, remoção ou migração de pesos.

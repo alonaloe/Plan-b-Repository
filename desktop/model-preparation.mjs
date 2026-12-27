@@ -1,6 +1,8 @@
 // Explicit, local-only API client for acquiring a small starter model.
 // No arbitrary tags, URLs, installers, credentials, prompts or model updates.
 import {randomUUID} from "node:crypto";
+import {win32} from "node:path";
+import {lstat,realpath,statfs} from "node:fs/promises";
 const base="http://127.0.0.1:11434";
 const MiB=1024*1024;
 export const STARTER_MODELS=Object.freeze([
@@ -13,6 +15,69 @@ const remote=o=>!!(o?.remote_model||o?.remote_host||o?.remoteModel||o?.remoteHos
 const isInt=v=>Number.isSafeInteger(v)&&v>=0;
 const readyModel=details=>!remote(details)&&details?.details?.format==="gguf"&&Array.isArray(details.capabilities)&&details.capabilities.includes("completion");
 const canceled=signal=>{if(signal?.aborted)throw Error("Operação cancelada");};
+
+// Resolve only the environment actually passed to a Plan-B-owned Windows
+// Ollama child. Never guess the storage of an externally started service.
+const localWindowsPath=value=>{
+ if(typeof value!=="string"||value.length>1024||!value.isWellFormed())return null;
+ const path=value.replaceAll("/","\\").replace(/(?<=.{3})\\$/,"");
+ if(!/^[A-Za-z]:\\/.test(path)||/[\x00-\x1f<>:"|?*]/.test(path.slice(2)))return null;
+ const parts=path.length===3?[]:path.slice(3).split("\\");
+ if(parts.some(p=>!p||p==="."||p===".."||/[ .]$/.test(p)||/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(p)))return null;
+ return win32.normalize(path);
+};
+export function modelStorageTarget(env,platform=process.platform){
+ if(platform!=="win32")return null;
+ const values=key=>Object.entries(env).filter(([k])=>k.toUpperCase()===key).map(([,v])=>v);
+ const overrides=values("OLLAMA_MODELS"),homes=values("USERPROFILE");
+ if(overrides.length>1||homes.length>1)return null;
+ if(overrides[0])return localWindowsPath(overrides[0]);
+ const home=localWindowsPath(homes[0]);return home?win32.join(home,".ollama","models"):null;
+}
+const unknownStorage=reason=>({state:"unknown",freeMiB:null,reason});
+export async function inspectModelStorage(target,{lstatImpl=lstat,realpathImpl=realpath,statfsImpl=statfs}={}){
+ const path=localWindowsPath(target);
+ if(!path)return unknownStorage("unknown-path");
+ // Walk existing ancestors from the root, not from an arbitrary supplied
+ // path. Stop at the first missing component; do not create directories.
+ const root=win32.parse(path).root,parts=path===root?[]:path.slice(root.length).split("\\");
+ let current=root;
+ try{
+  for(let i=0;i<=parts.length;i++){
+   let checked;
+   try{checked=await lstatImpl(current);}catch(e){
+    if(e?.code!=="ENOENT"||i===0)throw e;
+    current=win32.dirname(current);break;
+   }
+   if(!checked.isDirectory()||checked.isSymbolicLink())return unknownStorage("redirected");
+   const actual=await realpathImpl(current);
+   const normalized=typeof actual==="string"&&actual.toLowerCase()===root.toLowerCase()?root:localWindowsPath(actual);
+   if(!normalized||normalized.toLowerCase()!==current.toLowerCase())return unknownStorage("redirected");
+   if(i<parts.length)current=win32.join(current,parts[i]);
+  }
+  const fs=await statfsImpl(current,{bigint:true});
+  if(typeof fs.bavail!=="bigint"||typeof fs.bsize!=="bigint"||fs.bavail<0n||fs.bsize<=0n)return unknownStorage("unavailable");
+  const free=Number(fs.bavail*fs.bsize/1048576n);
+  return Number.isSafeInteger(free)&&free>=0?{state:"measured",freeMiB:free,reason:null}:unknownStorage("unavailable");
+ }catch{return unknownStorage("unavailable");}
+}
+// One outstanding OS measurement at a time. A slow OS/filesystem call may
+// remain pending after the bounded caller wait; never queue more behind it.
+export function createStorageProbe({inspect=inspectModelStorage,timeoutMs=5000}={}){
+ let ongoing=null;
+ return async target=>{
+  if(!target)return unknownStorage("unknown-path");
+  if(ongoing)return unknownStorage("busy");
+  const work=Promise.resolve().then(()=>inspect(target)).catch(()=>unknownStorage("unavailable"));
+  ongoing=work;void work.finally(()=>{if(ongoing===work)ongoing=null;});
+  let timer;
+  try{return await Promise.race([work,new Promise(resolve=>{timer=setTimeout(()=>resolve(unknownStorage("timeout")),timeoutMs);})]);}
+  finally{clearTimeout(timer);}
+ };
+}
+export function normalizeStorage(value){
+ return value?.state==="measured"&&isInt(value.freeMiB)?{state:"measured",freeMiB:value.freeMiB,reason:null}:unknownStorage(["external","not-ready","unknown-path","redirected","unavailable","busy","timeout","changed"].includes(value?.reason)?value.reason:"unavailable");
+}
 
 // Bounded JSON (service metadata) and NDJSON streaming (pull).
 async function readJson(response,max=2*MiB){
@@ -50,11 +115,11 @@ export function createModelPreparationClient({fetchImpl=fetch,deadlineMs=60*60*1
   if(!readyModel(details))fail(409,"A tag já existe, mas não declara conversação local. Não será substituída.");
   return true;
  }
- async function acquire(name,{signal,onProgress=()=>{}}={}){
+ async function acquire(name,{signal,onProgress=()=>{},beforePull=async()=>{}}={}){
   if(!known(name))fail(400,"Escolha um modelo inicial do catálogo fixo");
   canceled(signal);
   if(await existing(name,signal))return {alreadyInstalled:true};
-  canceled(signal);
+  canceled(signal);await beforePull();canceled(signal);
   const idle=new AbortController(),deadline=AbortSignal.timeout(deadlineMs);
   const combined=AbortSignal.any([idle.signal,deadline,...(signal?[signal]:[])]);
   let timer=null,reader=null,finished=false,buffer="",rows=0,bytes=0;
@@ -94,25 +159,34 @@ export function createModelPreparationClient({fetchImpl=fetch,deadlineMs=60*60*1
 
 // One task per process. State is volatile and never stores prompts or errors
 // from remote providers. No automatic retry, update, deletion or inference.
-export function createModelPreparation({client=createModelPreparationClient(),ensureReady=async()=>{},onFinished=()=>{}}={}){
+export function createModelPreparation({client=createModelPreparationClient(),ensureReady=async()=>{},inspectStorage=async()=>unknownStorage("unavailable"),onFinished=()=>{}}={}){
  let current=null,task=null,controller=null;
  const status=()=>({models:STARTER_MODELS,active:!!task,job:current?{...current}:null});
- function start(name){
+ function start(name,{allowUnknownStorage=false}={}){
   if(!known(name))fail(400,"Escolha um modelo inicial do catálogo fixo");
   if(task)fail(409,"Já existe uma preparação de modelo em andamento");
   const mine=new AbortController();controller=mine;
   const id=randomUUID();
-  current={id,model:name,state:"preparing",phase:"preparing",layer:null,completedBytes:null,totalBytes:null,error:null};
+  current={id,model:name,state:"preparing",phase:"preparing",layer:null,completedBytes:null,totalBytes:null,error:null,storage:null};
   // Defer work until after task is assigned, even if a dependency throws.
   task=Promise.resolve().then(async()=>{
    await ensureReady(mine.signal);canceled(mine.signal);
-   const result=await client.acquire(name,{signal:mine.signal,onProgress:p=>{
+   const result=await client.acquire(name,{signal:mine.signal,beforePull:async()=>{
+    canceled(mine.signal);
+    current={...current,phase:"storage"};
+    const storage=normalizeStorage(await inspectStorage());canceled(mine.signal);
+    current={...current,storage};
+    const selected=STARTER_MODELS.find(m=>m.name===name);
+    if(storage.state==="measured"&&storage.freeMiB<selected.recommendedFreeGiB*1024)fail(507,"Espaço insuficiente");
+    if(storage.state!=="measured"&&["busy","changed","not-ready"].includes(storage.reason))fail(425,"Medição indisponível durante preparação");
+    if(storage.state!=="measured"&&allowUnknownStorage!==true)fail(428,"Unidade desconhecida");
+   },onProgress:p=>{
     if(mine.signal.aborted)return;
     current={...current,state:"running",phase:p.phase,layer:p.layer,completedBytes:p.completedBytes,totalBytes:p.totalBytes};
    }});
    canceled(mine.signal);current={...current,state:result.alreadyInstalled?"already-installed":"ready",phase:"verifying",layer:null,completedBytes:null,totalBytes:null};
   }).catch(e=>{
-   const message=mine.signal.aborted?null:(e?.status===409?"O modelo existente não será substituído. Verifique o catálogo.":e?.status===424?"Ollama não está pronto. Verifique a instalação local.":"Não foi possível concluir e verificar o modelo. Confira Ollama, conexão e armazenamento.");
+   const message=mine.signal.aborted?null:(e?.status===507?"Espaço livre abaixo da recomendação. Libere espaço ou escolha outro modelo. Nenhum download solicitado.":e?.status===425?"Motor ou medição mudou durante a preparação. Verifique o motor e tente novamente. Nenhum download solicitado.":e?.status===428?"Não foi possível verificar a unidade de modelos. Confirme o espaço e autorize a preparação sem medição. Nenhum download solicitado.":e?.status===409?"O modelo existente não será substituído. Verifique o catálogo.":e?.status===424?"Ollama não está pronto. Verifique a instalação local.":"Não foi possível concluir e verificar o modelo. Confira Ollama, conexão e armazenamento.");
    current={...current,state:mine.signal.aborted?"cancelled":"failed",error:message,layer:null,completedBytes:null,totalBytes:null};
   }).finally(()=>{task=null;controller=null;onFinished();});
   return status();

@@ -1,11 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,mkdir,writeFile,rm} from "node:fs/promises";
+import {mkdtemp,mkdir,writeFile,rm,realpath} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {join,win32} from "node:path";
+import {EventEmitter} from "node:events";
 import {setTimeout as delay} from "node:timers/promises";
-import {createModelPreparationClient,createModelPreparation,STARTER_MODELS} from "../desktop/model-preparation.mjs";
-import {startDesktop} from "../desktop/server.mjs";
+import {createModelPreparationClient,createModelPreparation,STARTER_MODELS,modelStorageTarget,inspectModelStorage,createStorageProbe} from "../desktop/model-preparation.mjs";
+import {createLocalEngineManager,startDesktop} from "../desktop/server.mjs";
 const name=STARTER_MODELS[0].name;
 const entry={name,model:name,size:986000000,details:{format:"gguf"}};
 const show={details:{format:"gguf"},capabilities:["completion"]};
@@ -66,9 +67,9 @@ test("Alpha 137: HTTP passivo, consentimento, modo online, exclusão mútua, can
  const root=await mkdtemp(join(tmpdir(),"pb-model-prep-")),distDir=join(root,"dist"),dataDir=join(root,"data");
  let run,cookie="",calls=0,pressure=[],release;
  const ollama={models:async()=>[],chatModels:async()=>[]};
- const fixture={acquire:async(_, {signal,onProgress})=>{calls++;onProgress({phase:"downloading",layer:"fixture",completedBytes:10,totalBytes:20});return new Promise((resolve,reject)=>{release=resolve;signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true});});}};
- const opts={distDir,dataDir,port:0,mobilePort:0,ollama,modelPreparationClient:fixture,modelPreparationPressure:()=>pressure};
- const path="/api/ai-setup/model-download",cancel="/api/ai-setup/model-cancel",body={action:"start",confirmed:true,model:name};
+ const fixture={acquire:async(_, {signal,onProgress,beforePull})=>{await beforePull();calls++;onProgress({phase:"downloading",layer:"fixture",completedBytes:10,totalBytes:20});return new Promise((resolve,reject)=>{release=resolve;signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true});});}};
+ const opts={distDir,dataDir,port:0,mobilePort:0,ollama,modelPreparationClient:fixture,modelPreparationPressure:()=>pressure,modelStorageProbe:async()=>({state:"measured",freeMiB:8192})};
+ const path="/api/ai-setup/model-download",cancel="/api/ai-setup/model-cancel",body={action:"start",confirmed:true,model:name,allowUnknownStorage:false};
  async function req(p,b,code=200,origin=run.url){const r=await fetch(run.url+p,{method:b===undefined?"GET":"POST",headers:{origin,cookie,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,code,await r.clone().text());return r;}
  const status=async()=> (await req(path)).json();
  async function until(fn){for(let i=0;i<100;i++){const s=await status();if(fn(s))return s;await delay(20);}assert.fail("Timeout de preparação");}
@@ -90,4 +91,74 @@ test("Alpha 137: HTTP passivo, consentimento, modo online, exclusão mútua, can
   assert.deepEqual(await (await req("/api/cards")).json(),[]);await mode("online");await req(path,body,202);await until(s=>s.job?.completedBytes===10);
   await run.close();run=null;run=await startDesktop(opts);const reopened=await req("/api/owner-access/unlock",credentials);cookie=reopened.headers.get("set-cookie").split(";")[0];assert.equal((await status()).job,null);assert.equal(calls,5);
  }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 138: destino deriva apenas do ambiente Windows do processo gerenciado",()=>{
+ const home={UserProfile:"C:\\Users\\Jose"};
+ assert.equal(modelStorageTarget(home,"win32"),"C:\\Users\\Jose\\.ollama\\models");
+ assert.equal(modelStorageTarget({...home,ollama_models:"D:/weights"},"win32"),"D:\\weights");
+ assert.equal(modelStorageTarget(home,"linux"),null);
+ for(const bad of ["relative","D:relative","\\\\server\\share","\\\\?\\C:\\weights","C:\\x\\..\\escape","C:\\x:stream","C:\\x\\NUL","C:\\x."])assert.equal(modelStorageTarget({...home,OLLAMA_MODELS:bad},"win32"),null,bad);
+ assert.equal(modelStorageTarget({...home,OLLAMA_MODELS:"D:\\a",ollama_models:"D:\\b"},"win32"),null);
+});
+test("Alpha 138: mede ancestral existente sem criar pastas; recusa links, redirecionamentos e dados inválidos",async()=>{
+ const target="D:\\models\\new",calls=[],regular={isDirectory:()=>true,isSymbolicLink:()=>false};
+ const fixture={lstatImpl:async p=>{calls.push(p);if(p===target)throw Object.assign(Error("missing"),{code:"ENOENT"});return regular;},realpathImpl:async p=>p,statfsImpl:async p=>{assert.equal(p,"D:\\models");return {bavail:2048n*1024n,bsize:4096n};}};
+ assert.deepEqual(await inspectModelStorage(target,fixture),{state:"measured",freeMiB:8192,reason:null});
+ assert.deepEqual(calls,["D:\\","D:\\models",target]);
+ assert.deepEqual(await inspectModelStorage(target,{...fixture,lstatImpl:async()=>({...regular,isSymbolicLink:()=>true})}),{state:"unknown",freeMiB:null,reason:"redirected"});
+ assert.equal((await inspectModelStorage(target,{...fixture,realpathImpl:async()=>"C:\\else"})).reason,"redirected");
+ assert.equal((await inspectModelStorage(target,{...fixture,statfsImpl:async()=>({bavail:-1n,bsize:1n})})).reason,"unavailable");
+ assert.equal((await inspectModelStorage("relative",fixture)).reason,"unknown-path");
+});
+test("Alpha 138: medições lentas não acumulam chamadas; recuperação após terminar",async()=>{
+ let release,calls=0;const probe=createStorageProbe({timeoutMs:20,inspect:async()=>{calls++;return new Promise(resolve=>release=resolve);}});
+ const p=probe("D:\\models");assert.equal((await probe("D:\\models")).reason,"busy");assert.equal((await p).reason,"timeout");assert.equal((await probe("D:\\models")).reason,"busy");assert.equal(calls,1);
+ release({state:"measured",freeMiB:10,reason:null});await delay(0);const next=probe("D:\\models");await delay(0);release({state:"measured",freeMiB:20,reason:null});assert.equal((await next).freeMiB,20);assert.equal(calls,2);
+});
+test("Alpha 138: medição real na unidade temporária do runner Windows", {skip:process.platform!=="win32"},async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-win-storage-"));
+ try{const result=await inspectModelStorage(win32.join(await realpath(root),"missing-model-folder"));assert.equal(result.state,"measured",JSON.stringify(result));assert.ok(result.freeMiB>=0);assert.equal(result.reason,null);}
+ finally{await rm(root,{recursive:true,force:true});}
+});
+test("Alpha 138: apenas motor gerenciado pode medir; mudança durante medição invalida resultado",async()=>{
+ let available=true,child,release,calls=0;const ollama={models:async()=>{if(!available)throw Error("offline");return [];}};
+ const engine=createLocalEngineManager({ollama,findExecutable:()=>"/fixture/ollama.exe",portBusy:async()=>false,spawnProcess:()=>{available=true;child=new EventEmitter();child.kill=()=>{available=false;child.emit("exit",0);};return child;},storageProbe:async()=>{calls++;return new Promise(resolve=>release=resolve);}});
+ try{
+  assert.equal((await engine.storage()).reason,"not-ready");assert.equal((await engine.start()).result,"external");assert.equal((await engine.storage()).reason,"external");assert.equal(calls,0);
+  available=false;assert.equal((await engine.start()).result,"running");const measure=engine.storage();await delay(0);child.kill();release({state:"measured",freeMiB:8192});assert.equal((await measure).reason,"changed");assert.equal(calls,1);
+ }finally{await engine.close();}
+});
+test("Alpha 138: bloqueia antes de pull se espaço insuficiente ou desconhecido; existência confirmada dispensa transferência",async()=>{
+ let storage={state:"measured",freeMiB:1024};const fixture=clientFixture(),m=createModelPreparation({client:fixture.client,inspectStorage:async()=>storage});
+ async function end(){for(let i=0;i<100;i++){const s=m.status();if(!s.active)return s.job;await delay(10);}assert.fail("Timeout");}
+ m.start(name,{allowUnknownStorage:true});let j=await end();assert.equal(j.state,"failed");assert.equal(j.storage.freeMiB,1024);assert.match(j.error,/Espaço livre/);assert.ok(!fixture.calls.includes("/api/pull"));
+ for(const reason of ["busy","changed","not-ready"]){storage={state:"unknown",reason};m.start(name,{allowUnknownStorage:true});j=await end();assert.equal(j.state,"failed");assert.match(j.error,/mudou durante/);assert.ok(!fixture.calls.includes("/api/pull"));}
+ storage={state:"unknown",reason:"external"};m.start(name);j=await end();assert.equal(j.state,"failed");assert.match(j.error,/Não foi possível verificar/);assert.ok(!fixture.calls.includes("/api/pull"));
+ m.start(name,{allowUnknownStorage:true});j=await end();assert.equal(j.state,"ready");assert.equal(fixture.calls.filter(p=>p==="/api/pull").length,1);
+ storage={state:"measured",freeMiB:0};m.start(name);j=await end();assert.equal(j.state,"already-installed");assert.equal(j.storage,null);assert.equal(fixture.calls.filter(p=>p==="/api/pull").length,1);
+});
+test("Alpha 138: HTTP novo consentimento e medição revalidada antes da transferência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-storage-http-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=clientFixture();let run,storage={state:"measured",freeMiB:8192},calls=0;
+ const path="/api/ai-setup/model-download",body={action:"start",confirmed:true,model:name,allowUnknownStorage:false};
+ async function req(p,b,code=200){const r=await fetch(run.url+p,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,code,await r.clone().text());return r.json();}
+ async function end(){for(let i=0;i<100;i++){const s=await req(path);if(!s.active)return s.job;await delay(10);}assert.fail("Timeout");}
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:{models:async()=>[],chatModels:async()=>[]},modelPreparationClient:f.client,modelPreparationPressure:()=>[],modelStorageProbe:async()=>{calls++;return {...storage,path:"private-path-never-return"};}});
+  assert.equal((await req(path)).job,null);assert.equal(calls,0);
+  assert.deepEqual(await req("/api/ai-setup/model-storage"),{state:"measured",freeMiB:8192,reason:null});assert.equal(calls,1);
+  await req("/api/desktop-mode",{mode:"online",confirmed:true});
+  const {allowUnknownStorage,...old}=body;await req(path,old,400);await req(path,{...body,allowUnknownStorage:"yes"},400);await req(path,{...body,path:"D:\\arbitrary"},400);
+  storage={state:"measured",freeMiB:0};await req(path,{...body,allowUnknownStorage:true},202);assert.match((await end()).error,/Espaço livre/);assert.ok(!f.calls.includes("/api/pull"));
+  storage={state:"unknown",reason:"external"};await req(path,body,202);assert.match((await end()).error,/Não foi possível verificar/);assert.ok(!f.calls.includes("/api/pull"));
+  await req(path,{...body,allowUnknownStorage:true},202);assert.equal((await end()).state,"ready");assert.equal(f.calls.filter(x=>x==="/api/pull").length,1);assert.equal(calls,4);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 138: cancelar enquanto mede evita qualquer pull",async()=>{
+ let entered,release;const started=new Promise(r=>entered=r),f=clientFixture();
+ const m=createModelPreparation({client:f.client,inspectStorage:()=>{entered();return new Promise(r=>release=r);}});
+ const j=m.start(name,{allowUnknownStorage:true});await started;m.cancel(j.job.id);release({state:"measured",freeMiB:8192});await m.close();
+ assert.equal(m.status().job.state,"cancelled");assert.deepEqual(f.calls,["/api/tags"]);
 });

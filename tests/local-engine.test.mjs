@@ -198,3 +198,128 @@ test("Alpha 131: prazo esgotado encerra apenas o processo próprio em preparaç�
   const out=await manager.start();assert.equal(out.result,"unresponsive");assert.equal(out.managed,false);assert.equal(launched,1);assert.equal(killed,1);
  }finally{await manager.close();}
 });
+
+test("Alpha 136: preparação sob demanda tem preferência, pressão, intervalo, limite e não mata serviço pronto",async()=>{
+ const f=fixture();let t=1000,pressure=[];
+ const manager=createLocalEngineManager({...f.opts,clock:()=>t,recoveryPressure:()=>pressure});
+ try{
+  assert.equal(await manager.prepareForQuestion({enabled:false}),false);
+  assert.equal(manager.status().onDemand.state,"disabled");assert.equal(f.counters().launches,0);
+  pressure=["memory"];assert.equal(await manager.prepareForQuestion({enabled:true}),false);
+  assert.equal(manager.status().onDemand.state,"pressure");assert.equal(manager.status().onDemand.attempts,0);pressure=[];
+  assert.equal(await manager.prepareForQuestion({enabled:true}),true);assert.equal(manager.status().onDemand.state,"ready");assert.equal(f.counters().launches,1);
+  f.available(false);assert.equal(await manager.prepareForQuestion({enabled:true}),false);assert.equal(manager.status().onDemand.state,"managed-unresponsive");assert.equal(f.counters().kills,0);
+  f.crash();assert.equal(await manager.prepareForQuestion({enabled:true}),false);assert.equal(manager.status().onDemand.state,"cooldown");
+  t+=30000;assert.equal(await manager.prepareForQuestion({enabled:true}),true);assert.equal(f.counters().launches,2);
+  f.crash();t+=30000;assert.equal(await manager.prepareForQuestion({enabled:true}),false);
+  assert.equal(manager.status().onDemand.state,"limit");assert.equal(manager.status().onDemand.attempts,2);
+  // Manual start remains available after the automatic budget.
+  assert.equal((await manager.start()).result,"running");assert.equal(f.counters().launches,3);
+ }finally{await manager.close();}
+});
+
+test("Alpha 136: abortar durante a preparação sob demanda não inicia CLI tardiamente",async()=>{
+ const f=fixture();let entered;
+ const started=new Promise(r=>entered=r),request=new AbortController();
+ const manager=createLocalEngineManager({...f.opts,ollama:{models:async signal=>{entered();await new Promise((resolve,reject)=>signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true}));}}});
+ try{
+  const task=manager.prepareForQuestion({enabled:true,signal:request.signal});await started;request.abort();
+  assert.equal(await task,false);assert.equal(manager.status().onDemand.state,"cancelled");
+  assert.equal(f.counters().launches,0);assert.equal(manager.status().starting,false);
+ }finally{await manager.close();}
+});
+
+test("Alpha 136: HTTP recupera instalação tardia antes de primeira inferência; não repete inferência nem troca modelo",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-demand-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run,t=1000,chats=0,badChat=false,modelSeen;
+ f.installed(false);
+ f.ollama.chat=async b=>{chats++;modelSeen=b.model;if(badChat)throw Object.assign(Error("Falha durante inferência"),{status:503});return {model:b.model,text:"Resposta fictícia",truncated:false};};
+ async function req(action,b,code=200){const r=await fetch(run.url+"/api/nucleo-assistant/"+action,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,code,await r.clone().text());return r.json();}
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:{...f.opts,clock:()=>t,recoveryPressure:()=>[]},autoStartDefault:true});
+  assert.equal((await req("status")).state,"unavailable");
+  f.installed(true);
+  assert.equal((await req("status")).state,"unavailable");assert.equal(f.counters().launches,0); // GET is passive
+  assert.equal((await req("chat",{prompt:"Consulta fictícia",model:"chat:local"})).text,"Resposta fictícia");
+  assert.equal(chats,1);assert.equal(modelSeen,"chat:local");assert.equal(f.counters().launches,1);
+  assert.deepEqual((await req("status")).engine.onDemand,{state:"ready",attempts:1,limit:2,nextAt:new Date(t+30000).toISOString()});
+  badChat=true;assert.match((await req("chat",{prompt:"Consulta fictícia"},503)).error,/Falha durante inferência/);
+  assert.equal(chats,2);assert.equal(f.counters().launches,1); // inference never retried
+  f.crash();t+=30000;badChat=false;
+  await req("chat",{prompt:"Não trocar modelo",model:"outro:local"},400);
+  assert.equal(chats,2);assert.equal(f.counters().launches,2);
+  f.crash();t+=30000;
+  assert.match((await req("chat",{prompt:"Terceira recuperação"},503)).error,/Limite/);assert.equal(chats,2);
+  assert.equal((await req("status")).engine.onDemand.state,"limit");
+  assert.deepEqual(await (await fetch(run.url+"/api/cards")).json(),[]);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 136: HTTP respeita opção desativada, serviço externo e ausência de modelo; nenhuma preparação por GET",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-demand-external-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run,chats=0;
+ f.available(true);
+ f.ollama.chat=async b=>{chats++;return {model:b.model,text:"Resposta fictícia",truncated:false};};
+ async function req(action,b,code=200){const r=await fetch(run.url+"/api/nucleo-assistant/"+action,{method:b===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:b===undefined?undefined:JSON.stringify(b)});assert.equal(r.status,code,await r.clone().text());return r.json();}
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:{...f.opts,recoveryPressure:()=>[]},autoStartDefault:true});
+  assert.equal((await req("status")).engine.result,"external");
+  await req("engine-auto",{confirmed:true,enabled:false});f.available(false);
+  await req("chat",{prompt:"não preparar"},503);
+  assert.equal((await req("status")).engine.onDemand.state,"disabled");assert.equal(f.counters().launches,0);assert.equal(chats,0);
+  await req("engine-auto",{confirmed:true,enabled:true});
+  await req("chat",{prompt:"preparar"});assert.equal(f.counters().launches,1);assert.equal(chats,1);
+  f.ollama.chatModels=async()=>[];
+  assert.match((await req("chat",{prompt:"sem modelo"},503)).error,/Nenhum modelo conversacional/);
+  assert.equal(chats,1);assert.equal((await req("status")).engine.onDemand.attempts,1);
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 136: desligar preferência durante preparação cancela tentativa, preserva pergunta sem inferência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-demand-cancel-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run,entered,hold=false,chats=0;
+ const started=new Promise(r=>entered=r);
+ const models=f.ollama.models;
+ f.ollama.models=async signal=>{if(hold){entered();return await new Promise((resolve,reject)=>signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true}));}return models(signal);};
+ f.ollama.chatModels=async()=>{throw Error("offline");};
+ f.ollama.chat=async()=>{chats++;assert.fail("No inference");};
+ async function post(action,b){return fetch(run.url+"/api/nucleo-assistant/"+action,{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify(b)});}
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:{...f.opts,recoveryPressure:()=>[]},autoStartDefault:false});
+  assert.equal((await post("engine-auto",{confirmed:true,enabled:true})).status,200);
+  hold=true;const chat=post("chat",{prompt:"Cancelado"});await started;
+  const pref=await post("engine-auto",{confirmed:true,enabled:false});assert.equal(pref.status,200);
+  const response=await chat;assert.equal(response.status,503);assert.match((await response.json()).error,/cancelada/);
+  assert.equal(chats,0);assert.equal(f.counters().launches,0);
+  const status=await (await fetch(run.url+"/api/nucleo-assistant/status")).json();assert.equal(status.engine.autoStart,false);assert.equal(status.engine.onDemand.state,"cancelled");
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});
+
+test("Alpha 136: bloquear sessão do proprietário durante preparação impede iniciar inferência",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pb-demand-lock-")),distDir=join(root,"dist"),dataDir=join(root,"data");
+ const f=fixture();let run,entered,chats=0;
+ const started=new Promise(r=>entered=r);
+ f.ollama.models=async signal=>{entered();return await new Promise((resolve,reject)=>signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true}));};
+ f.ollama.chatModels=async()=>{throw Error("offline");};
+ f.ollama.chat=async()=>{chats++;assert.fail("No inference");};
+ const credentials={username:"fixture",password:"fixture-password-123"};
+ let cookie="";
+ async function post(path,b){return fetch(run.url+"/api/"+path,{method:"POST",headers:{origin:run.url,"content-type":"application/json",cookie},body:JSON.stringify(b)});}
+ try{
+  await mkdir(distDir);await writeFile(join(distDir,"index.html"),"<html></html>");
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,ollama:f.ollama,localEngineOptions:{...f.opts,recoveryPressure:()=>[]},autoStartDefault:false});
+  const setup=await post("owner-access/setup",{...credentials,confirmed:true});assert.equal(setup.status,200);
+  cookie=setup.headers.get("set-cookie").split(";")[0];
+  assert.equal((await post("nucleo-assistant/engine-auto",{confirmed:true,enabled:true})).status,200);
+  const chat=post("nucleo-assistant/chat",{prompt:"Não encaminhar após bloquear"});await started;
+  assert.equal((await post("owner-access/lock",{confirmed:true})).status,200);
+  const response=await chat;assert.equal(response.status,401);assert.match((await response.json()).error,/bloqueado/);
+  assert.equal(chats,0);assert.equal(f.counters().launches,0);
+  const unlock=await post("owner-access/unlock",credentials);assert.equal(unlock.status,200);
+  cookie=unlock.headers.get("set-cookie").split(";")[0];
+  const status=await (await fetch(run.url+"/api/nucleo-assistant/status",{headers:{cookie}})).json();assert.equal(status.engine.onDemand.state,"cancelled");
+ }finally{await run?.close();await rm(root,{recursive:true,force:true});}
+});

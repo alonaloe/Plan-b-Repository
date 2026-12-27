@@ -486,3 +486,17 @@ ALPHA 132 — PASTAS E DIAGNÓSTICO INTEGRADO
   (variáveis PLAN_B_*) ainda exigem reinício. Nenhum download automático.
 - Indicador de presença não prova assinatura, funcionamento, DLLs,
   modelos, idiomas ou isolamento de rede. Use somente arquivos confiáveis.
+
+ALPHA 136 — PREPARAÇÃO SOB DEMANDA DO CHAT LOCAL
+- Se a preparação automática estiver ativa e o catálogo de modelos não
+  responder ao enviar uma pergunta no Núcleo, o Plan-B tenta preparar
+  Ollama antes da inferência e verifica o catálogo novamente.
+- Até duas tentativas adicionais por sessão, intervalo de 30 segundos,
+  respeitando pressão de recursos. Não encerra serviço externo ou motor
+  já vivo, não muda o modelo escolhido e não repete inferência.
+- Núcleo > Configurações > Motor de IA local mostra o estado e tentativas.
+  Desmarcar Preparar Ollama ao abrir e quando necessário no chat cancela
+  preparação sob demanda; Iniciar IA local continua disponível.
+- Se não houver Ollama ou modelo local instalado, prepare uma vez com
+  internet. Nenhum download de binários/modelos ou uso de nuvem é
+  iniciado por esta rotina. O restante do Plan-B segue disponível.

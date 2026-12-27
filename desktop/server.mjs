@@ -236,8 +236,9 @@ function localPortBusy(){
 export function createLocalEngineManager({ollama,findExecutable=installedOllama,spawnProcess=spawn,portBusy=localPortBusy,wait=waitFor,attempts=20,intervalMs=500,startTimeoutMs=15000,clock=Date.now,recoveryEnabled=()=>false,recoveryPressure=()=>[],recoveryBusy=()=>false}){
  let child=null,pending=null,controller=null,closed=false,result="idle",readyChild=null;
  let recoveryAttempts=0,retryAt=null,recoveryState="idle";
- const recoveryLimit=2;
- const status=()=>({installed:!!findExecutable(),managed:!!child,starting:!!pending,result,recovery:{enabled:recoveryEnabled(),state:recoveryState,attempts:recoveryAttempts,limit:recoveryLimit,nextAt:retryAt===null?null:new Date(retryAt).toISOString()}});
+ let demandAttempts=0,demandUntil=null,demandState="idle",demandOwned=false;
+ const recoveryLimit=2,demandLimit=2,demandCooldownMs=30000;
+ const status=()=>({installed:!!findExecutable(),managed:!!child,starting:!!pending,result,recovery:{enabled:recoveryEnabled(),state:recoveryState,attempts:recoveryAttempts,limit:recoveryLimit,nextAt:retryAt===null?null:new Date(retryAt).toISOString()},onDemand:{state:demandState,attempts:demandAttempts,limit:demandLimit,nextAt:demandUntil!==null&&demandUntil>clock()?new Date(demandUntil).toISOString():null}});
  function cancelRecovery(){retryAt=null;if(["waiting","busy","blocked"].includes(recoveryState))recoveryState="cancelled";}
  function scheduleRecovery(){
   if(closed||!recoveryEnabled())return;
@@ -309,10 +310,37 @@ export function createLocalEngineManager({ollama,findExecutable=installedOllama,
   result="cancelled";controller?.abort();
   if(child&&child!==readyChild)terminate();
  }
- async function close(){
-  closed=true;cancelRecovery();controller?.abort();terminate();await pending;result="stopped";
+ // A failed model-list preflight at the start of a user question may attempt
+ // preparation once. No inference/prompt is part of this operation.
+ function cancelDemand(){
+  if(!demandOwned||demandState!=="preparing")return;
+  demandState="cancelled";cancelStart();
  }
- return {status,start,cancelStart,waitForStart:()=>pending??Promise.resolve(),close,tickRecovery,cancelRecovery};
+ async function prepareForQuestion({enabled,signal}){
+  if(closed||signal?.aborted)return false;
+  if(!enabled){demandState="disabled";return false;}
+  if(pending){await pending;return !closed&&!signal?.aborted&&["running","external"].includes(result);}
+  // Never kill/restart a live process, even if its HTTP interface is hung.
+  if(child){demandState="managed-unresponsive";return false;}
+  if(demandAttempts>=demandLimit){demandState="limit";return false;}
+  if(demandUntil!==null&&clock()<demandUntil){demandState="cooldown";return false;}
+  if(recoveryPressure().length){demandState="pressure";return false;}
+  demandAttempts++;demandOwned=true;demandState="preparing";
+  const cancel=()=>cancelDemand();
+  signal?.addEventListener("abort",cancel,{once:true});
+  try{
+   const out=await start();
+   if(closed||signal?.aborted||demandState==="cancelled")return false;
+   const ready=["running","external"].includes(out.result);
+   demandState=ready?"ready":"unavailable";return ready;
+  }finally{
+   signal?.removeEventListener("abort",cancel);demandOwned=false;demandUntil=clock()+demandCooldownMs;
+  }
+ }
+ async function close(){
+  closed=true;cancelRecovery();cancelDemand();controller?.abort();terminate();await pending;result="stopped";
+ }
+ return {status,start,cancelStart,waitForStart:()=>pending??Promise.resolve(),close,tickRecovery,cancelRecovery,prepareForQuestion,cancelDemand};
 }
 // Explicit cloud provider, fixed HTTPS destination. Credentials are only held in process memory.
 const CLAUDE_MODELS=Object.freeze(["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]);
@@ -1303,7 +1331,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         else{
           if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
           if(action==="disable"){cookie=ownerAccess.disable(b);clearClaude();}
-          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
           else fail(400,"Operação inválida");
         }
         return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
@@ -1797,6 +1825,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,enabled"||b.confirmed!==true||typeof b.enabled!=="boolean")fail(400,"Confirme a preferência de inicialização local");
           s.setMeta(engineAutoKey,b.enabled);
+          if(!b.enabled)localEngine.cancelDemand();
           return json(res,engineStatus());
         }
         if(action==="engine-recovery"&&method==="POST"){
@@ -1847,12 +1876,32 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
             // must not race that attempt or start a second one.
             await localEngine.waitForStart();
             if(controller.signal.aborted||res.destroyed)return;
-            let models;try{models=await ollama.chatModels(controller.signal);}catch{
-              const state=localEngine.status().result;
-              if(state==="not-installed")fail(503,"Ollama não foi encontrado. Prepare a IA offline uma vez; as próximas aberturas iniciarão o motor instalado.");
-              if(state==="port-in-use")fail(503,"A porta 11434 está ocupada por um serviço que não respondeu como Ollama. Confira o Diagnóstico; nenhum processo externo foi encerrado.");
-              fail(503,"Ollama local não respondeu. Veja a preparação da IA no Núcleo e tente novamente.");
+            let models;
+            try{models=await ollama.chatModels(controller.signal);}catch{
+              if(controller.signal.aborted||res.destroyed)return;
+              if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+              // On-demand fallback uses the existing startup preference; it is
+              // bounded and only retries the service/list probe, never a chat.
+              if(await localEngine.prepareForQuestion({enabled:engineAuto()===true,signal:controller.signal})){
+                if(controller.signal.aborted||res.destroyed)return;
+                if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+                try{models=await ollama.chatModels(controller.signal);}catch{}
+              }
+              if(controller.signal.aborted||res.destroyed)return;
+              if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+              if(!models){
+                const {result:state,onDemand}=localEngine.status();
+                if(state==="not-installed")fail(503,"Ollama não foi encontrado. Prepare a IA offline uma vez; o Plan-B iniciará o motor instalado.");
+                if(state==="port-in-use")fail(503,"A porta 11434 está ocupada por um serviço que não respondeu como Ollama. Confira o Diagnóstico; nenhum processo externo foi encerrado.");
+                if(onDemand.state==="pressure")fail(503,"Preparação automática suspensa por falta de recursos. Aguarde ou confira o Diagnóstico.");
+                if(onDemand.state==="cooldown")fail(503,"A preparação automática tem um intervalo de 30 segundos. Aguarde ou use Iniciar IA local.");
+                if(onDemand.state==="limit")fail(503,"Limite de preparação automática do chat atingido nesta sessão. Use Iniciar IA local ou confira o Diagnóstico.");
+                if(onDemand.state==="cancelled")fail(503,"Preparação automática cancelada. Nenhuma pergunta foi encaminhada ao motor.");
+                fail(503,"Ollama local não respondeu. Veja a preparação da IA no Núcleo e tente novamente.");
+              }
             }
+            if(controller.signal.aborted||res.destroyed)return;
+            if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
             if(!models.length)fail(503,"Nenhum modelo conversacional local instalado. Prepare a IA local uma vez com internet.");
             const model=b.model??models[0].name;
             if(!models.some(m=>m.name===model))fail(400,"Modelo conversacional local não encontrado. Atualize a lista.");

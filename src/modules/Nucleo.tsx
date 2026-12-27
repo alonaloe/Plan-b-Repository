@@ -1,6 +1,7 @@
 import {ProfileConsent} from "./PersonalProfile";
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Send, Volume2, VolumeX, Trash2, Repeat, Wand2, Paperclip, X, ThumbsUp, ThumbsDown, Copy, FileText, Globe, WifiOff, Cpu, Check } from "lucide-react";
+import { Mic, MicOff, Send, Volume2, VolumeX, Trash2, Repeat, Wand2, Paperclip, X, ThumbsUp, ThumbsDown, Copy, FileText, Globe, WifiOff, Cpu, Check, Settings2, ArrowLeft } from "lucide-react";
+import "./NucleoDesktop.css";
 import AISetupPanel from "./AISetupPanel";
 import {DesktopModeBadge} from "./Autopilot";
 import PersonalRecall from "./PersonalRecall";
@@ -84,11 +85,12 @@ function LocalAiPanel({screen}:{screen?:ScreenCapture}){
   </details>;
 }
 
-function AutoControlPanel() {
+function AutoControlPanel({active = true}:{active?:boolean}) {
   const [summary,setSummary] = useState<AutoSummary | null>(null);
   const [screen,setScreen] = useState<ScreenCapture | null>(null);
   const [point,setPoint] = useState<{x:number;y:number}|null>(null);
   const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{if(!active){if(panel.current)panel.current.open=false;setScreen(null);setPoint(null);}},[active]);
   const [result,setResult] = useState<AutoCount | null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -301,6 +303,8 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const net = useNet();
   const [msgs, setMsgs] = useState<Message[] | null>(null);
   const [text, setText] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<OrbState>("idle");
   const [live, setLive] = useState<JobView | null>(null);
   const [confirmed, setConfirmed] = useState<ToolEvent[]>([]);
@@ -429,7 +433,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   useEffect(() => { loadMsgs(); }, [net.online]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [msgs, state, live?.partial, live?.steps.length]);
+  }, [msgs, state, live?.partial, live?.steps.length, settingsOpen]);
   useEffect(() => {
     localStorage.setItem("pb.voz", voiceOn ? "1" : "0");
     if (!voiceOn) stopSpeaking();
@@ -504,6 +508,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     const selected = permissionRef.current;
     if (selected === "administrar" && !confirm("Autorizar esta mensagem a alterar configurações, lições e mini-apps? Exclusões automáticas continuam bloqueadas.")) return;
     sendLock.current = true;
+    if (isDesktop) closeSettings(false);
     if (selected === "administrar") { permissionRef.current = "organizar"; setPermission("organizar"); }
     setConfirmed([]);
     const sending = files;
@@ -608,13 +613,25 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const lastStep = live?.steps[live.steps.length - 1]?.label;
   const status = { idle: "Pronto", listening: "Ouvindo…", thinking: lastStep ? `${lastStep}…` : "Pensando…", speaking: "Falando" }[state];
   const name = settings.assistantName || "Núcleo";
+  function closeSettings(focus = true) {
+    setSettingsOpen(false);
+    if (cloudKeyRef.current) cloudKeyRef.current.value = "";
+    if (focus) settingsButton.current?.focus();
+  }
+  const localStatus = assistantStatus?.state === "ready" ? "IA local disponível" : assistantStatus?.state === "no-model" ? "IA local · sem modelo" : assistantStatus?.state === "unavailable" ? "IA local indisponível" : "IA local · verificar";
+  const chatControls = <>
+    <button type="button" className={`chip ${followScreens ? "chip-on" : ""}`} onClick={() => setFollowScreens(v => !v)} title="Permitir que o Núcleo navegue para o módulo relacionado">Acompanhar telas: {followScreens ? "sim" : "não"}</button>
+    <button type="button" className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree(h => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho"><Repeat size={13}/> {isDesktop || !compact ? "Conversa contínua" : ""}</button>
+    <button type="button" className={`chip ${voiceOn ? "chip-on" : ""}`} onClick={() => setVoiceOn(v => !v)} title="Ler as respostas em voz alta">{voiceOn ? <Volume2 size={13}/> : <VolumeX size={13}/>} Voz</button>
+    {(!compact || isDesktop) && <button type="button" className="chip" onClick={clear} title="Limpar conversa"><Trash2 size={13}/> {isDesktop ? "Limpar conversa" : ""}</button>}
+  </>;
 
   return (
-    <div className={`nucleo ${compact ? "nucleo-compact" : ""} ${drag ? "nucleo-drag" : ""}`}
+    <div className={`nucleo ${isDesktop ? "nucleo-desktop" : ""} ${compact ? "nucleo-compact" : ""} ${drag ? "nucleo-drag" : ""}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
-      {!compact && (
+      {!compact && !isDesktop && (
         <div className="nucleo-hero">
           <Orb state={state} size={92} offline={!net.online} />
           <div>
@@ -624,11 +641,26 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           </div>
         </div>
       )}
-      {isDesktop ? <div className="net-strip" style={{display:"grid",gap:8}}>
+      {isDesktop && <div className="nucleo-desktop-toolbar">
+        {!compact && <div className="nucleo-desktop-title"><Orb state={state} size={28} offline={!net.online}/><strong>{name}</strong><DesktopModeBadge compact/></div>}
+        <span className="nucleo-engine-label small" role="status" title={engine==="cloud"?"Claude online":localStatus}>{engine==="cloud"?<Globe size={13}/>:<Cpu size={13}/>} {engine==="cloud"?"Claude online":localStatus}</span>
+        <button type="button" ref={settingsButton} className="chip nucleo-settings-button" aria-controls="nucleo-desktop-settings" aria-expanded={settingsOpen} onClick={()=>settingsOpen?closeSettings():setSettingsOpen(true)}>{settingsOpen?<ArrowLeft size={14}/>:<Settings2 size={14}/>} {settingsOpen?"Voltar à conversa":"Configurações do Núcleo"}</button>
+      </div>}
+      {isDesktop ? <section id="nucleo-desktop-settings" aria-label="Configurações do Núcleo" className="nucleo-desktop-settings" hidden={!settingsOpen} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();closeSettings();}}}>
+        <div className="nucleo-settings-section-heading"><strong>Configurações do Núcleo</strong><span className="small muted">IA, memória, AutoControl e preferências da conversa</span></div>
+        <div className="net-strip" style={{display:"grid",gap:8}}>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
           <DesktopModeBadge/><span className="small muted">Banco local · envio à nuvem somente quando escolhido</span>
           <a className="chip" href="https://plan-b-new.netlify.app" target="_blank" rel="noopener noreferrer">Abrir Plan-B online ↗</a>
         </div>
+        <div className="seg" aria-label="Inteligência do chat">
+          <button type="button" className={engine==="local"?"on":""} disabled={state==="thinking"} onClick={()=>setEngine("local")}><Cpu size={13}/> IA local</button>
+          <button type="button" className={engine==="cloud"?"on":""} disabled={state==="thinking"||cloudStatus?.mode!=="online"||!cloudStatus.configured} onClick={()=>setEngine("cloud")}><Globe size={13}/> Claude online</button>
+        </div>
+        </div>
+        <details className="net-strip" style={{display:"block"}}>
+          <summary><strong>Motor de IA local</strong> · {localStatus}</summary>
+          <div style={{display:"grid",gap:8,marginTop:8}}>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
           <Cpu size={15}/><strong>{assistantStatus?.state==="ready"?"IA conversacional local disponível":assistantStatus?.state==="no-model"?"IA local: modelo ainda não instalado":assistantStatus?.state==="unavailable"?"IA local: Ollama não acessível":"IA local: verificar instalação"}</strong>
           <button className="chip" disabled={checkingAssistant||state==="thinking"} onClick={()=>void refreshAssistant()}>{checkingAssistant?"Detectando…":"Detectar IA"}</button>
@@ -641,7 +673,11 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <span className="small muted">{assistantStatus.engine.managed?"Motor gerenciado pelo Plan-B · endereço local":assistantStatus.state==="unavailable"&&assistantStatus.engine.result==="external"?"Motor externo não respondeu":LOCAL_ENGINE_LABEL[assistantStatus.engine.result]??(assistantStatus.state==="ready"?"Motor local disponível; configuração externa não verificada":"")}</span>
         </div>}
         {assistantStatus?.engine?.recovery&&(assistantStatus.engine.recovery.enabled||RECOVERY_LABELS[assistantStatus.engine.recovery.state])&&<span className="small muted" role="status">{RECOVERY_LABELS[assistantStatus.engine.recovery.state]??"Recuperação de processo gerenciado habilitada"} · {assistantStatus.engine.recovery.attempts}/{assistantStatus.engine.recovery.limit} tentativas nesta sessão. Não reenvia perguntas.</span>}
-        {assistantStatus?.resources&&<details>
+        {engineError&&<span className="small" role="alert">{engineError}</span>}
+        {assistantStatus?.state!=="ready"&&<span className="small muted">Se ainda não houver instalação ou modelo, execute Preparar-IA-Offline.cmd uma vez com internet. Iniciar IA local não baixa modelos nem configura a nuvem. A busca por disponibilidade é retomada automaticamente.</span>}
+          </div>
+        </details>
+        {assistantStatus?.resources&&<details className="net-strip" style={{display:"block"}}>
           <summary className="small" style={{cursor:"pointer"}}>Recursos do computador · RAM livre {(assistantStatus.resources.memoryFreeMiB/1024).toFixed(1)} GiB · CPU {assistantStatus.resources.cpuPercent==null?"aguardando amostra":assistantStatus.resources.cpuPercent+"%"}</summary>
           <div style={{display:"grid",gap:6,marginTop:8}}>
             <label className="small">RAM do sistema: {assistantStatus.resources.memoryUsedPercent??"—"}% usada de {(assistantStatus.resources.memoryTotalMiB/1024).toFixed(1)} GiB</label>
@@ -652,7 +688,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             {!!assistantStatus.resources.pressure.length&&<span className="small" role="status">Pressão detectada: {assistantStatus.resources.pressure.map(p=>(({memory:"RAM",disk:"disco",cpu:"CPU"} as Record<string,string>)[p]??p)).join(", ")}. A recuperação automática fica suspensa se houver pressão no momento da tentativa.</span>}
           </div>
         </details>}
-        <details>
+        <details className="net-strip" style={{display:"block"}}>
           <summary className="small" style={{cursor:"pointer"}}>Desempenho da IA local {assistantStatus?.latestPerformance?.metrics?.tokensPerSecond!=null?"· "+assistantStatus.latestPerformance.metrics.tokensPerSecond.toFixed(1)+" tokens/s":""}</summary>
           <div style={{display:"grid",gap:8,marginTop:8}}>
             {assistantStatus?.latestPerformance?<div className="panel" style={{padding:10,display:"grid",gap:4}}>
@@ -673,7 +709,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             <span className="small muted">Só números de desempenho e nome do modelo, mantidos em memória até fechar o servidor. Nenhum conteúdo de conversa neste diagnóstico.</span>
           </div>
         </details>
-        <details>
+        <details className="net-strip" style={{display:"block"}}>
           <summary className="small" style={{cursor:"pointer"}}>Comparar modelos locais</summary>
           <div style={{display:"grid",gap:8,marginTop:8}}>
             <span className="small muted">Escolha até três modelos já instalados. Um exercício fictício igual por modelo mede cinco acertos objetivos, tempo e tokens/s; não é avaliação geral de inteligência. O teste pode carregar modelos e consumir RAM por até cerca de três minutos. Não usa suas conversas nem a nuvem.</span>
@@ -697,13 +733,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             </div>}
           </div>
         </details>
-        {engineError&&<span className="small" role="alert">{engineError}</span>}
-        {assistantStatus?.state!=="ready"&&<span className="small muted">Se ainda não houver instalação ou modelo, execute Preparar-IA-Offline.cmd uma vez com internet. Iniciar IA local não baixa modelos nem configura a nuvem. A busca por disponibilidade é retomada automaticamente.</span>}
-        <div className="seg" aria-label="Inteligência do chat">
-          <button type="button" className={engine==="local"?"on":""} disabled={state==="thinking"} onClick={()=>setEngine("local")}><Cpu size={13}/> IA local</button>
-          <button type="button" className={engine==="cloud"?"on":""} disabled={state==="thinking"||cloudStatus?.mode!=="online"||!cloudStatus.configured} onClick={()=>setEngine("cloud")}><Globe size={13}/> Claude online</button>
-        </div>
-        <details style={{borderTop:"1px solid var(--line)",paddingTop:8}} open={cloudStatus?.mode==="online"&&!cloudStatus.configured?true:undefined}>
+        <details className="net-strip" style={{display:"block"}}>
           <summary style={{cursor:"pointer"}}><strong>Claude na nuvem</strong> · {cloudStatus?.configured?(cloudStatus.mode==="online"?"credencial verificada":"pausado, modo offline"):"não conectado"}</summary>
           <div style={{display:"grid",gap:8,marginTop:8}}>
             <span className="small muted">Use uma chave de API própria da Anthropic. Assinaturas Netlify/Claude não garantem créditos de API. A credencial fica somente na memória do servidor até desconectar, bloquear o acesso local ou fechar o programa.</span>
@@ -718,11 +748,16 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             </div>}
             {cloudError&&<span className="small" role="alert">{cloudError}</span>}
           </div>
-        </details>
         {engine==="cloud"&&<label className="small"><input type="checkbox" checked={includeRecent} disabled={state==="thinking"} onChange={e=>setIncludeRecent(e.target.checked)}/> Incluir até 6 mensagens de trocas Claude anteriores (opcional)</label>}
-        {assistantGenerating&&<button className="chip" type="button" onClick={()=>assistantAbort.current?.abort()}>Cancelar geração</button>}
         <span className="small muted">{engine==="cloud"?"Claude recebe a pergunta cuja transmissão você confirmar. Não acessa nem altera automaticamente seus arquivos, perfil ou registros locais.":"Modo IA local: nenhuma pergunta é encaminhada à nuvem. Conectores online são independentes."} Netlify permanece separado.</span>
-      </div> : <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
+        </details>
+        <div className="net-strip nucleo-conversation-controls"><strong>Preferências da conversa</strong><div className="nucleo-settings-actions">{chatControls}</div></div>
+        <AutoControlPanel active={settingsOpen} />
+        <ConversationArchivePanel />
+        <AISetupPanel />
+        <LocalAiPanel />
+        <details className="net-strip" style={{display:"block"}}><summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>Núcleo · Memória pessoal</strong></summary><PersonalRecall/></details>
+      </section> : <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
         {net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
           : <><WifiOff size={13} /> <strong>Offline</strong> · {isDesktop ? "Desktop local: comandos simples, banco no computador" : "modo local: comandos simples, sincroniza quando a internet voltar"}{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
         <div className="spacer" />
@@ -734,12 +769,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           </div>
         )}
       </div>}
-      {isDesktop && !compact && <AutoControlPanel />}
-      {isDesktop && !compact && <ConversationArchivePanel />}
-      {isDesktop && !compact && <AISetupPanel />}
-      {isDesktop && !compact && <LocalAiPanel />}
-      {isDesktop && !compact && <details className="net-strip" style={{display:"block"}}><summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>Núcleo · Memória pessoal</strong></summary><PersonalRecall/></details>}
-      <div className="nucleo-list" ref={listRef}>
+      <div className="nucleo-list" ref={listRef} hidden={isDesktop && settingsOpen}>
         {msgs === null && <div className="muted pad">Carregando conversa…</div>}
         {msgs?.length === 0 && (
           <div className="suggestions">
@@ -781,14 +811,10 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
               {net.online && <option value="administrar">Administrar (só esta mensagem)</option>}
             </select>
           </label>
-          <button className={`chip ${followScreens ? "chip-on" : ""}`} onClick={() => setFollowScreens(v => !v)} title="Permitir que o Núcleo navegue para o módulo relacionado">Acompanhar telas: {followScreens ? "sim" : "não"}</button>
-          <button className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree((h) => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho">
-            <Repeat size={13} /> {compact ? "" : "Conversa contínua"}
-          </button>
-          <button className={`chip ${voiceOn ? "chip-on" : ""}`} onClick={() => setVoiceOn((v) => !v)} title="Ler as respostas em voz alta">
-            {voiceOn ? <Volume2 size={13} /> : <VolumeX size={13} />} Voz
-          </button>
-          {!compact && <button className="chip" onClick={clear} title="Limpar conversa"><Trash2 size={13} /></button>}
+          {isDesktop ? <>
+            {assistantGenerating&&<button className="chip" type="button" onClick={()=>assistantAbort.current?.abort()}>Cancelar geração</button>}
+            {benchmarkBusy&&<button className="chip" type="button" onClick={()=>benchmarkAbort.current?.abort()}>Cancelar comparação</button>}
+          </> : chatControls}
         </div>
         {files.length > 0 && (
           <div className="pending-files">
@@ -808,6 +834,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <button type="button" className="attach" onClick={() => fileRef.current?.click()} aria-label="Anexar foto, PDF ou arquivo" title="Anexar foto, PDF ou texto"><Paperclip size={17} /></button>
           <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,text/*,.md,.csv,.json,.txt" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           <textarea
+            aria-label="Escrever mensagem ao Núcleo"
             value={text}
             rows={1}
             placeholder={isDesktop ? (engine==="cloud"?"Pergunte ao Claude online ou dê um comando…":"Pergunte à IA local ou dê um comando…") : net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
@@ -815,7 +842,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             onPaste={(e) => { const imgs = Array.from(e.clipboardData.files); if (imgs.length) { e.preventDefault(); addFiles(imgs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
           />
-          <button className="send" disabled={(!text.trim() && !files.length) || state === "thinking"} aria-label="Enviar"><Send size={17} /></button>
+          <button className="send" disabled={(!text.trim() && !files.length) || state === "thinking" || (isDesktop && benchmarkBusy)} aria-label="Enviar"><Send size={17} /></button>
         </form>
       </div>
     </div>

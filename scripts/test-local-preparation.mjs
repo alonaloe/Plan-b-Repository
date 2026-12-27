@@ -12,7 +12,7 @@ const {startDesktop}=await import(pathToFileURL(join(pkg,"desktop/server.mjs")).
 let run,browser;
 try{
  run=await startDesktop({distDir:join(pkg,"dist"),dataDir,port:0,mobilePort:0,ollama:{models:async()=>[],chatModels:async()=>[]}});
- browser=await chromium.launch({headless:true,...(process.env.PLANB_TEST_BROWSER?{executablePath:process.env.PLANB_TEST_BROWSER}:{}),args:["--disable-background-networking","--disable-component-update"]});
+ browser=await chromium.launch({headless:true,...(process.env.PLANB_TEST_BROWSER?{executablePath:process.env.PLANB_TEST_BROWSER}:prefix?{channel:"chromium"}:{}),args:["--disable-background-networking","--disable-component-update"]});
  const page=await browser.newPage({viewport:{width:800,height:700}});
  await page.goto(run.url+"/#/nucleo");
  await page.locator(".nucleo-form textarea").waitFor();

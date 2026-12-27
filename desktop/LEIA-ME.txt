@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 131 (PREPARAÇÃO AUTOMÁTICA LOCAL)
+PLAN-B DESKTOP 2.1 — ALPHA 132 (PREPARAÇÃO INTEGRADA LOCAL)
 
 JANELA NATIVA
 Extraia em pasta nova. Com as duas versões fechadas, faça backup e copie a pasta Dados anterior para a pasta nova. Abra Plan-B.exe (Windows x64). O servidor inicia e encerra com a janela. Runtime Microsoft Edge WebView2 oficial necessário; Node e .NET inclusos. Não abra servidor separado ao mesmo tempo. Launcher.cmd continua disponível para manutenção. Links HTTPS externos só abrem no navegador padrão após confirmação. Executável experimental sem assinatura.
@@ -95,7 +95,7 @@ ATUALIZAÇÃO DE ALPHA 20: o Launcher antigo pode instalar os arquivos de aplica
 
 ALPHA 22 — SERVIDOR SUPERVISIONADO E INICIALIZAÇÃO OPCIONAL
 Abra Servidor-Supervisionado.cmd (ou Launcher.cmd > opção 11) para manter o servidor local visível. O Launcher acompanha mensagens internas de atividade, avisa se deixarem de chegar e tenta reiniciar após saídas inesperadas SEM bloqueio de banco persistente. São até 3 retentativas com espera crescente; não remove bloqueios, não encerra processos à força, não tenta reiniciar indefinidamente. Ctrl+C solicita encerramento gracioso. Se o banco ficou bloqueado após desligamento forçado/reinício, revise manualmente antes de executar; não apague o bloqueio se houver processo ativo. A supervisão exige Alpha 22 ou posterior.
-Opção 12: consulte, ative (digite ATIVAR) ou remova (digite REMOVER) apenas o atalho desta instalação na pasta de inicialização do usuário Windows. A inicialização está desligada por padrão; não é serviço, não roda antes de entrar na conta, não solicita administrador e não esconde o console. O Windows pode desativar atalhos nas configurações; status indica apenas se o atalho existe e é da instalação. Não inicia Ollama/Whisper, não altera energia/suspensão, não expõe rede e não ativa a ponte celular. O modo offline continua padrão após reiniciar: é preciso reativar ponte privada e parear novamente. Se mover a pasta, remova o atalho antigo primeiro; instalações distintas possuem atalhos distintos.
+Opção 12: consulte, ative (digite ATIVAR) ou remova (digite REMOVER) apenas o atalho desta instalação na pasta de inicialização do usuário Windows. A inicialização está desligada por padrão; não é serviço, não roda antes de entrar na conta, não solicita administrador e não esconde o console. O Windows pode desativar atalhos nas configurações; status indica apenas se o atalho existe e é da instalação. A partir da Alpha 131 o servidor supervisionado prepara Ollama se a preferência estiver ativa; Whisper é sob demanda. Não altera energia/suspensão, não expõe rede e não ativa a ponte celular. O modo offline continua padrão após reiniciar: é preciso reativar ponte privada e parear novamente. Se mover a pasta, remova o atalho antigo primeiro; instalações distintas possuem atalhos distintos.
 A instalação/atualização da aplicação pelo Launcher antigo não instala os novos atalhos nem o supervisor root. Para usar o novo Launcher, extraia o pacote inteiro em pasta nova, e se necessário crie backup integral na versão anterior e restaure antes da primeira abertura. Mantenha os arquivos antigos até verificar. Motores externos não estão no backup SQLite.
 
 ALPHA 23 — CONTINUIDADE DA PONTE
@@ -471,3 +471,18 @@ ALPHA 131 — PREPARAÇÃO AUTOMÁTICA ANTES DE ABRIR
 - O serviço iniciado pelo Plan-B usa loopback e OLLAMA_NO_CLOUD=1. Se Ollama
   já estiver aberto, a configuração de nuvem dele não é alterada nem validada.
   O Plan-B não encerra processos externos nem reenvia perguntas.
+
+ALPHA 132 — PASTAS E DIAGNÓSTICO INTEGRADO
+- Na abertura real Windows, o servidor prepara Dados/Voz,
+  Dados/Documentos/Poppler/bin e Dados/Documentos/Tesseract, se faltarem.
+  Nenhum arquivo existente é substituído; caminhos redirecionados ou
+  bloqueados são informados e não impedem abrir o restante do programa.
+- Núcleo > Configurações > Preparação local: diagnóstico da presença de
+  componentes e pastas, atualização e preparação explícita das pastas.
+- Poppler e Tesseract portáteis são reconhecidos na próxima consulta ou
+  operação após completar a cópia; não é necessário reiniciar o servidor
+  para descobrir novos executáveis na pasta fixa. Não substitua binários
+  enquanto uma tarefa estiver em execução. Mudanças no ambiente do processo
+  (variáveis PLAN_B_*) ainda exigem reinício. Nenhum download automático.
+- Indicador de presença não prova assinatura, funcionamento, DLLs,
+  modelos, idiomas ou isolamento de rede. Use somente arquivos confiáveis.

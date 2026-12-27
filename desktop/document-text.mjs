@@ -1,7 +1,7 @@
 // Local PDF text extraction, with explicit trusted engine configuration. No shell/network.
 import {spawn} from "node:child_process";
-import {accessSync,constants,statSync,mkdirSync} from "node:fs";
-import {isAbsolute,basename,join,resolve,dirname} from "node:path";
+import {accessSync,constants,statSync,mkdirSync,lstatSync,realpathSync} from "node:fs";
+import {isAbsolute,basename,join,resolve,dirname,relative} from "node:path";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 export function createPdfTextEngine({executable=process.env.PLAN_B_PDFTOTEXT||(process.platform==="linux"?"/usr/bin/pdftotext":null)}={}){
  function status(){
@@ -12,7 +12,7 @@ export function createPdfTextEngine({executable=process.env.PLAN_B_PDFTOTEXT||(p
   return {available,engine:"Poppler pdftotext",configured:!!executable,maxPages:50};
  }
  async function extract({bytes,first,last,signal}){
-  if(!status().available)fail(503,"Motor PDF local indisponível. Configure PLAN_B_PDFTOTEXT com o caminho absoluto de pdftotext.exe e reinicie.");
+  if(!status().available)fail(503,"Motor PDF local indisponível. Prepare Dados/Documentos/Poppler/bin ou configure PLAN_B_PDFTOTEXT.");
   if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first<1||last<first||last-first>=50||last>100000)fail(400,"Intervalo inválido (até 50 páginas)");
   if(!Buffer.isBuffer(bytes)||bytes.length<8||bytes.length>5*1024*1024||bytes.subarray(0,5).toString()!=="%PDF-")fail(400,"PDF inválido");
   if(signal?.aborted)fail(409,"Extração cancelada");
@@ -75,13 +75,51 @@ function dimensions(bytes){
  }
  fail(422,"Dimensões da imagem não reconhecidas");
 }
+// Only the fixed dependency directories may be prepared. Never follow a
+// redirected subdirectory or replace/overwrite an existing file. Presence is
+// advisory, not a signature, language-pack or engine execution test.
+const dependencyFolders=[
+ ["voice",["Voz"]],
+ ["poppler",["Documentos","Poppler","bin"]],
+ ["tesseract",["Documentos","Tesseract"]]
+];
+function directoryState(path){
+ try{
+  const st=lstatSync(path);
+  return st.isDirectory()&&!st.isSymbolicLink()&&relative(path,realpathSync(path))===""?"ready":"blocked";
+ }catch(e){return e.code==="ENOENT"?"missing":"blocked";}
+}
+function checkDirectory(path,prepare){
+ let state=directoryState(path);
+ if(state==="missing"&&prepare){
+  if(directoryState(dirname(path))!=="ready")return "blocked";
+  try{mkdirSync(path);}catch(e){if(e.code!=="EEXIST")return "blocked";}
+  state=directoryState(path);
+ }
+ return state;
+}
+export function inspectDependencyFolders(dataDir,{prepare=false,scope="all"}={}){
+ const root=resolve(dataDir),rootState=checkDirectory(root,prepare);
+ return dependencyFolders.filter(([id])=>scope==="all"||(scope==="documents"&&id!=="voice")||(scope==="voice"&&id==="voice")).map(([id,segments])=>{
+  let current=root,state=rootState;
+  for(const segment of segments){
+   if(state!=="ready")break;
+   current=join(current,segment);state=checkDirectory(current,prepare);
+  }
+  return {id,path:["Dados",...segments].join("/"),state};
+ });
+}
+function portableExecutable(file,name){
+ if(!trustedExecutable(file,name))return false;
+ try{return !lstatSync(file).isSymbolicLink()&&relative(file,realpathSync(file))==="";}catch{return false;}
+}
 // User-controlled portable folders are shared by Launcher, supervisor and server.
 export function documentEnginePaths(dataDir,{env=process.env,platform=process.platform}={}){
  const root=resolve(dataDir,"Documentos"),poppler=join(root,"Poppler","bin"),ocr=join(root,"Tesseract");
  const candidates={pdfText:join(poppler,"pdftotext.exe"),pdfRender:join(poppler,"pdftoppm.exe"),ocr:join(ocr,"tesseract.exe")};
  function pick(override,local,name,system){
   if(override)return override; // Invalid explicit configuration remains visible as unavailable.
-  if(trustedExecutable(local,name))return local;
+  if(portableExecutable(local,name))return local;
   if(platform==="win32"&&name==="tesseract"&&env.ProgramFiles){const standard=join(env.ProgramFiles,"Tesseract-OCR","tesseract.exe");if(trustedExecutable(standard,name))return standard;}
   return platform==="linux"?system:null;
  }
@@ -90,7 +128,22 @@ export function documentEnginePaths(dataDir,{env=process.env,platform=process.pl
   pdfRender:pick(env.PLAN_B_PDFTOPPM,candidates.pdfRender,"pdftoppm","/usr/bin/pdftoppm"),
   ocr:pick(env.PLAN_B_TESSERACT,candidates.ocr,"tesseract","/usr/bin/tesseract")};
 }
-export function prepareDocumentFolders(dataDir){const paths=documentEnginePaths(dataDir);mkdirSync(paths.poppler,{recursive:true});mkdirSync(paths.ocrFolder,{recursive:true});return paths;}
+export function prepareDocumentFolders(dataDir){
+ const states=inspectDependencyFolders(dataDir,{prepare:true,scope:"documents"});
+ if(states.some(x=>x.state!=="ready"))throw Error("Uma pasta de motores contém redirecionamento, arquivo ou acesso indisponível. Nenhum item foi substituído.");
+ return documentEnginePaths(dataDir);
+}
+// Resolve fixed portable paths for each status / new extraction, not only when
+// the server is launched. In-flight jobs retain their chosen executable.
+export function createRefreshableDocumentEngines(dataDir,{pathOptions,pdfFactory=createPdfTextEngine,ocrFactory=createDocumentOcrEngine}={}){
+ const paths=()=>documentEnginePaths(dataDir,pathOptions);
+ const pdf=()=>pdfFactory({executable:paths().pdfText});
+ const ocr=()=>{const p=paths();return ocrFactory({tesseract:p.ocr,renderer:p.pdfRender});};
+ return {
+  pdf:{status:()=>pdf().status(),extract:input=>pdf().extract(input)},
+  ocr:{status:()=>ocr().status(),extract:input=>ocr().extract(input)}
+ };
+}
 export function documentEngineSetup(dataDir){
  const paths=documentEnginePaths(dataDir);
  return {paths,pdf:createPdfTextEngine({executable:paths.pdfText}).status(),ocr:createDocumentOcrEngine({tesseract:paths.ocr,renderer:paths.pdfRender}).status()};
@@ -100,7 +153,7 @@ export function createDocumentOcrEngine({tesseract=process.env.PLAN_B_TESSERACT|
  function status(){return {available:trustedExecutable(tesseract,"tesseract"),pdfAvailable:trustedExecutable(tesseract,"tesseract")&&trustedExecutable(renderer,"pdftoppm"),languages:OCR_LANGUAGES};}
  async function extract({bytes,mime,page,language,signal}){
   if(!OCR_LANGUAGES.includes(language)||!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>5*1024*1024)fail(400,"Documento ou idioma inválido");
-  const st=status();if(!st.available)fail(503,"Configure PLAN_B_TESSERACT com caminho absoluto de tesseract.exe e reinicie.");
+  const st=status();if(!st.available)fail(503,"Prepare Dados/Documentos/Tesseract ou configure PLAN_B_TESSERACT.");
   let png=bytes;
   if(mime==="application/pdf"){
    if(!Number.isSafeInteger(page)||page<1||page>100000)fail(400,"Selecione uma página");

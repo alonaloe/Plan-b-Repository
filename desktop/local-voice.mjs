@@ -5,6 +5,7 @@ import {join,resolve,relative} from "node:path";
 import {tmpdir,availableParallelism,totalmem,freemem,platform,arch} from "node:os";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
+import {inspectDependencyFolders,documentEngineSetup} from "./document-text.mjs";
 const exec=promisify(execFile);
 export const voiceFormats={"audio/webm":"matroska","audio/ogg":"ogg","audio/mp4":"mov","audio/wav":"wav"};
 export const languages=["auto","pt","en"];
@@ -67,8 +68,10 @@ export function createLocalVoice({dataDir}){
 }
 
 // Readiness is advisory: file presence and local service discovery, not executable verification.
-export async function inspectAiSetup({dataDir,ollama,system={totalmem,freemem,platform,arch,availableParallelism},disk=statfsSync}){
+export async function inspectAiSetup({dataDir,ollama,documentStatus,system={totalmem,freemem,platform,arch,availableParallelism},disk=statfsSync}){
  const voice=voicePaths(dataDir);
+ const folders=inspectDependencyFolders(dataDir);
+ const documents=documentStatus??documentEngineSetup(dataDir);
  let diskFreeMiB=null;try{const d=disk(existsSync(dataDir)?dataDir:resolve(dataDir,".."));const bytes=d.bavail*d.bsize;if(Number.isFinite(bytes)&&bytes>=0)diskFreeMiB=Math.floor(bytes/MiB);}catch{}
  let models=[],ollamaStatus="unavailable";
  try{
@@ -76,7 +79,7 @@ export async function inspectAiSetup({dataDir,ollama,system={totalmem,freemem,pl
   ollamaStatus=models.length?"models-found":"no-local-models";
  }catch{}
  const ramTotalMiB=Math.floor(system.totalmem()/MiB),ramFreeMiB=Math.floor(system.freemem()/MiB);
- return {platform:system.platform(),arch:system.arch(),cores:system.availableParallelism(),ramTotalMiB,ramFreeMiB,diskFreeMiB,ollama:{status:ollamaStatus,models},voice:{ready:voice.ready,files:voice.files},advisories:[...(ramFreeMiB<2048?["RAM livre inferior a 2 GiB; teste modelos pequenos e feche outros programas."]:[]),...(diskFreeMiB!==null&&diskFreeMiB<2048?["Menos de 2 GiB livres na unidade do Plan-B; confira espaço antes de baixar modelos."]:[]),...(system.platform()!=="win32"?["A execução de voz deste pacote destina-se ao Windows."]:[])]};
+ return {platform:system.platform(),arch:system.arch(),cores:system.availableParallelism(),ramTotalMiB,ramFreeMiB,diskFreeMiB,ollama:{status:ollamaStatus,models},voice:{ready:voice.ready,files:voice.files},folders,documents:{pdfText:documents.pdf.available===true,imageOcr:documents.ocr.available===true,pdfOcr:documents.ocr.pdfAvailable===true},advisories:[...(ramFreeMiB<2048?["RAM livre inferior a 2 GiB; teste modelos pequenos e feche outros programas."]:[]),...(diskFreeMiB!==null&&diskFreeMiB<2048?["Menos de 2 GiB livres na unidade do Plan-B; confira espaço antes de baixar modelos."]:[]),...(system.platform()!=="win32"?["A execução de voz deste pacote destina-se ao Windows."]:[])]};
 }
 // Fixture-free inference test uses a fixed, non-private prompt; terminal only.
 export async function testLocalModel(ollama,model,signal){

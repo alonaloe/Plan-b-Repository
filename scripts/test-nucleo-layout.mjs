@@ -40,7 +40,7 @@ try{
   await click(".nucleo-settings-button");
   const open=await metrics();console.log("settings open",JSON.stringify(open));assert.ok(open.list.height===0&&open.settings.height>100&&open.settings.scroll>open.settings.height&&open.composer.bottom<=680);
   const labels=await ev("Array.from(document.querySelectorAll('#nucleo-desktop-settings summary')).map(e=>e.innerText)");
-  for(const label of ["Motor de IA local","Desempenho da IA local","Comparar modelos locais","Claude na nuvem","AutoControl AI","conversas importadas","Preparação de IA e voz","IA generativa local","Memória pessoal"])assert.ok(labels.some(x=>x.includes(label)),label);
+  for(const label of ["Motor de IA local","Desempenho da IA local","Comparar modelos locais","Claude na nuvem","AutoControl AI","conversas importadas","Preparação local · IA, voz e documentos","IA generativa local","Memória pessoal"])assert.ok(labels.some(x=>x.includes(label)),label);
   await screenshot("alpha124-settings.png");
   await click(".nucleo-settings-button");await check("drawer after settings");assert.equal(await ev("document.querySelector('.nucleo-form textarea').value"),"Rascunho fictício preservado");
   await click(".nucleo-settings-button");await ev("document.querySelector('#nucleo-desktop-settings summary').focus()");await call("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});await sleep(200);assert.equal(await ev("document.querySelector('.nucleo-settings-button').getAttribute('aria-expanded')"),"false");

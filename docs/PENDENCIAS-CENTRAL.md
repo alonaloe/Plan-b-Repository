@@ -103,3 +103,7 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 ### Alpha 131 — inicialização autônoma
 - Abertura Windows prepara Ollama previamente (preferência ausente = ativada, false explícito preservado); tentativa limitada, interface disponível mesmo sem IA.
 - Pendente: teste físico com Ollama realmente instalado, modelo conversacional e Wi-Fi desligado; confirmar ausência de processo órfão após fechar. Instalação inicial de dependências e modelos continua explícita.
+
+### Alpha 132 — diagnóstico de dependências locais (CC-02/05)
+- Pastas fixas de voz e motores de documentos preparadas na abertura Windows; diagnóstico integrado e ação de reparação explícita, bloqueio de redirecionamentos/arquivos existentes. Descoberta de motores portáteis por operação sem reinício.
+- Pendente: instalador autenticado e fontes oficiais com assinatura/hash, teste físico de voz/PDF/OCR com DLLs e idiomas, inferência real e atualização preservando dados. Nada baixado automaticamente.

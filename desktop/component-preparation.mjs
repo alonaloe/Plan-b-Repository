@@ -2,7 +2,7 @@
 // No arbitrary URL, archive extraction, process launch, overwrite or update.
 import {createHash,randomUUID} from "node:crypto";
 import {lstatSync,realpathSync,mkdirSync} from "node:fs";
-import {open,link,unlink,lstat,realpath} from "node:fs/promises";
+import {open,link,unlink,lstat,realpath,mkdtemp,rmdir} from "node:fs/promises";
 import {join,resolve,relative} from "node:path";
 import {createStorageProbe} from "./model-preparation.mjs";
 const MiB=1048576;
@@ -75,20 +75,26 @@ async function hashFile(handle,size,signal,onProgress=()=>{}){
  abort(signal);const end=await handle.stat();if(end.size!==stat.size||end.mtimeMs!==stat.mtimeMs||end.ctimeMs!==stat.ctimeMs)return null;
  return hash.digest("hex");
 }
-const sameObject=(a,b)=>a?.isFile()&&b?.isFile()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino;
-const sameFile=(a,b)=>sameObject(a,b)&&a.size===b.size;
+// Compare path observations from lstat with other lstat observations, not
+// with fstat: Windows file-handle and path metadata may use different
+// representations. The content is independently hashed through an open handle.
+const sameIdentity=(a,b)=>!!a&&!!b&&!a.isSymbolicLink()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino;
+const sameObject=(a,b)=>sameIdentity(a,b)&&a.isFile()&&b.isFile();
+const unchangedFile=(a,b)=>sameObject(a,b)&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+const pathStat=p=>lstat(p,{bigint:true});
+const sameDirectory=(a,b)=>sameIdentity(a,b)&&a.isDirectory()&&b.isDirectory();
 export function createComponentClient({dataDir,platform=process.platform,fetchImpl=fetch,storage=createStorageProbe(),download=downloadComponent,catalog=COMPONENT_DATA}={}){
  const root=resolve(dataDir),supported=platform==="win32";
  const status=()=>catalog.map(a=>publicAsset(a,destination(root,a).state));
  async function verify(id,signal,onProgress){
   if(!supported)fail(405,"Preparação assistida disponível no Windows");
   const asset=getAsset(id,catalog),d=destination(root,asset);if(d.state!=="present")fail(409,"Arquivo ausente ou bloqueado");
-  abort(signal);const before=await lstat(d.file,{bigint:true});if(!samePath(d.file,await realpath(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
+  abort(signal);const before=await pathStat(d.file);if(!samePath(d.file,await realpath(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
   const handle=await open(d.file,"r");
   try{
-   const opened=await handle.stat({bigint:true});if(!sameFile(opened,before))fail(409,"Arquivo alterado durante verificação");
+   if(!unchangedFile(before,await pathStat(d.file))||!samePath(d.file,await realpath(d.file)))fail(409,"Arquivo alterado durante verificação");
    const sha=await hashFile(handle,asset.size,signal,onProgress);
-   if(!sameFile(await handle.stat({bigint:true}),await lstat(d.file,{bigint:true}))||destination(root,asset).state!=="present")fail(409,"Arquivo alterado durante verificação");
+   if(!unchangedFile(before,await pathStat(d.file))||destination(root,asset).state!=="present")fail(409,"Arquivo alterado durante verificação");
    return sha===asset.sha256?"verified":"different";
   }finally{await handle.close();}
  }
@@ -99,31 +105,38 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
   const expected=join(root,...asset.folder),space=await storage(expected);abort(signal);
   if(space?.state!=="measured"||!Number.isSafeInteger(space.freeMiB)||space.freeMiB<Math.ceil(asset.size/MiB)+256)fail(507,"Espaço de armazenamento insuficiente ou não confirmado");
   const d=destination(root,asset,true);if(d.state!=="missing"||!d.folder||!d.file)fail(409,"Destino bloqueado ou já existe");
-  const staged=join(d.folder,".planb-component-"+randomUUID()+".part");let handle,identity=null;
+  // A unique private working directory scopes even a partially written file.
+  // Only its exact payload and empty directory may be removed; no recursive cleanup.
+  const work=await mkdtemp(join(d.folder,".planb-component-")),staged=join(work,"payload.part");
+  let handle,identity=null,workIdentity=null;
   try{
-   handle=await open(staged,"wx+",0o600);identity=await handle.stat({bigint:true});onPhase("downloading");await download(asset,handle,{signal,onProgress,fetchImpl});abort(signal);
-   // NTFS may finalize the write timestamp only when the writing handle
-   // closes. Check file identity/size over that boundary, then hash the
-   // closed data using a fresh read-only handle, not stale write metadata.
-   const downloaded=await handle.stat({bigint:true});await handle.close();handle=null;abort(signal);
-   onPhase("verifying");
-   const settled=await lstat(staged,{bigint:true});
-   if(destination(root,asset).state!=="missing"||!samePath(staged,await realpath(staged))||!sameFile(downloaded,settled))fail(409,"Destino ou arquivo temporário mudou");
+   if(directory(work)!=="ready")fail(409,"Pasta temporária bloqueada");
+   workIdentity=await pathStat(work);
+   handle=await open(staged,"wx+",0o600);identity=await pathStat(staged);
+   if(!identity.isFile()||identity.isSymbolicLink())fail(409,"Arquivo temporário bloqueado");
+   onPhase("downloading");await download(asset,handle,{signal,onProgress,fetchImpl});abort(signal);
+   // Close the writing handle before re-reading. NTFS may finalize metadata
+   // on close; hash the settled contents of the exact staged path.
+   await handle.close();handle=null;abort(signal);onPhase("verifying");
+   const settled=await pathStat(staged);
+   const safeStage=async()=>directory(work)==="ready"&&sameDirectory(workIdentity,await pathStat(work))&&samePath(staged,await realpath(staged));
+   if(destination(root,asset).state!=="missing")fail(409,"Destino mudou");
+   if(!await safeStage()||!sameObject(identity,settled))fail(409,"Identidade do arquivo temporário mudou");
    handle=await open(staged,"r");
-   if(!sameFile(settled,await handle.stat({bigint:true})))fail(409,"Arquivo temporário mudou");
+   if(!unchangedFile(settled,await pathStat(staged)))fail(409,"Arquivo temporário mudou");
    if(await hashFile(handle,asset.size,signal)!==asset.sha256)fail(503,"Integridade em disco divergente");
-   const verified=await handle.stat({bigint:true});
-   if(destination(root,asset).state!=="missing"||!samePath(staged,await realpath(staged))||!sameFile(verified,await lstat(staged,{bigint:true})))fail(409,"Destino ou arquivo temporário mudou");
+   if(destination(root,asset).state!=="missing"||!await safeStage()||!unchangedFile(settled,await pathStat(staged)))fail(409,"Destino ou arquivo temporário mudou");
    abort(signal);onPhase("publishing");
-   // Atomic no-clobber publication on same volume. Do not replace/copy on
-   // filesystems where hardlink publication is unsupported.
+   // Atomic no-clobber publication on same volume. No fallback to overwrite.
    await link(staged,d.file);
    return "installed";
   }finally{
    await handle?.close().catch(()=>{});
-   if(identity&&directory(d.folder)==="ready"){const current=await lstat(staged,{bigint:true}).catch(()=>null);if(sameObject(identity,current))await unlink(staged).catch(()=>{});}
-  }
- }
+   if(workIdentity&&directory(work)==="ready"&&sameDirectory(workIdentity,await pathStat(work).catch(()=>null))){
+    if(identity&&sameObject(identity,await pathStat(staged).catch(()=>null)))await unlink(staged).catch(()=>{});
+    await rmdir(work).catch(()=>{});
+   }
+  } }
  return {supported,status,verify,acquire};
 }
 export function createComponentPreparation({client,onFinished=()=>{}}){

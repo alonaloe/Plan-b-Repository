@@ -71,7 +71,7 @@ sealed class BrowserPane : UserControl
         foreach (var (name,url) in new[]{("ChatGPT","https://chatgpt.com/"),("Google","https://www.google.com/"),("Claude","https://claude.ai/"),("Gemini","https://gemini.google.com/")})
             sites.DropDownItems.Add(name, null, (_, _) => Navigate(url));
         bar.Items.AddRange([returnButton,back,forward,sites,go,copy]);
-        address.KeyDown += (_, e) => { if(e.KeyCode == Keys.Enter) {e.SuppressKeyPress=true;Navigate(address.Text);} };
+        address.KeyDown += (sender, e) => { if(e.KeyCode == Keys.Enter) {e.SuppressKeyPress=true;Navigate(address.Text);} };
         Controls.Add(web);
         Controls.Add(info);
         Controls.Add(address);
@@ -91,24 +91,24 @@ sealed class BrowserPane : UserControl
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.Settings.IsGeneralAutofillEnabled = false;
-        core.NavigationStarting += (_, e) => {
+        core.NavigationStarting += (sender, e) => {
             if (!BrowserPolicy.PublicHttps(e.Uri, out _)) { e.Cancel = true; blocked++; info.Text = "Endereço bloqueado: use HTTPS público na porta padrão."; return; }
             allowedPage = false; UpdateButtons();
         };
-        core.FrameNavigationStarting += (_, e) => {
+        core.FrameNavigationStarting += (sender, e) => {
             if (!BrowserPolicy.PublicHttps(e.Uri, out _) && e.Uri != "about:blank" && e.Uri != "about:srcdoc") e.Cancel = true;
         };
-        core.NewWindowRequested += (_, e) => {
+        core.NewWindowRequested += (sender, e) => {
             e.Handled = true;
             if (e.IsUserInitiated && BrowserPolicy.PublicHttps(e.Uri, out _))
                 info.Text = "O site solicitou outra janela. Copie ou digite o destino se desejar abri-lo nesta área.";
         };
-        core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
-        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; info.Text = "Download bloqueado nesta versão. Use o navegador padrão para arquivos."; };
-        core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.Handled = true; };
-        core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+        core.LaunchingExternalUriScheme += (sender, e) => e.Cancel = true;
+        core.DownloadStarting += (sender, e) => { e.Cancel = true; e.Handled = true; info.Text = "Download bloqueado nesta versão. Use o navegador padrão para arquivos."; };
+        core.PermissionRequested += (sender, e) => { e.State = CoreWebView2PermissionState.Deny; e.Handled = true; };
+        core.ServerCertificateErrorDetected += (sender, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
-        core.WebResourceRequested += (_, e) => {
+        core.WebResourceRequested += (sender, e) => {
             string url = e.Request.Uri;
             if (smoke && url == "https://example.com/planb-test") {
                 var body = new MemoryStream(Encoding.UTF8.GetBytes("<html><body><h1 id='verify'>Plan-B Web isolado</h1></body></html>"));
@@ -117,7 +117,7 @@ sealed class BrowserPane : UserControl
                 e.Response = env.CreateWebResourceResponse(new MemoryStream(), 403, "Blocked", "Content-Type: text/plain");
             }
         };
-        core.NavigationCompleted += (_, e) => {
+        core.NavigationCompleted += (sender, e) => {
             if (disposed) return;
             allowedPage = e.IsSuccess && BrowserPolicy.PublicHttps(core.Source, out _);
             if (allowedPage) { address.Text = core.Source; info.Text = "Página online; conteúdo não verificado. Nenhum dado foi enviado ao Hub."; }

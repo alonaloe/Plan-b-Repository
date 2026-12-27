@@ -1,3 +1,4 @@
+import {consumePairingFragment,restoreMobileLink,validMobileSession,rememberTarget,captureTarget} from "./pairing.js";
 import {measureConnection} from "./connection-test.js";
 import {openDocumentQueue,listDocuments,enqueueDocument,removeDocument,deliverDocuments} from "./document-queue.js";
 import {readHistory,setHistoryEnabled,saveTurn,clearAllHistories,clearHistory,historyContext,turnText,setHistorySync,pendingHistory,syncHistory,removeConfirmed,textDigest,decodeArchivedTurn,restoreArchivedTurn} from "./history.js";
@@ -7,7 +8,8 @@ const $=id=>document.getElementById(id),max=5*1024*1024,types=["audio/webm","aud
 let latencyController=null,latencySession=null;
 let documentBusy=false,documentDb=null,documentRows=[],documentRefresh=0,documentInstance=null;
 let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false,chatting=false,chatAbort=null,lastAnswer=null,memoryBusy=false,memoryQuery="",memoryArchiveSearch=false,memoryItems=[],selectedMemory=new Set(),voiceBusy=false,voiceAbort=null;
-try{session=JSON.parse(localStorage.getItem("pb-mobile-session")||"null");if(!session?.token||!session?.instance)session=null;}catch{session=null;}
+let lastTarget=null;
+try{({session,lastTarget}=restoreMobileLink(localStorage));}catch{}
 let archiveItems=[],archiveDetail=null;
 let historyInstance=null,historyState={enabled:false,turns:[]};
 const message=(id,s)=>{$(id).textContent=s;};
@@ -115,7 +117,7 @@ function latencyUI(){
  $("testConnection").disabled=!session||!!latencyController||syncing||pairing||chatting||memoryBusy||voiceBusy||documentBusy||alertBusy;
  $("cancelConnectionTest").hidden=!latencyController;
 }
-function state(){latencyUI();archiveUI();alertsUI();documentUI();if(historyInstance!==(session?.instance??null)){const status=$("chatStatus").textContent;clearAnswer();message("chatStatus",status);refreshHistory();}message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting||voiceBusy;$("record").disabled=busy||requesting||voiceBusy;$("attachment").disabled=!!recorder||busy||requesting||voiceBusy;$("discard").disabled=!!recorder||busy||voiceBusy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy||voiceBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;$("forget").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy;
+function state(){latencyUI();archiveUI();alertsUI();documentUI();if(historyInstance!==(session?.instance??null)){const status=$("chatStatus").textContent;clearAnswer();message("chatStatus",status);refreshHistory();}message("connection",session?({unknown:"Vínculo salvo · verificando",connected:"PC conectado",retry:"PC indisponível · fila local"}[connection]):lastTarget?"Sem vínculo · fila do último PC":"Sem vínculo");$("save").disabled=!db||busy||!!recorder||requesting||voiceBusy;$("record").disabled=busy||requesting||voiceBusy;$("attachment").disabled=!!recorder||busy||requesting||voiceBusy;$("discard").disabled=!!recorder||busy||voiceBusy;$("sync").disabled=!db||!session||syncing||chatting||memoryBusy||voiceBusy;$("pair").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy||documentBusy||busy;$("forget").disabled=syncing||pairing||chatting||memoryBusy||voiceBusy||documentBusy||busy;
  const model=session?.chatModel;message("chatPermission",model?"Modelo autorizado no PC: "+model:"Vincule um aparelho com permissão de consulta no Desktop.");
  $("memoryPanel").hidden=!session?.memoryAllowed;$("memoryArchiveOption").hidden=!session?.archiveReadAllowed;$("memoryIncludeArchives").disabled=chatting||memoryBusy||voiceBusy;if(!session?.archiveReadAllowed)$("memoryIncludeArchives").checked=false;$("searchMemory").disabled=!session?.memoryAllowed||chatting||pairing||syncing||memoryBusy||voiceBusy||connection!=="connected";$("memoryQuery").disabled=chatting||memoryBusy||voiceBusy;
  $("clearMemory").hidden=!memoryItems.length;$("clearMemory").disabled=chatting||memoryBusy;
@@ -154,10 +156,10 @@ async function render(){if(!db)return;const rows=await queueList(db);message("pe
 function cancelRetry(){clearTimeout(retryTimer);retryTimer=null;}
 function scheduleRetry(delay){cancelRetry();if(session&&!document.hidden)retryTimer=setTimeout(()=>void sync(),delay);}
 function documentUI(){
- const locked=documentBusy||!session||!documentDb;
+ const locked=documentBusy||!documentDb||pairing;
  if(documentInstance!==session?.instance){documentInstance=session?.instance;if(documentDb)void refreshDocuments();}
- $("saveDocument").disabled=locked||!$("documentFile").files?.length;
- $("sendDocument").disabled=locked||connection!=="connected"||!documentRows.some(r=>r.target===session?.instance);
+ $("saveDocument").disabled=locked||!captureTarget(session,lastTarget)||!$("documentFile").files?.length;
+ $("sendDocument").disabled=locked||!session||connection!=="connected"||!documentRows.some(r=>r.target===session?.instance);
  $("documentFile").disabled=documentBusy;$("documentNote").disabled=documentBusy;
  $("documentCount").textContent=documentRows.length+" documento(s) pendente(s) no telefone";
  for(const b of $("documentRows").querySelectorAll("button"))b.disabled=documentBusy;
@@ -168,7 +170,7 @@ async function refreshDocuments(){
  try{const rows=await listDocuments(documentDb);if(generation!==documentRefresh)return;documentRows=rows;
   $("documentRows").replaceChildren(...rows.map(row=>{
    const li=document.createElement("li"),label=document.createElement("span"),button=document.createElement("button");
-   label.textContent=row.document.name+" · "+(row.target===session?.instance?"PC vinculado":"Outra instalação ou sem vínculo");button.textContent="Remover pendência";button.disabled=documentBusy;
+   label.textContent=row.document.name+" · "+(row.target===session?.instance?"PC vinculado":!session&&row.target===lastTarget?"Último PC · vincule novamente":"Outra instalação");button.textContent="Remover pendência";button.disabled=documentBusy;
    button.addEventListener("click",async()=>{if(documentBusy||!confirm("Remover a cópia pendente deste documento do telefone? Mantenha o original."))return;documentBusy=true;documentUI();try{await removeDocument(documentDb,row.id);await refreshDocuments();}catch(e){message("documentStatus",e.message);}finally{documentBusy=false;documentUI();}});
    li.append(label,button);return li;
   }));documentUI();
@@ -176,22 +178,21 @@ async function refreshDocuments(){
 }
 $("documentFile").addEventListener("change",()=>{message("documentStatus","");documentUI();});
 $("saveDocument").addEventListener("click",async()=>{
- if(documentBusy||!session||!documentDb)return;
+ const target=captureTarget(session,lastTarget);if(documentBusy||pairing||!target||!documentDb)return;
  const file=$("documentFile").files?.[0];if(!file||file.size<1||file.size>5*1024*1024||!/\.(pdf|png|jpe?g|txt|md)$/i.test(file.name)||file.name.length>200){message("documentStatus","Escolha PDF, PNG, JPEG, TXT ou MD de até 5 MiB.");return;}
- if(!confirm("Guardar o documento neste telefone para envio ao computador vinculado?"))return;
- const current=session;documentBusy=true;documentUI();
+ if(!confirm("Guardar o documento neste telefone para envio ao último computador vinculado?"))return;
+ documentBusy=true;state();
  try{
   const document={name:file.name,category:$("category").value,note:$("documentNote").value,base64:await base64(file),confirmed:true};
-  if(session!==current)throw Error("Vínculo mudou; selecione o computador novamente.");
-  await enqueueDocument(documentDb,{id:crypto.randomUUID(),createdAt:new Date().toISOString(),target:current.instance,document});
+  await enqueueDocument(documentDb,{id:crypto.randomUUID(),createdAt:new Date().toISOString(),target,document});
   $("documentFile").value="";$("documentNote").value="";message("documentStatus","Guardado na fila do telefone. Envie quando o PC estiver conectado.");await refreshDocuments();
  }catch(e){message("documentStatus",e.message||"Não foi possível guardar o arquivo.");}
- finally{documentBusy=false;documentUI();}
+ finally{documentBusy=false;state();}
 });
 $("sendDocument").addEventListener("click",async()=>{
  if(documentBusy||!session||!documentDb||connection!=="connected")return;
  if(!confirm("Enviar documentos pendentes somente ao computador vinculado?"))return;
- const current=session;documentBusy=true;documentUI();message("documentStatus","Enviando ao PC…");
+ const current=session;documentBusy=true;state();message("documentStatus","Enviando ao PC…");
  try{
   const rows=await listDocuments(documentDb),result=await deliverDocuments({rows,session:current,send:(data,key)=>post("/document",data,key),remove:id=>removeDocument(documentDb,id),isCurrent:()=>session===current});
   message("documentStatus",result.sent+" confirmado(s) no PC. "+(result.blocked?"Há pendências de outra instalação; não foram enviadas.":""));
@@ -204,11 +205,23 @@ async function sync(){if(!db||!session||syncing||pairing||chatting||memoryBusy||
  try{await verifyConnection(current,(p,k)=>post("/check",p,k));connection="connected";state();const r=await deliverPending({rows:await queueList(db),session:current,send:(p,k)=>post("/capture",p,k),update:r=>updateQueue(db,r)});
  if(current.chatModel&&historyState.syncEnabled){try{const n=await syncHistory({storage:localStorage,session:current,send:(p,k)=>post("/archive-chat",p,k)});refreshHistory();if(n)message("historyStatus",n+" diálogo(s) confirmados no PC. Você pode consultar na Memória central.");}catch(e){if(e.status===401)throw e;refreshHistory();message("historyStatus","Envio incompleto; diálogos mantidos no aparelho: "+e.message);}}
  failures=0;message("syncStatus",r.sent+" enviadas. "+(r.blocked?"Há capturas ligadas a outra instalação; exporte-as para recuperar.":"As pendências restantes ficam no aparelho."));}
- catch(e){message("syncStatus",e.status===401?"Sessão vencida. Gere um novo código no PC; as capturas continuam no aparelho.":"Envio não concluído. Os dados continuam na fila. "+e.message);connection="retry";failures++;if(e.status===401){session=null;speech.stop("");clearMemory();clearVoice();connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}}
+ catch(e){message("syncStatus",e.status===401?"Sessão vencida. Gere um novo link ou código no PC; as capturas continuam no aparelho.":"Envio não concluído. Os dados continuam na fila. "+e.message);connection="retry";failures++;if(e.status===401){session=null;speech.stop("");clearMemory();clearVoice();connection="unknown";try{localStorage.removeItem("pb-mobile-session");}catch{}}}
  finally{syncing=false;state();scheduleRetry(failures?retryDelay(failures):60000);try{await render();}catch(e){message("syncStatus","Fila indisponível: "+e.message);}}
 }
-$("pairForm").addEventListener("submit",async e=>{e.preventDefault();if(syncing||pairing||chatting||memoryBusy||voiceBusy)return;pairing=true;cancelRetry();state();try{const r=await post("/pair",{name:$("name").value,code:$("code").value.trim()});session=r;clearAnswer();clearMemory();clearVoice();clearPcArchives();refreshHistory();connection="unknown";failures=0;try{localStorage.setItem("pb-mobile-session",JSON.stringify(r));}catch{}$("code").value="";message("pairStatus","Aparelho vinculado. A sessão termina quando a ponte for desligada.");state();}catch(e){message("pairStatus",e.message);}finally{pairing=false;state();void sync();}});
-$("forget").addEventListener("click",()=>{if(syncing||pairing||chatting||memoryBusy||voiceBusy)return;session=null;clearAnswer();clearMemory();clearVoice();connection="unknown";cancelRetry();try{localStorage.removeItem("pb-mobile-session");}catch{}message("pairStatus","Vínculo removido do telefone. Revogue também no Desktop. Pendências mantidas.");state();});
+function readPairingLink(){
+ try{
+  const link=consumePairingFragment(window.location,window.history);
+  if(!link)return;
+  if(!link.code){$("code").value="";message("pairStatus","Link de pareamento inválido. Gere outro no PC.");return;}
+  $("code").value=link.code;
+  message("pairStatus","Código preenchido pelo link. Confira o nome e toque em Vincular.");
+  $("pairForm").scrollIntoView({block:"center"});$("name").focus({preventScroll:true});
+ }catch{message("pairStatus","Não foi possível abrir o link com segurança. Use o código manual do PC.");}
+}
+window.addEventListener("hashchange",readPairingLink);
+readPairingLink();
+$("pairForm").addEventListener("submit",async e=>{e.preventDefault();if(syncing||pairing||chatting||memoryBusy||voiceBusy||documentBusy||busy)return;pairing=true;cancelRetry();state();try{const r=await post("/pair",{name:$("name").value,code:$("code").value.trim()});if(!validMobileSession(r))throw Error("Resposta de vínculo inválida");const changed=lastTarget&&lastTarget!==r.instance;session=r;lastTarget=r.instance;try{rememberTarget(localStorage,lastTarget);}catch{}clearAnswer();clearMemory();clearVoice();clearPcArchives();refreshHistory();connection="unknown";failures=0;try{localStorage.setItem("pb-mobile-session",JSON.stringify(r));}catch{}$("code").value="";message("pairStatus",changed?"Outro PC vinculado. Pendências com destino anterior não serão enviadas a ele.":"Aparelho vinculado. A sessão termina quando a ponte for desligada; o destino da fila permanece.");state();}catch(e){message("pairStatus",e.message);}finally{pairing=false;state();void sync();}});
+$("forget").addEventListener("click",()=>{if(syncing||pairing||chatting||memoryBusy||voiceBusy||documentBusy||busy)return;session=null;clearAnswer();clearMemory();clearVoice();connection="unknown";cancelRetry();try{localStorage.removeItem("pb-mobile-session");}catch{}message("pairStatus","Vínculo removido do telefone. Revogue também no Desktop. Pendências e destino do último PC mantidos.");state();});
 function clearMemory(){memoryQuery="";memoryArchiveSearch=false;memoryItems=[];selectedMemory.clear();$("memoryResults").replaceChildren();message("memoryStatus","");}
 function renderMemory(){
  const nodes=memoryItems.map((item,i)=>{
@@ -319,8 +332,8 @@ $("saveAnswer").addEventListener("click",()=>{
  target.value=value;target.focus();message("chatStatus","Texto levado para captura. Toque em Guardar no aparelho para salvar.");
 });
 $("sync").addEventListener("click",()=>void sync());
-$("save").addEventListener("click",async()=>{if(!db||busy||recorder||voiceBusy)return;const text=$("text").value.trim(),category=$("category").value;if(!text&&!audio){message("captureStatus","Escreva ou grave algo.");return;}busy=true;state();
- try{const id=crypto.randomUUID(),payload={captureId:id,category,text,audio:audio?{mime:audio.type,base64:await base64(audio)}:null};await enqueue(db,{id,createdAt:new Date().toISOString(),category,state:"pending",target:session?.instance??null,payload});$("text").value="";setAudio(null);message("captureStatus","Guardado no aparelho. Aguardando confirmação do PC.");await render();void sync();}
+$("save").addEventListener("click",async()=>{if(!db||busy||recorder||voiceBusy)return;const text=$("text").value.trim(),category=$("category").value;if(!text&&!audio){message("captureStatus","Escreva ou grave algo.");return;}const target=captureTarget(session,lastTarget);busy=true;state();
+ try{const id=crypto.randomUUID(),payload={captureId:id,category,text,audio:audio?{mime:audio.type,base64:await base64(audio)}:null};await enqueue(db,{id,createdAt:new Date().toISOString(),category,state:"pending",target,payload});$("text").value="";setAudio(null);message("captureStatus","Guardado no aparelho. Aguardando confirmação do PC.");await render();void sync();}
  catch(e){message("captureStatus","Não foi possível guardar; a captura continua nesta tela. "+e.message);}finally{busy=false;state();}
 });
 $("attachment").addEventListener("change",()=>{const f=$("attachment").files[0];if(f){const t=f.type.split(";")[0];if(f.size>max||!types.includes(t))message("captureStatus","Formato incompatível ou maior que 5 MiB.");else setAudio(new Blob([f],{type:t}));}$("attachment").value="";});

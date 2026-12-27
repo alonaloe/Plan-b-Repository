@@ -39,12 +39,12 @@ test("Ponte móvel: loopback isolado, pareamento único, token revogável, captu
  let state=await desktop("start",{origin:""});assert.ok(state.localUrl.startsWith("http://127.0.0.1:"));let url=state.localUrl;
  const mobile=async(path,b,status=200,token,origin=url)=>{const r=await fetch(url+path,{method:"POST",headers:{origin,"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(b)});assert.equal(r.status,status,await r.clone().text());return r.json();};
  const response=await fetch(url+"/");assert.equal(response.status,200);assert.match(await response.text(),/Captura rápida/);
- for(const p of ["/app.js","/queue.js","/speech.js","/history.js","/sw.js","/style.css","/manifest.webmanifest"])assert.equal((await fetch(url+p)).status,200);
+ for(const p of ["/app.js","/pairing.js","/queue.js","/speech.js","/history.js","/sw.js","/style.css","/manifest.webmanifest"])assert.equal((await fetch(url+p)).status,200);
  for(const p of ["/api/cards","/api/autocontrol/status","/api/mobile-bridge/status","/api/export","/api/quick-capture","/capture","/../desktop/server.mjs"])assert.equal((await fetch(url+p)).status,404);
  const wave=Buffer.alloc(76);wave.write("RIFF");wave.writeUInt32LE(68,4);wave.write("WAVE",8);wave.write("fmt ",12);wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);wave.writeUInt32LE(8000,24);wave.writeUInt32LE(16000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);wave.write("data",36);wave.writeUInt32LE(32,40);
  const capture={captureId:randomUUID(),category:"Ideia",text:"Captura fictícia",audio:{mime:"audio/wav",base64:wave.toString("base64")}};
  await mobile("/capture",capture,401);
- let pair=await desktop("pair",{});await mobile("/pair",{code:pair.code,name:"Teste"},403,undefined,"https://evil.invalid");
+ let pair=await desktop("pair",{});assert.equal(pair.pairingUrl,url+"/#pair="+pair.code);assert.equal((await fetch(url+"/?pair="+pair.code)).status,404);assert.equal((await fetch(pair.pairingUrl)).status,200);assert.equal((await desktop("status")).devices.length,0);assert.equal("pairingUrl" in await desktop("status"),false);await mobile("/pair",{code:pair.code,name:"Teste"},403,undefined,"https://evil.invalid");
  let linked=await mobile("/pair",{code:pair.code,name:"Telefone teste"},201);assert.equal(typeof linked.token,"string");assert.equal(linked.instance,run.instance);
  await mobile("/pair",{code:pair.code,name:"Outro"},401);
  await mobile("/check",{},401);
@@ -63,7 +63,7 @@ test("Ponte móvel: loopback isolado, pareamento único, token revogável, captu
  await run.close();run=await startDesktop({distDir,dataDir,port:0,mobilePort:0});assert.equal((await desktop("status")).enabled,false);
  const mode=await fetch(run.url+"/api/desktop-mode",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({mode:"online",confirmed:true})});assert.ok(mode.ok);
  state=await desktop("start",{origin:"https://pc.my-tailnet.ts.net"});url=state.localUrl;assert.equal(state.phoneUrl,"https://pc.my-tailnet.ts.net");assert.equal(state.networkMode,"online");
- pair=await desktop("pair",{});linked=await mobile("/pair",{code:pair.code,name:"Repareado"},201,undefined,"https://pc.my-tailnet.ts.net");assert.equal(linked.instance,run.instance);
+ pair=await desktop("pair",{});assert.equal(pair.pairingUrl,"https://pc.my-tailnet.ts.net/#pair="+pair.code);linked=await mobile("/pair",{code:pair.code,name:"Repareado"},201,undefined,"https://pc.my-tailnet.ts.net");assert.equal(linked.instance,run.instance);
  await fetch(run.url+"/api/desktop-mode",{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({mode:"offline",confirmed:true})});assert.equal((await desktop("status")).enabled,false);
  }finally{if(run)await run.close();await rm(root,{recursive:true,force:true});}
 });

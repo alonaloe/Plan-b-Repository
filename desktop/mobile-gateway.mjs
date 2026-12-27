@@ -1,7 +1,9 @@
 // Dedicated capture bridge with optional isolated local consultation. Never proxy Desktop APIs or user records.
 import {createServer} from "node:http";
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from "node:crypto";
-import {readFileSync} from "node:fs";
+import {readFileSync,existsSync} from "node:fs";
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
 import {join} from "node:path";
 import {saveCapture,normalizeCapture,saveDocumentCapture} from "./quick-capture.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -18,6 +20,48 @@ export function validateMobileOrigin(raw){
  if(u.protocol!=="https:"||!u.hostname.endsWith(".ts.net")||u.port||u.username||u.password||u.pathname!=="/"||u.search||u.hash)fail(400,"Use somente a origem HTTPS privada .ts.net, sem caminho");
  return u.origin;
 }
+// Read-only inspection of the local Tailscale daemon. Unknown configurations fail closed.
+const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const empty=v=>v==null||(object(v)&&Object.keys(v).length===0);
+const result=(state,extra={})=>({state,...extra});
+export function classifyPrivateBridge(status,serve,port=4190){
+ if(!Number.isSafeInteger(port)||port<1024||port>65535||port===4187)return result("invalid-port");
+ if(!object(status)||status.BackendState!=="Running"||!object(status.Self)||status.Self.Online===false)return result("not-connected");
+ const host=typeof status.Self.DNSName==="string"?status.Self.DNSName.replace(/\.$/,"").toLowerCase():"";
+ if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/.test(host)||host.length>240)return result("not-connected");
+ const origin="https://"+host,target="http://127.0.0.1:"+port,key=host+":443";
+ if(serve!==null&&!object(serve))return result("unverified");
+ const c=serve??{};
+ if(!empty(c.AllowFunnel)&&(!object(c.AllowFunnel)||Object.values(c.AllowFunnel).some(v=>v!==false)))return result("public-funnel");
+ if(Object.keys(c).some(k=>!["TCP","Web","AllowFunnel","Foreground","Services"].includes(k))||!empty(c.Foreground)||!empty(c.Services))return result("unverified");
+ if((c.TCP!=null&&!object(c.TCP))||(c.Web!=null&&!object(c.Web)))return result("unverified");
+ // Only suggest configuration when there is no existing Serve mapping to disturb.
+ if(empty(c.TCP)&&empty(c.Web))return result("not-configured",{origin,command:"tailscale serve --bg --https=443 "+target});
+ const tcp=c.TCP?.["443"],web=c.Web?.[key],handler=web?.Handlers?.["/"];
+ if(!object(tcp)||tcp.HTTPS!==true||Object.keys(tcp).some(k=>k!=="HTTPS")||
+    !object(web)||Object.keys(web).some(k=>k!=="Handlers")||!object(web.Handlers)||
+    Object.keys(web.Handlers).length!==1||!object(handler)||handler.Proxy!==target||
+    Object.keys(handler).some(k=>k!=="Proxy")||Object.keys(c.TCP).length!==1||Object.keys(c.Web).length!==1)return result("conflict");
+ return result("ready",{origin});
+}
+const runFile=promisify(execFile);
+async function runTailscale(args){
+ const roots=process.platform==="win32"?[process.env.ProgramFiles,process.env["ProgramFiles(x86)"],"C:\\Program Files"].filter(Boolean).map(p=>join(p,"Tailscale","tailscale.exe")):["/usr/bin/tailscale","/usr/local/bin/tailscale"];
+ const exe=roots.find(p=>existsSync(p));
+ if(!exe)throw Object.assign(Error("Tailscale ausente"),{code:"ENOENT"});
+ const {stdout}=await runFile(exe,args,{encoding:"utf8",windowsHide:true,timeout:5000,maxBuffer:1024*1024});
+ return stdout;
+}
+export function createTailscaleProbe({run=runTailscale}={}){
+ return async port=>{
+  try{
+   const status=JSON.parse(await run(["status","--json"]));
+   if(status?.BackendState!=="Running")return result("not-connected");
+   const serve=JSON.parse(await run(["serve","status","--json"]));
+   return classifyPrivateBridge(status,serve,port);
+  }catch(e){return result(e?.code==="ENOENT"?"not-installed":"unverified");}
+ };
+}
 async function body(req,max){
  if(!String(req.headers["content-type"]).toLowerCase().startsWith("application/json"))fail(415,"JSON obrigatório");
  const declared=Number(req.headers["content-length"]);if(Number.isFinite(declared)&&declared>max)fail(413,"Pedido muito grande");
@@ -25,9 +69,10 @@ async function body(req,max){
  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
 }
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
-export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts}){
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),verifyIntervalMs=10000}){
+ let verification=null,verifyTimer=null,verifyFailure=null,verifyEpoch=0;
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
- const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed}))});
+ const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,verification:verification?"verified":externalOrigin?"manual":null,verifyFailure,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed}))});
  function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false,archiveReadAllowed=false,alertsAllowed=false){
   if(typeof alertsAllowed!=="boolean"||alertsAllowed&&!alerts)fail(400,"Permissão de alertas inválida");
   if(typeof archiveReadAllowed!=="boolean")fail(400,"Permissão de arquivo inválida");
@@ -182,19 +227,45 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    }finally{inflight--;}
   }catch(e){if(res.destroyed)return;if(!res.headersSent)json(res,{error:e.status?e.message:"Ponte indisponível"},e.status??500);else res.end();}
  }
+ async function diagnostics(){try{return await privateProbe(port);}catch{return result("unverified");}}
+ async function startVerified(){
+  if(server||starting)fail(409,"Ponte já iniciada");
+  const epoch=++verifyEpoch;
+  const checked=await diagnostics();
+  if(epoch!==verifyEpoch)fail(409,"Ativação cancelada");
+  if(checked.state!=="ready")fail(409,"Rota privada não verificada; consulte o diagnóstico");
+  const opened=await start(checked.origin);
+  if(epoch!==verifyEpoch||!opened.enabled||!server)fail(409,"Ativação cancelada");
+  const marker={origin:checked.origin};
+  verification=marker;verifyFailure=null;
+  let checking=false;
+  verifyTimer=setInterval(async()=>{
+   if(checking||verification!==marker)return;
+   checking=true;
+   try{
+    const check=await diagnostics();
+    if(verification===marker&&(check.state!=="ready"||check.origin!==marker.origin)){
+     verifyFailure=check.state==="ready"?"changed":check.state;
+     await stop();
+    }
+   }finally{checking=false;}
+  },verifyIntervalMs);verifyTimer.unref();
+  return status();
+ }
  async function start(rawOrigin){
   if(server||starting)fail(409,"Ponte já iniciada");
-  externalOrigin=validateMobileOrigin(rawOrigin);
+  externalOrigin=validateMobileOrigin(rawOrigin);verifyFailure=null;
   server=createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:8192},handle);
   starting=new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);});
   try{await starting;localOrigin="http://127.0.0.1:"+server.address().port;return status();}
   catch{server=null;externalOrigin=null;fail(503,"Porta da ponte indisponível");}finally{starting=null;}
  }
  async function stop(){
+  verifyEpoch++;verification=null;clearInterval(verifyTimer);verifyTimer=null;
   if(starting)try{await starting;}catch{}
   const current=server;server=null;localOrigin=null;externalOrigin=null;pair=null;for(const d of devices.values())d.chatController?.abort();devices.clear();failures=[];
   if(current){await new Promise(resolve=>{current.close(resolve);current.closeAllConnections();});}
   return status();
  }
- return {start,stop,status,issue,revoke};
+ return {start,startVerified,diagnostics,stop,status,issue,revoke};
 }

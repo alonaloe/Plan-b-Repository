@@ -12,7 +12,7 @@ const token=()=>randomBytes(32).toString("base64url");
 const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const equalHash=(a,b)=>same(hash(a),b);
 const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",webmanifest:"application/manifest+json",png:"image/png"};
-const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/connection-test.js":["mobile/connection-test.js","js"],"/queue.js":["mobile/queue.js","js"],"/document-queue.js":["mobile/document-queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
+const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/connection-test.js":["mobile/connection-test.js","js"],"/pairing.js":["mobile/pairing.js","js"],"/queue.js":["mobile/queue.js","js"],"/document-queue.js":["mobile/document-queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
 export function validateMobileOrigin(raw){
  if(raw==="")return null;
  if(typeof raw!=="string"||raw.length>250)fail(400,"Informe a URL HTTPS privada do Tailscale");
@@ -100,7 +100,9 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   if(!localOrigin)fail(409,"Inicie a ponte primeiro");
   if(devices.size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
   const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed};failures=[];
-  return {code,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed};
+  // Fragment is not transmitted in HTTP requests, and the code stays single-use.
+  const pairingUrl=new URL(externalOrigin??localOrigin);pairingUrl.hash="pair="+code;
+  return {code,pairingUrl:pairingUrl.href,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed};
  }
  function revoke(id){const d=devices.get(id);if(!d)fail(404,"Dispositivo não encontrado");devices.delete(id);d.chatController?.abort();return status();}
  function auth(req){

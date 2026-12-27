@@ -1,11 +1,12 @@
-import {cpSync, mkdirSync, writeFileSync, rmSync, existsSync} from "node:fs";
+import {cpSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {resolve, join, dirname} from "node:path";
 import {makeManifest,verifyPackage} from "../desktop/maintenance.mjs";
 const root=resolve("desktop-release/Plan-B");
 rmSync(root,{recursive:true,force:true});
 mkdirSync(join(root,"desktop"),{recursive:true});
 cpSync("dist",join(root,"dist"),{recursive:true});
-for(const f of ["server.mjs","diagnostic.mjs","lock.mjs","maintenance.mjs","launcher.mjs","supervisor.mjs","autocontrol.mjs","autocontrol-cli.mjs","google-calendar.mjs","mamon-bridge.mjs","autopilot.mjs","host-health.mjs","quick-capture.mjs","mobile-gateway.mjs","local-voice.mjs","voice-jobs.mjs","capture-organizer.mjs","personal-recall.mjs","memory-links.mjs","document-text.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
+for(const f of ["server.mjs","diagnostic.mjs","lock.mjs","maintenance.mjs","launcher.mjs","native-session.mjs","supervisor.mjs","autocontrol.mjs","autocontrol-cli.mjs","google-calendar.mjs","mamon-bridge.mjs","autopilot.mjs","host-health.mjs","quick-capture.mjs","mobile-gateway.mjs","local-voice.mjs","voice-jobs.mjs","capture-organizer.mjs","personal-recall.mjs","memory-links.mjs","document-text.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
 cpSync("desktop/LEIA-ME.txt",join(root,"LEIA-ME.txt"));
 // Windows CI uses the official setup-node distribution. Distribute the
 // unmodified executable with its license; Linux builds retain Node fallback.
@@ -15,6 +16,16 @@ if(process.platform==="win32"){
  if(!existsSync(license))throw Error("Licença Node.js não encontrada na distribuição usada; pacote não pode ser distribuído");
  cpSync(process.execPath,join(runtime,"node.exe"));
  cpSync(license,join(runtime,"LICENSE.txt"));
+ const native=resolve("native-publish");
+ if(!existsSync(join(native,"Plan-B.exe")))throw Error("Compile a janela nativa antes de empacotar Windows");
+ for(const entry of ["Plan-B.exe","WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll"]){
+  if(existsSync(join(native,entry)))cpSync(join(native,entry),join(root,entry));
+ }
+ if(existsSync(join(native,"notices")))cpSync(join(native,"notices"),join(root,"Licencas-Nativas"),{recursive:true});
+ const boot=["Plan-B.exe","runtime/node.exe","desktop/launcher.mjs","desktop/native-session.mjs","desktop/maintenance.mjs","desktop/supervisor.mjs","desktop/document-text.mjs",...["WebView2Loader.dll","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll"].filter(x=>existsSync(join(root,x)))];
+ const files=Object.fromEntries(boot.map(x=>[x,createHash("sha256").update(readFileSync(join(root,x))).digest("hex")]));
+ writeFileSync(join(root,"native-package.json"),JSON.stringify({format:1,files},null,2));
+
 }
 const cmd=(file,body)=>writeFileSync(join(root,file),body.replace(/\n/g,"\r\n"));
 const pre='@echo off\nsetlocal\ncd /d "%~dp0"\nset "NODE=runtime\\node.exe"\nif not exist "%NODE%" set "NODE=node"\nif "%NODE%"=="node" (\n where node >nul 2>&1\n if errorlevel 1 (\n echo Node.js 24 LTS necessario quando o runtime nao esta incluido.\n pause\n exit /b 1\n )\n)\n"%NODE%" -e "process.exit(Math.sign(Math.max(0,24-parseInt(process.versions.node))))"\nif errorlevel 1 (\n echo Runtime Node.js 24 ou superior necessario.\n pause\n exit /b 1\n)\n';

@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { stdin, stdout } from "node:process";
+import {nativeSession} from "./native-session.mjs";
 import {supervise,startupShortcut} from "./supervisor.mjs";
 import { activeVersion, createBackup, verifyBackup, restoreBackup, createEncryptedBackup, verifyEncryptedBackup, restoreEncryptedBackup, installUpdate, rollbackVersion } from "./maintenance.mjs";
 
@@ -19,7 +20,13 @@ function child(file,args=[]){
 function start(open=true){
   const v=activeVersion(root);
   console.log(open?"Abrindo Plan-B":"Servidor local Plan-B (mantenha este console aberto; Ctrl+C encerra)",v.manifest.version,v.manifest.id.slice(0,12));
-  child(join(v.dir,"desktop","server.mjs"),open?["--open"]:[]);
+  if(open&&process.platform==="win32"){
+    const exe=join(root,"Plan-B.exe");
+    if(!existsSync(exe))throw Error("Janela nativa ausente. Extraia o pacote Windows completo.");
+    const app=spawnSync(exe,[],{stdio:"ignore",windowsHide:true});if(app.error)throw app.error;if(app.status!==0)throw Error("Janela nativa terminou com código "+app.status);
+    return;
+  }
+  child(join(v.dir,"desktop","server.mjs"),[]);
 }
 function autoControl(){const v=activeVersion(root),file=join(v.dir,"desktop","autocontrol-cli.mjs");if(!existsSync(file))throw Error("AutoControl não disponível nesta versão");child(file);}
 async function supervised(){
@@ -114,7 +121,8 @@ async function menu(){
 }
 try{
  const command=process.argv[2]??"menu";
- if(command==="start")start();
+ if(command==="native-serve"||command==="native-smoke")await nativeSession(root,{smoke:command==="native-smoke"});
+ else if(command==="start")start();
  else if(command==="serve")start(false);
  else if(command==="supervise")await supervised();
  else if(command==="startup-status")startup("status");

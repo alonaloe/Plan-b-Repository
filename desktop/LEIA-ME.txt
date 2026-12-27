@@ -1,4 +1,7 @@
-PLAN-B DESKTOP 2.1 — ALPHA 89 (PILOT-RECURRING-001)
+PLAN-B DESKTOP 2.1 — ALPHA 125 (JANELA NATIVA WINDOWS)
+
+JANELA NATIVA
+Extraia em pasta nova. Com as duas versões fechadas, faça backup e copie a pasta Dados anterior para a pasta nova. Abra Plan-B.exe (Windows x64). O servidor inicia e encerra com a janela. Runtime Microsoft Edge WebView2 oficial necessário; Node e .NET inclusos. Não abra servidor separado ao mesmo tempo. Launcher.cmd continua disponível para manutenção. Links HTTPS externos só abrem no navegador padrão após confirmação. Executável experimental sem assinatura.
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).

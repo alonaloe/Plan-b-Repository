@@ -110,6 +110,13 @@ jobs:
           $env:PLANB_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP "planb-playwright"
           node scripts/test-local-preparation.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verificar recuperação do chat local no Chromium real
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $env:PLANB_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP "planb-playwright"
+          node scripts/test-assistant-preparation.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verificar chat em janela pequena no navegador
         timeout-minutes: 2
         continue-on-error: true

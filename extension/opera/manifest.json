@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Plan-B — Capturar para o Hub",
+  "version": "0.1.0",
+  "description": "Revise um trecho ou link e encaminhe para o Plan-B local.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": {"default_title": "Capturar para o Plan-B", "default_popup": "popup.html"},
+  "background": {"service_worker": "worker.js", "type": "module"}
+}

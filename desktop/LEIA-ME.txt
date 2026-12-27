@@ -1,4 +1,4 @@
-PLAN-B DESKTOP 2.1 — ALPHA 127 (CAPTURA WEB NO HUB)
+PLAN-B DESKTOP 2.1 — ALPHA 128 (EXTENSAO OPERA)
 
 JANELA NATIVA
 Extraia em pasta nova. Com as duas versões fechadas, faça backup e copie a pasta Dados anterior para a pasta nova. Abra Plan-B.exe (Windows x64). O servidor inicia e encerra com a janela. Runtime Microsoft Edge WebView2 oficial necessário; Node e .NET inclusos. Não abra servidor separado ao mesmo tempo. Launcher.cmd continua disponível para manutenção. Links HTTPS externos só abrem no navegador padrão após confirmação. Executável experimental sem assinatura.
@@ -6,6 +6,8 @@ Extraia em pasta nova. Com as duas versões fechadas, faça backup e copie a pas
 NAVEGAÇÃO: menu Navegação abre área online independente dentro da janela. Escolha Sites ou digite HTTPS público. Plan-B retorna ao Núcleo e encerra a visualização web. Copiar link exige confirmação e não grava nada sozinho; cole em Captura rápida para revisar. Perfil em Dados/Navegacao-Web, não compartilhe. Navegação online não muda modo da IA. ChatGPT e outros atalhos não garantem login compatível; não usa sessão Opera.
 
 ENVIAR AO HUB: na navegação, selecione texto ou apenas abra a página e clique Enviar ao Hub. Revise a prévia, incluindo o link (sem query/fragmento; o caminho pode conter dados privados). Confirme Salvar no Hub. O recibo indica cartão novo ou já existente. Volte ao Plan-B > Captura rápida > Atualizar hub. Não envia automaticamente à IA ou a serviços externos. Se bloqueado, desbloqueie a sessão local.
+
+EXTENSÃO OPERA EXPERIMENTAL: inicie Plan-B.exe. No Opera, opera:extensions > modo de desenvolvedor > carregar descompactada > selecione a pasta dist\opera-extension dentro da instalação. Clique no ícone, ler seleção da página, revise e abra revisão local. Salvar no Hub exige confirmação local. Se login bloqueado, abra Plan-B no mesmo Opera e desbloqueie. Não existe sincronização de sessões ou captura automática. Após trocar de pasta/versão, recarregue a extensão a partir da nova pasta.
 
 PRIMEIRA ABERTURA
 1. Extraia o ZIP inteiro em uma pasta gravável (ex.: Documentos\Sistema Plan-B).

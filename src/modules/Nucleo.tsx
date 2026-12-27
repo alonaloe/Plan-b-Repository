@@ -20,9 +20,11 @@ type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; 
 
 type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 type LocalModel = {name:string;size:number};
-type LocalEngineStatus={installed:boolean;managed:boolean;starting:boolean;result:string;autoStart:boolean};
+type LocalEngineStatus={installed:boolean;managed:boolean;starting:boolean;result:string;autoStart:boolean;recovery?:{enabled:boolean;state:string;attempts:number;limit:number;nextAt:string|null}};
+type EngineResources={at:string;cpuPercent:number|null;memoryFreeMiB:number;memoryTotalMiB:number;memoryUsedPercent:number|null;serverRssMiB:number;diskFreeMiB:number|null;pressure:string[]};
+const RECOVERY_LABELS:Record<string,string>={waiting:"Nova tentativa programada",busy:"Aguardando fim da operação local",recovering:"Recuperando motor local",recovered:"Motor recuperado",blocked:"Recuperação suspensa por falta de recursos; tente manualmente",limit:"Limite de recuperação desta sessão atingido",failed:"Recuperação não concluída; revise o motor",external:"Serviço externo encontrado; não gerenciado",cancelled:"Recuperação cancelada"};
 const LOCAL_ENGINE_LABEL:Record<string,string>={checking:"Verificando motor local",starting:"Iniciando Ollama",running:"Motor iniciado pelo Plan-B",external:"Ollama já estava aberto",exited:"O motor encerrou; você pode tentar novamente",unresponsive:"Motor não respondeu; confira Ollama",failed:"Não foi possível iniciar o motor","not-installed":"Instalação padrão do Ollama não encontrada","port-in-use":"Porta local ocupada; confira o Ollama"};
-type AssistantStatus = {engine?:LocalEngineStatus;mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
+type AssistantStatus = {engine?:LocalEngineStatus;resources?:EngineResources;mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
 type CloudStatus={configured:boolean;models:string[];verifiedAt:string|null;mode:"offline"|"online";busy:boolean};
 type AssistantAnswer={model:string;text:string;truncated:boolean;usage?:{inputTokens:number|null;outputTokens:number|null};historyMessages?:number};
 const CLAUDE_LABEL:Record<string,string>={"claude-haiku-5-5":"Haiku 5.5 · rápido","claude-sonnet-5-5":"Sonnet 5.5 · equilibrado","claude-opus-5-5":"Opus 5.5 · avançado"};
@@ -320,7 +322,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const [checkingAssistant,setCheckingAssistant]=useState(false);
   const [engineBusy,setEngineBusy]=useState(false),[engineError,setEngineError]=useState("");
   const assistantCheckLock=useRef(false),engineActionLock=useRef(false);
-  async function engineAction(action:"engine-start"|"engine-auto",enabled?:boolean){
+  async function engineAction(action:"engine-start"|"engine-auto"|"engine-recovery",enabled?:boolean){
     if(engineActionLock.current)return;
     engineActionLock.current=true;setEngineBusy(true);setEngineError("");
     try{
@@ -387,7 +389,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     finally{assistantCheckLock.current=false;setCheckingAssistant(false);}
   }
   useEffect(()=>{if(!isDesktop)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);return()=>window.removeEventListener("pb:desktop-mode",changed);},[]);
-  useEffect(()=>{if(!isDesktop||state==="thinking")return;const timer=window.setInterval(()=>void refreshAssistant(),assistantStatus?.engine?.starting?2500:assistantStatus?.state==="ready"?30000:10000);return()=>window.clearInterval(timer);},[assistantStatus?.state,assistantStatus?.engine?.starting,state]);
+  useEffect(()=>{if(!isDesktop||state==="thinking")return;const timer=window.setInterval(()=>void refreshAssistant(),assistantStatus?.engine?.starting||assistantStatus?.engine?.recovery?.state==="waiting"||assistantStatus?.engine?.recovery?.state==="recovering"||assistantStatus?.engine?.recovery?.state==="busy"?2500:assistantStatus?.state==="ready"?30000:10000);return()=>window.clearInterval(timer);},[assistantStatus?.state,assistantStatus?.engine?.starting,assistantStatus?.engine?.recovery?.state,state]);
   useEffect(()=>{if(isDesktop)localStorage.setItem("pb.assistantModel",assistantModel);},[assistantModel]);
 
 
@@ -604,8 +606,21 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         {assistantStatus?.engine&&<div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
           {assistantStatus.state!=="ready"&&<button className="chip" type="button" disabled={engineBusy||assistantStatus.engine.starting||state==="thinking"||!assistantStatus.engine.installed} onClick={()=>void engineAction("engine-start")}>{assistantStatus.engine.starting?"Iniciando IA…":"Iniciar IA local"}</button>}
           <label className="small"><input type="checkbox" checked={assistantStatus.engine.autoStart} disabled={engineBusy||state==="thinking"} onChange={e=>void engineAction("engine-auto",e.target.checked)}/> Iniciar Ollama junto com Plan-B</label>
+          {assistantStatus.engine.recovery&&<label className="small"><input type="checkbox" checked={assistantStatus.engine.recovery.enabled} disabled={engineBusy||state==="thinking"} onChange={e=>void engineAction("engine-recovery",e.target.checked)}/> Recuperar Ollama após queda</label>}
           <span className="small muted">{assistantStatus.engine.managed?"Motor gerenciado pelo Plan-B · endereço local":assistantStatus.state==="unavailable"&&assistantStatus.engine.result==="external"?"Motor externo não respondeu":LOCAL_ENGINE_LABEL[assistantStatus.engine.result]??(assistantStatus.state==="ready"?"Motor local disponível; configuração externa não verificada":"")}</span>
         </div>}
+        {assistantStatus?.engine?.recovery&&(assistantStatus.engine.recovery.enabled||RECOVERY_LABELS[assistantStatus.engine.recovery.state])&&<span className="small muted" role="status">{RECOVERY_LABELS[assistantStatus.engine.recovery.state]??"Recuperação de processo gerenciado habilitada"} · {assistantStatus.engine.recovery.attempts}/{assistantStatus.engine.recovery.limit} tentativas nesta sessão. Não reenvia perguntas.</span>}
+        {assistantStatus?.resources&&<details>
+          <summary className="small" style={{cursor:"pointer"}}>Recursos do computador · RAM livre {(assistantStatus.resources.memoryFreeMiB/1024).toFixed(1)} GiB · CPU {assistantStatus.resources.cpuPercent==null?"aguardando amostra":assistantStatus.resources.cpuPercent+"%"}</summary>
+          <div style={{display:"grid",gap:6,marginTop:8}}>
+            <label className="small">RAM do sistema: {assistantStatus.resources.memoryUsedPercent??"—"}% usada de {(assistantStatus.resources.memoryTotalMiB/1024).toFixed(1)} GiB</label>
+            {assistantStatus.resources.memoryUsedPercent!=null&&<progress value={assistantStatus.resources.memoryUsedPercent} max={100} style={{width:"100%"}}/>}
+            <label className="small">CPU do sistema: {assistantStatus.resources.cpuPercent??"—"}%</label>
+            {assistantStatus.resources.cpuPercent!=null&&<progress value={assistantStatus.resources.cpuPercent} max={100} style={{width:"100%"}}/>}
+            <span className="small muted">Servidor Plan-B: {assistantStatus.resources.serverRssMiB} MiB de RAM (não inclui Ollama). Disco livre da pasta de dados: {assistantStatus.resources.diskFreeMiB==null?"indisponível":(assistantStatus.resources.diskFreeMiB/1024).toFixed(1)+" GiB"}. Amostra: {new Date(assistantStatus.resources.at).toLocaleTimeString("pt-BR")}.</span>
+            {!!assistantStatus.resources.pressure.length&&<span className="small" role="status">Pressão detectada: {assistantStatus.resources.pressure.map(p=>(({memory:"RAM",disk:"disco",cpu:"CPU"} as Record<string,string>)[p]??p)).join(", ")}. A recuperação automática fica suspensa se houver pressão no momento da tentativa.</span>}
+          </div>
+        </details>}
         {engineError&&<span className="small" role="alert">{engineError}</span>}
         {assistantStatus?.state!=="ready"&&<span className="small muted">Se ainda não houver instalação ou modelo, execute Preparar-IA-Offline.cmd uma vez com internet. Iniciar IA local não baixa modelos nem configura a nuvem. A busca por disponibilidade é retomada automaticamente.</span>}
         <div className="seg" aria-label="Inteligência do chat">

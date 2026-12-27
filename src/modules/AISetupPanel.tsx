@@ -60,10 +60,12 @@ export default function AISetupPanel(){
 }
 
 type Starter={name:string;label:string;estimatedBytes:number;recommendedFreeGiB:number};
-type Job={id:string;model:string;state:string;phase:string;layer:string|null;completedBytes:number|null;totalBytes:number|null;error:string|null};
-type Preparation={models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean};
+type Storage={state:"unknown"|"measured";freeMiB:number|null;reason:string|null};
+type Job={id:string;model:string;state:string;phase:string;layer:string|null;completedBytes:number|null;totalBytes:number|null;error:string|null;storage:Storage|null};
+type Preparation={models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
+ const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
  const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),ready=useRef(onReady);
  ready.current=onReady;
  const path="/api/ai-setup/model-download";
@@ -88,6 +90,17 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   }
  },[data]);
  const selected=data?.models.find(m=>m.name===chosen),job=data?.job;
+ const engine=data?.engine;
+ const engineLabels:Record<string,string>={idle:"Motor não verificado nesta sessão",external:"Ollama externo responde",running:"Ollama iniciado pelo Plan-B",checking:"Verificando motor…",starting:"Iniciando motor…","not-installed":"Instalação do Ollama não encontrada","port-in-use":"Porta do motor ocupada",unresponsive:"Motor sem resposta",exited:"Motor encerrado",failed:"Não foi possível preparar o motor"};
+ useEffect(()=>{setStorage(null);setAllowUnknownStorage(false);},[engine?.result,engine?.managed,chosen]);
+ const storageMessage=(s:Storage)=>s.state==="measured"&&s.freeMiB!==null?`${(s.freeMiB/1024).toFixed(2)} GiB livres — medição no destino esperado do motor gerenciado.`:s.reason==="external"?"O Ollama externo não informa a unidade de modelos ao Plan-B.":s.reason==="redirected"?"Destino redirecionado; não foi possível confirmar a unidade.":"Não foi possível confirmar a unidade de modelos.";
+ async function verifyStorage(){
+  await perform(async()=>{setStorage(await api.get<Storage>("/api/ai-setup/model-storage"));return api.get<Preparation>(path);});
+ }
+ async function prepareEngine(){
+  if(!window.confirm("Preparar somente o serviço Ollama já instalado? Isso não solicita modelos nem executa instaladores."))return;
+  await perform(async()=>{setStorage(null);await api.post("/api/nucleo-assistant/engine-start",{confirmed:true});return api.get<Preparation>(path);});
+ }
  async function perform(fn:()=>Promise<Preparation>){
   if(action.current)return;
   action.current=true;revision.current++;setPending(true);setError("");
@@ -100,8 +113,9 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  }
  async function start(){
   if(!selected||data?.mode!=="online"||data.busy||data.active)return;
-  if(!window.confirm("Solicitar ao Ollama o modelo "+selected.name+" (aprox. "+(selected.estimatedBytes/1e9).toFixed(2)+" GB)? Recomenda-se "+selected.recommendedFreeGiB+" GiB livres na unidade onde o Ollama armazena os modelos. Se a tag já existir, não será atualizada. O Ollama poderá acessar a internet."))return;
-  await perform(()=>api.post<Preparation>(path,{action:"start",model:selected.name,confirmed:true}));
+  if(!window.confirm("Solicitar ao Ollama o modelo "+selected.name+" (aprox. "+(selected.estimatedBytes/1e9).toFixed(2)+" GB)? Recomenda-se "+selected.recommendedFreeGiB+" GiB livres na unidade onde o Ollama armazena os modelos. Se a tag já existir, não será atualizada. O Ollama poderá acessar a internet."+(allowUnknownStorage?" Você autorizou continuar se a unidade não puder ser medida.":" A transferência será bloqueada se a unidade não puder ser medida.")))return;
+  await perform(()=>api.post<Preparation>(path,{action:"start",model:selected.name,confirmed:true,allowUnknownStorage}));
+  setAllowUnknownStorage(false);
  }
  async function cancel(){
   if(!job||!data?.active||!window.confirm("Interromper a solicitação de preparação? O Ollama poderá manter arquivos parciais ou compartilhados."))return;
@@ -112,19 +126,30 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   <strong>Preparar primeiro modelo local</strong>
   <span className="small muted">Use o Ollama oficial já instalado. O download é feito pelo serviço local somente após confirmação. Não instala o Ollama, não apaga modelos e não executa inferência de teste.</span>
   {error&&<span role="alert">{error}</span>}
-  {data?<><div className="small">Modo Desktop: {data.mode==="online"?"Online":"Offline"}</div>
+  {data?<><div className="small" role="status">{engineLabels[engine?.result??""]??"Verifique o motor local"}</div>
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+    <button className="btn" disabled={pending||data.busy||data.active||engine?.starting} onClick={()=>void prepareEngine()}>Preparar motor local</button>
+    <button className="btn" disabled={pending||data.active||engine?.starting} onClick={()=>void verifyStorage()}>Verificar espaço dos modelos</button>
+   </div>
+   {engine&&!engine.installed&&engine.result!=="external"&&<a href="https://ollama.com/download/windows" target="_blank" rel="noreferrer">Obter instalador oficial do Ollama</a>}
+   {storage&&<span className="small" role="status">{storageMessage(storage)} O espaço será verificado novamente antes de uma transferência.</span>}
+   <div className="small">Modo Desktop: {data.mode==="online"?"Online":"Offline"}</div>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
     <button className="btn" disabled={pending||data.mode==="online"} onClick={()=>void mode("online")}>Permitir rede para preparar</button>
     <button className="btn" disabled={pending||data.mode==="offline"} onClick={()=>void mode("offline")}>Voltar ao modo offline</button>
    </div>
    <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
-   {selected&&<span className="small muted">Recomendação: {selected.recommendedFreeGiB} GiB livres na unidade de modelos do Ollama (pode ser diferente da unidade do Plan-B). Espaço nessa unidade não verificado.</span>}
+   {selected&&<span className="small muted">Recomendação: {selected.recommendedFreeGiB} GiB livres na unidade de modelos do Ollama (pode ser diferente da unidade do Plan-B). A solicitação de download será impedida se a medição estiver abaixo da recomendação.</span>}
+   {storage?.state==="measured"&&storage.freeMiB!==null&&selected&&storage.freeMiB<selected.recommendedFreeGiB*1024&&<span role="alert">Espaço medido abaixo do recomendado. Uma tag já instalada ainda pode ser verificada sem download.</span>}
+   <label className="small"><input type="checkbox" checked={allowUnknownStorage} disabled={pending||data.active} onChange={e=>setAllowUnknownStorage(e.target.checked)}/> Confirmo o espaço na unidade do Ollama caso o Plan-B não consiga medi-lo; autorizo somente esta tentativa.</label>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
     <button className="btn" disabled={pending||data.mode!=="online"||data.busy||data.active||!selected} onClick={()=>void start()}>Baixar modelo local</button>
     {data.active&&<button className="btn" disabled={pending||job?.state==="cancelling"} onClick={()=>void cancel()}>Cancelar preparação</button>}
    </div>
    {job&&<div style={{display:"grid",gap:4}}><span role="status">{job.model} · {labels[job.state]??"Estado desconhecido"}</span>
     {job.phase==="downloading"&&data.active&&job.totalBytes!==null&&job.totalBytes>0&&<><progress aria-label="Progresso de transferência" value={job.completedBytes??undefined} max={job.totalBytes} style={{width:"100%"}}/><span className="small">Transferência atual informada pelo Ollama: {job.completedBytes===null?"aguardando início":(job.completedBytes/1e6).toFixed(1)+" MB"} de {(job.totalBytes/1e6).toFixed(1)} MB. Não representa necessariamente o download total.</span></>}
+    {job.storage&&<span className="small">Pré-verificação da tentativa: {storageMessage(job.storage)}</span>}
+    {data.active&&job.phase==="storage"&&<span className="small">Verificando armazenamento antes da transferência…</span>}
     {data.active&&job.phase==="verifying"&&<span className="small">Verificando o catálogo local…</span>}
     {job.error&&<span role="alert">{job.error}</span>}
    </div>}

@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.127";
+const VERSION = "2.1-desktop-alpha.128";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -55,7 +55,7 @@ const schema = {
 };
 const defaults = { userName:"Proprietário",assistantName:"Núcleo",accent:"#e0a458",style:"equilibrado",voiceRate:1.04,hiddenModules:[],model:"maximo",webSearch:false,autoEvolve:false };
 const exportNames = {work:"workLogs",rows:"panelRows"};
-const mime = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".ico":"image/x-icon",".woff2":"font/woff2"};
+const mime = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json",".ico":"image/x-icon",".woff2":"font/woff2"};
 
 function pick(type, body) {
   if (!plain(body)) fail(400,"Objeto JSON esperado");
@@ -1270,6 +1270,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(!target.startsWith(root+sep)||!existsSync(target)||!statSync(target).isFile())fail(404,"Arquivo não encontrado");
         let bytes=readFileSync(target);
         if(target===join(root,"index.html")){res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; font-src 'self' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; frame-src 'self' blob: data:; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'");bytes=Buffer.from(bytes.toString().replace("</head>",'<meta name="planb-desktop" content="local"></head>'));}
+        if(target===join(root,"extension-capture.html")){res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");bytes=Buffer.from(bytes.toString().replace("</head>",'<meta name="planb-desktop" content="local"></head>'));}
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;

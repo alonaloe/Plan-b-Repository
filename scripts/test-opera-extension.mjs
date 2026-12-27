@@ -1,0 +1,68 @@
+// Real Chromium extension integration, temporary browser profile and database.
+// Use the pinned Playwright-bundled Chromium (branded browsers may disable side-loading).
+import assert from "node:assert/strict";
+import {mkdtemp,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import {pathToFileURL} from "node:url";
+import {selectionFromPage,draftFromSelection} from "../extension/opera/shared.mjs";
+const prefix=process.env.PLANB_PLAYWRIGHT;
+assert.ok(prefix,"Set PLANB_PLAYWRIGHT to the isolated Playwright installation");
+const {chromium}=await import(pathToFileURL(join(prefix,"node_modules/playwright/index.mjs")).href);
+const pkg=resolve("desktop-release/Plan-B"),ext=join(pkg,"dist","opera-extension"),temp=await mkdtemp(join(tmpdir(),"planb-opera-ci-"));
+const {startDesktop}=await import(pathToFileURL(join(pkg,"desktop/server.mjs")).href);
+let run,context;
+try{
+ run=await startDesktop({distDir:join(pkg,"dist"),dataDir:join(temp,"data"),port:4187,mobilePort:0});
+ assert.equal(run.url,"http://127.0.0.1:4187");
+ const credentials={username:"test-owner",password:"fictitious-test-128-password"};
+ const localPost=(path,body,cookie="")=>fetch(run.url+path,{method:"POST",headers:{origin:run.url,"content-type":"application/json",cookie},body:JSON.stringify(body)});
+ const setup=await localPost("/api/owner-access/setup",{...credentials,confirmed:true});assert.equal(setup.status,200);
+ const ownerCookie=setup.headers.get("set-cookie").split(";")[0];
+ context=await chromium.launchPersistentContext(join(temp,"browser"),{channel:"chromium",headless:true,args:["--disable-extensions-except="+ext,"--load-extension="+ext]});
+ const worker=context.serviceWorkers()[0]??await context.waitForEvent("serviceworker",{timeout:20000});
+ const extensionId=new URL(worker.url()).hostname;
+ assert.match(extensionId,/^[a-p]{32}$/);
+ await context.route("https://example.com/planb-fixture**",route=>route.fulfill({status:200,contentType:"text/html",body:'<html><body><p id="selection">Trecho fictício para o Hub</p><textarea id="editable">não capturar</textarea></body></html>'}));
+ const source=await context.newPage();
+ const sourceUrl="https://example.com/planb-fixture?secret=fictitious#fragment";
+ await source.goto(sourceUrl);
+ await source.evaluate(()=>{const r=document.createRange();r.selectNodeContents(document.querySelector("#selection"));getSelection().removeAllRanges();getSelection().addRange(r);});
+ const snapshot=await source.evaluate(selectionFromPage);
+ const draft=draftFromSelection(snapshot,sourceUrl);
+ assert.equal(draft,"Origem: https://example.com/planb-fixture\n\nTrecho fictício para o Hub");
+ await source.locator("#editable").focus();assert.equal((await source.evaluate(selectionFromPage)).blocked,true);
+ // The direct extension tab simulates a popup's reviewed editable input. No test-only host grants.
+ // The activeTab grant on the real Opera toolbar remains a physical acceptance test.
+ const popup=await context.newPage();
+ await popup.goto("chrome-extension://"+extensionId+"/popup.html");
+ async function handoff(){
+  await popup.bringToFront();
+  await popup.locator("#draft").fill(draft);
+  const [review]=await Promise.all([context.waitForEvent("page",{timeout:20000}),popup.locator("#send").click()]);
+  await review.waitForURL(run.url+"/extension-capture.html",{timeout:20000});
+  await review.waitForFunction(expected=>document.querySelector("#capture")?.value===expected,draft,{timeout:20000});
+  return review;
+ }
+ let review=await handoff();
+ const before=await (await localPost("/api/capture-hub/list",{state:"pendente"},ownerCookie)).json();
+ assert.equal(before.total,0,"Extension handoff must not store automatically");
+ await review.locator("#save").click();
+ await review.locator("#status").filter({hasText:"Acesso bloqueado"}).waitFor({timeout:15000});
+ assert.equal(await review.locator("#capture").inputValue(),draft);
+ const unlock=await review.evaluate(async credentials=>{const r=await fetch("/api/owner-access/unlock",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(credentials)});return r.status;},credentials);
+ assert.equal(unlock,200);
+ await review.locator("#save").click();
+ await review.locator("#status").filter({hasText:"Salvo no Hub"}).waitFor({timeout:15000});
+ assert.equal(await review.locator("#capture").inputValue(),"");
+ const saved=await (await localPost("/api/capture-hub/list",{state:"pendente"},ownerCookie)).json();
+ // Unlock can replace session; use the browser's authenticated API if needed.
+ const hub=saved.items??await review.evaluate(async()=>{const r=await fetch("/api/capture-hub/list",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:"pendente"})});return (await r.json()).items;});
+ assert.equal(hub.length,1);assert.equal(hub[0].text,draft);assert.equal(hub[0].importOrigin,"Extensão Opera · Plan-B");
+ await review.close();review=await handoff();
+ await review.locator("#save").click();
+ await review.locator("#status").filter({hasText:"Já existente no Hub"}).waitFor({timeout:15000});
+ const count=await review.evaluate(async()=>{const r=await fetch("/api/capture-hub/list",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:"pendente"})});return (await r.json()).total;});
+ assert.equal(count,1);
+ console.log("PASS: packaged Chromium MV3 popup/worker -> local review, no automatic write, owner lock, receipt, duplicate, selected-text helper with synthetic HTTPS page.");
+}finally{await context?.close();await run?.close();await rm(temp,{recursive:true,force:true,maxRetries:3}).catch(()=>{});}

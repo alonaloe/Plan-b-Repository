@@ -34,18 +34,34 @@ try{
  await size(420,680);await navigate("#/central");await until(()=>ev("!!document.querySelector('.fab')"));await click(".fab");await sleep(300);await check("drawer 420x680");
  if(baseline)await screenshot("alpha122-before.png");
  else{
-  await screenshot("alpha123-after.png");
+  await screenshot("alpha124-chat.png");
   await ev("document.querySelector('.nucleo-form textarea').focus()");
   await call("Input.insertText",{text:"Rascunho fictício preservado"});
   await click(".nucleo-settings-button");
   const open=await metrics();console.log("settings open",JSON.stringify(open));assert.ok(open.list.height===0&&open.settings.height>100&&open.settings.scroll>open.settings.height&&open.composer.bottom<=680);
   const labels=await ev("Array.from(document.querySelectorAll('#nucleo-desktop-settings summary')).map(e=>e.innerText)");
   for(const label of ["Motor de IA local","Desempenho da IA local","Comparar modelos locais","Claude na nuvem","AutoControl AI","conversas importadas","Preparação de IA e voz","IA generativa local","Memória pessoal"])assert.ok(labels.some(x=>x.includes(label)),label);
-  await screenshot("alpha123-settings.png");
+  await screenshot("alpha124-settings.png");
   await click(".nucleo-settings-button");await check("drawer after settings");assert.equal(await ev("document.querySelector('.nucleo-form textarea').value"),"Rascunho fictício preservado");
   await click(".nucleo-settings-button");await ev("document.querySelector('#nucleo-desktop-settings summary').focus()");await call("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});await sleep(200);assert.equal(await ev("document.querySelector('.nucleo-settings-button').getAttribute('aria-expanded')"),"false");
   await size(360,620);await check("drawer 360x620");
  }
  await size(1280,760);await navigate("#/nucleo");await until(()=>ev("!!document.querySelector('.mod-nucleo')"));await sleep(250);await check("full 1280x760");
  if(!baseline){await size(360,620);await check("full 360x620");await click(".nucleo-settings-button");const m=await metrics();assert.ok(m.composer.bottom<=620&&m.settings.height>100);console.log("PASS: real compiled UI, draft, separate scrolling, Escape, panels and visible composer");}
+ // Exercise the compiled mobile page in the same temporary Desktop, without a real phone or tailnet.
+ async function bridge(action,data={}){
+  const r=await fetch(run.url+"/api/mobile-bridge/"+action,{method:"POST",headers:{origin:run.url,"content-type":"application/json"},body:JSON.stringify({confirmed:true,...data})});
+  assert.equal(r.status,200,await r.clone().text());return r.json();
+ }
+ const mobile=await bridge("start",{origin:""}),pair=await bridge("pair");
+ await size(390,720);await call("Page.navigate",{url:mobile.localUrl});
+ await until(()=>ev("!!document.querySelector('#testConnection') && !document.querySelector('#pair').disabled"));
+ await ev(`document.querySelector('#code').value=${JSON.stringify(pair.code)};document.querySelector('#pair').click()`);
+ await until(()=>ev("document.querySelector('#connection')?.textContent==='PC conectado' && !document.querySelector('#testConnection').disabled"));
+ await ev("document.querySelector('#testConnection').closest('details').open=true;document.querySelector('#testConnection').click()");
+ await until(()=>ev("document.querySelector('#connectionTestStatus')?.textContent.includes('3/3 confirmações')"));
+ const diagnostic=await ev("document.querySelector('#connectionTestStatus').textContent");assert.match(diagnostic,/Conexão confirmada.*mediana.*ms/);
+ assert.equal(await ev("document.querySelector('#pending').textContent"),"0");
+ console.log("PASS: mobile paired loopback UI, 3/3 confirmations, queue empty (not a real phone or tailnet)");
+ await bridge("stop");
 }finally{ws?.close();browser.kill();await run.close();await sleep(600);await rm(temp,{recursive:true,force:true,maxRetries:3}).catch(e=>console.warn("Temporary test folder cleanup:",e.code));}

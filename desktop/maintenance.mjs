@@ -5,7 +5,7 @@ import { createHash, randomUUID, randomBytes, scryptSync, createCipheriv, create
 import { acquireDataLock } from "./lock.mjs";
 import {isMainThread,parentPort,workerData} from "node:worker_threads";
 
-export const DESKTOP_VERSION="2.1-desktop-alpha.138";
+export const DESKTOP_VERSION="2.1-desktop-alpha.139";
 
 // Bound memory use even for large voice/attachment-rich databases.
 const sha=path=>{
@@ -18,7 +18,9 @@ const dataFile=root=>join(root,"Dados","plan-b.sqlite");
 const regular=p=>{const st=lstatSync(p);return st.isFile()&&!st.isSymbolicLink();};
 const validId=id=>typeof id==="string"&&/^[0-9a-f]{20,64}$/.test(id);
 const preparationModules=["desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs","desktop/model-preparation.mjs"];
-const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text|mobile-capabilities|mobile-links|model-preparation)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
+const installerModule="desktop/ollama-installer.mjs";
+const packageModules=[...preparationModules,installerModule];
+const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text|mobile-capabilities|mobile-links|model-preparation|ollama-installer)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
 
 function inspectDb(file){
   if(!regular(file))throw Error("Banco não é um arquivo regular");
@@ -255,7 +257,7 @@ function walk(dir,prefix=""){
 export function makeManifest(root){
   const agentFiles=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agentFiles.length===1)throw Error("Pacote AutoControl incompleto");
-  const files=[...walk(join(root,"dist"),"dist/"),"desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs",...agentFiles,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs","desktop/maintenance.mjs","desktop/document-text.mjs",...preparationModules].filter(p=>existsSync(join(root,p)))].sort();
+  const files=[...walk(join(root,"dist"),"dist/"),"desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs",...agentFiles,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs","desktop/maintenance.mjs","desktop/document-text.mjs",...packageModules].filter(p=>existsSync(join(root,p)))].sort();
   if(files.some(p=>!allowedPath(p)))throw Error("Nome de arquivo inválido no pacote");
   const entries=Object.fromEntries(files.map(p=>[p,sha(join(root,p))]));
   const id=createHash("sha256").update(JSON.stringify(entries)).digest("hex");
@@ -268,11 +270,11 @@ export function verifyPackage(root){
   if(m.format!==1||m.schema!==1||!validId(m.id)||typeof m.version!=="string"||!m.files||Array.isArray(m.files))throw Error("Pacote incompatível");
   const list=Object.keys(m.files).sort();
   const required=["dist/index.html","desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs"];
-  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");if(version&&Number(version[1])>=137)required.push(...preparationModules);
+  const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");if(version&&Number(version[1])>=137)required.push(...preparationModules);if(version&&Number(version[1])>=139)required.push(installerModule);
   if(list.length>5000||!required.every(p=>list.includes(p))||list.some(p=>!allowedPath(p)||!(/^[0-9a-f]{64}$/.test(m.files[p]))))throw Error("Manifesto inválido");
   const agents=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agents.length===1)throw Error("Pacote AutoControl incompleto");
-  const actual=[...walk(join(root,"dist"),"dist/"),...required.filter(p=>p.startsWith("desktop/")),...agents,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs",...preparationModules.filter(p=>list.includes(p)&&!required.includes(p)),...(list.includes("desktop/maintenance.mjs")&&!required.includes("desktop/maintenance.mjs")?["desktop/maintenance.mjs"]:[])].filter(p=>existsSync(join(root,p)))].sort();
+  const actual=[...walk(join(root,"dist"),"dist/"),...required.filter(p=>p.startsWith("desktop/")),...agents,...["desktop/google-calendar.mjs","desktop/mamon-bridge.mjs","desktop/autopilot.mjs","desktop/host-health.mjs","desktop/quick-capture.mjs","desktop/mobile-gateway.mjs","desktop/local-voice.mjs","desktop/voice-jobs.mjs","desktop/capture-organizer.mjs","desktop/personal-recall.mjs","desktop/memory-links.mjs",...packageModules.filter(p=>list.includes(p)&&!required.includes(p)),...(list.includes("desktop/maintenance.mjs")&&!required.includes("desktop/maintenance.mjs")?["desktop/maintenance.mjs"]:[])].filter(p=>existsSync(join(root,p)))].sort();
   if(JSON.stringify(actual)!==JSON.stringify(list))throw Error("Arquivos inesperados ou ausentes no pacote");
   const entries=Object.fromEntries(list.map(p=>{
     const path=join(root,p);

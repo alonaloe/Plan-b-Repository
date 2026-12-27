@@ -99,3 +99,7 @@ Não armazenar perfil pessoal, conversas privadas ou chaves neste arquivo/reposi
 - Alpha 129: configuração Serve privado pelo botão, pré/pós-inspeção, argumentos fixos, recusa conflito/Funnel e modo offline; não inicia a ponte até confirmação separada. Pendente cliente Tailscale e celular físicos, login, certificados, persistência seletiva de vínculo e conexão simplificada; não esquecer extensão Opera e demais pendências anteriores.
 
 - Alpha 130: link temporário com código no fragmento e confirmação manual no telefone; destino do último PC permanece sem token; novas capturas/documentos podem aguardar novo vínculo à mesma instalação. Teste físico do Tailscale, PWA iOS/Android, migração entre origens e instalação guiada ainda pendentes.
+
+### Alpha 131 — inicialização autônoma
+- Abertura Windows prepara Ollama previamente (preferência ausente = ativada, false explícito preservado); tentativa limitada, interface disponível mesmo sem IA.
+- Pendente: teste físico com Ollama realmente instalado, modelo conversacional e Wi-Fi desligado; confirmar ausência de processo órfão após fechar. Instalação inicial de dependências e modelos continua explícita.

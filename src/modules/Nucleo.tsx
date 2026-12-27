@@ -24,7 +24,7 @@ type LocalModel = {name:string;size:number};
 type LocalEngineStatus={installed:boolean;managed:boolean;starting:boolean;result:string;autoStart:boolean;recovery?:{enabled:boolean;state:string;attempts:number;limit:number;nextAt:string|null}};
 type EngineResources={at:string;cpuPercent:number|null;memoryFreeMiB:number;memoryTotalMiB:number;memoryUsedPercent:number|null;serverRssMiB:number;diskFreeMiB:number|null;pressure:string[]};
 const RECOVERY_LABELS:Record<string,string>={waiting:"Nova tentativa programada",busy:"Aguardando fim da operação local",recovering:"Recuperando motor local",recovered:"Motor recuperado",blocked:"Recuperação suspensa por falta de recursos; tente manualmente",limit:"Limite de recuperação desta sessão atingido",failed:"Recuperação não concluída; revise o motor",external:"Serviço externo encontrado; não gerenciado",cancelled:"Recuperação cancelada"};
-const LOCAL_ENGINE_LABEL:Record<string,string>={checking:"Verificando motor local",starting:"Iniciando Ollama",running:"Motor iniciado pelo Plan-B",external:"Ollama já estava aberto",exited:"O motor encerrou; você pode tentar novamente",unresponsive:"Motor não respondeu; confira Ollama",failed:"Não foi possível iniciar o motor","not-installed":"Instalação padrão do Ollama não encontrada","port-in-use":"Porta local ocupada; confira o Ollama"};
+const LOCAL_ENGINE_LABEL:Record<string,string>={cancelled:"Preparação cancelada",checking:"Verificando motor local",starting:"Iniciando Ollama",running:"Motor iniciado pelo Plan-B",external:"Ollama já estava aberto",exited:"O motor encerrou; você pode tentar novamente",unresponsive:"Motor não respondeu; confira Ollama",failed:"Não foi possível iniciar o motor","not-installed":"Instalação padrão do Ollama não encontrada","port-in-use":"Porta local ocupada; confira o Ollama"};
 type LocalMetrics={totalMs:number|null;loadMs:number|null;promptTokens:number|null;promptMs:number|null;outputTokens:number|null;generationMs:number|null;tokensPerSecond:number|null};
 type PerformanceSample={at:string;model:string;elapsedMs:number;metrics:LocalMetrics|null};
 type LoadedPerformance={at:string;loaded:{state:"available"|"unavailable";models:{name:string;sizeBytes:number;vramBytes:number|null;contextTokens:number|null}[]};recent:PerformanceSample[]};
@@ -483,7 +483,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         r={text:reply.text+(reply.truncated?"\n\n(Resposta parcial: peça para continuar.)":""),actions:[],changed:false};
       }catch(e){
         const detail=e instanceof Error?e.message:"Não foi possível concluir a consulta";
-        r={text:"Não criei nenhuma nota. "+detail+(online?" A consulta não foi repetida automaticamente em outro motor. Se desejar, selecione IA local e envie novamente.":" Use Iniciar IA local ou Preparar-IA-Offline.cmd se ainda não houver modelo instalado."),actions:[],changed:false};
+        r={text:"Não criei nenhuma nota. "+detail+(online?" A consulta não foi repetida automaticamente em outro motor. Se desejar, selecione IA local e envie novamente.":" Confira a preparação local no Núcleo; nenhum reenvio automático foi feito."),actions:[],changed:false};
       }
     }
     const now = new Date().toISOString();
@@ -668,13 +668,13 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         </div>
         {assistantStatus?.engine&&<div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
           {assistantStatus.state!=="ready"&&<button className="chip" type="button" disabled={engineBusy||assistantStatus.engine.starting||state==="thinking"||!assistantStatus.engine.installed} onClick={()=>void engineAction("engine-start")}>{assistantStatus.engine.starting?"Iniciando IA…":"Iniciar IA local"}</button>}
-          <label className="small"><input type="checkbox" checked={assistantStatus.engine.autoStart} disabled={engineBusy||state==="thinking"} onChange={e=>void engineAction("engine-auto",e.target.checked)}/> Iniciar Ollama junto com Plan-B</label>
+          <label className="small"><input type="checkbox" checked={assistantStatus.engine.autoStart} disabled={engineBusy||state==="thinking"} onChange={e=>void engineAction("engine-auto",e.target.checked)}/> Preparar Ollama ao abrir o Plan-B</label>
           {assistantStatus.engine.recovery&&<label className="small"><input type="checkbox" checked={assistantStatus.engine.recovery.enabled} disabled={engineBusy||state==="thinking"} onChange={e=>void engineAction("engine-recovery",e.target.checked)}/> Recuperar Ollama após queda</label>}
           <span className="small muted">{assistantStatus.engine.managed?"Motor gerenciado pelo Plan-B · endereço local":assistantStatus.state==="unavailable"&&assistantStatus.engine.result==="external"?"Motor externo não respondeu":LOCAL_ENGINE_LABEL[assistantStatus.engine.result]??(assistantStatus.state==="ready"?"Motor local disponível; configuração externa não verificada":"")}</span>
         </div>}
         {assistantStatus?.engine?.recovery&&(assistantStatus.engine.recovery.enabled||RECOVERY_LABELS[assistantStatus.engine.recovery.state])&&<span className="small muted" role="status">{RECOVERY_LABELS[assistantStatus.engine.recovery.state]??"Recuperação de processo gerenciado habilitada"} · {assistantStatus.engine.recovery.attempts}/{assistantStatus.engine.recovery.limit} tentativas nesta sessão. Não reenvia perguntas.</span>}
         {engineError&&<span className="small" role="alert">{engineError}</span>}
-        {assistantStatus?.state!=="ready"&&<span className="small muted">Se ainda não houver instalação ou modelo, execute Preparar-IA-Offline.cmd uma vez com internet. Iniciar IA local não baixa modelos nem configura a nuvem. A busca por disponibilidade é retomada automaticamente.</span>}
+        {assistantStatus?.state!=="ready"&&<span className="small muted">{assistantStatus?.engine?.starting?"Preparação local em andamento. Aguarde a verificação do motor.":assistantStatus?.state==="no-model"?"Ollama respondeu, mas falta um modelo conversacional GGUF local. Prepare um modelo uma vez com internet.":assistantStatus?.engine?.result==="not-installed"?"Instale Ollama e um modelo uma única vez via Preparar-IA-Offline.cmd. Depois, o Plan-B prepara o motor automaticamente se a opção estiver marcada.": "Se a preparação não concluiu, tente Iniciar IA local ou consulte Diagnóstico. Nenhum download ou acesso à nuvem é feito pelo Plan-B nesta preparação."}</span>}
           </div>
         </details>
         {assistantStatus?.resources&&<details className="net-strip" style={{display:"block"}}>

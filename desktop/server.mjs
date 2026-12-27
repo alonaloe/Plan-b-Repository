@@ -232,7 +232,7 @@ function localPortBusy(){
   socket.setTimeout(1000,()=>done(true));socket.once("connect",()=>done(true));socket.once("error",e=>done(e.code!=="ECONNREFUSED"));
  });
 }
-export function createLocalEngineManager({ollama,findExecutable=installedOllama,spawnProcess=spawn,portBusy=localPortBusy,wait=waitFor,attempts=20,intervalMs=500,clock=Date.now,recoveryEnabled=()=>false,recoveryPressure=()=>[],recoveryBusy=()=>false}){
+export function createLocalEngineManager({ollama,findExecutable=installedOllama,spawnProcess=spawn,portBusy=localPortBusy,wait=waitFor,attempts=20,intervalMs=500,startTimeoutMs=15000,clock=Date.now,recoveryEnabled=()=>false,recoveryPressure=()=>[],recoveryBusy=()=>false}){
  let child=null,pending=null,controller=null,closed=false,result="idle",readyChild=null;
  let recoveryAttempts=0,retryAt=null,recoveryState="idle";
  const recoveryLimit=2;
@@ -264,6 +264,13 @@ export function createLocalEngineManager({ollama,findExecutable=installedOllama,
   if(pending)return pending.then(()=>status());
   controller=new AbortController();
   const signal=controller.signal;
+  // The entire attempt is bounded (including the initial probe). Closing the
+  // application cancels preparation; only our own not-yet-ready child is stopped.
+  const timeout=setTimeout(()=>{
+   if(closed)return;
+   result="unresponsive";controller?.abort();
+   if(child&&child!==readyChild)terminate();
+  },startTimeoutMs);
   const operation=async()=>{
    result="checking";
    if(await reachable(signal)){result=child?"running":"external";return;}
@@ -271,8 +278,9 @@ export function createLocalEngineManager({ollama,findExecutable=installedOllama,
    if(child){result="unresponsive";return;}
    const exe=findExecutable();
    if(!exe){result="not-installed";return;}
-   if(await portBusy()){result="port-in-use";return;}
+   const occupied=await portBusy();
    if(signal.aborted)return;
+   if(occupied){result="port-in-use";return;}
    // Replace these variables case-insensitively (Windows environment names are case-insensitive).
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!["OLLAMA_HOST","OLLAMA_NO_CLOUD","OLLAMA_ORIGINS"].includes(key.toUpperCase())));
    Object.assign(env,{OLLAMA_HOST:"127.0.0.1:11434",OLLAMA_NO_CLOUD:"1",OLLAMA_ORIGINS:""});
@@ -281,25 +289,29 @@ export function createLocalEngineManager({ollama,findExecutable=installedOllama,
    catch{result="failed";return;}
    child=owned;
    const ended=()=>{if(child===owned){
-    const wasReady=readyChild===owned;readyChild=null;child=null;result=closed?"stopped":"exited";
+    const wasReady=readyChild===owned;readyChild=null;child=null;result=closed?"stopped":["unresponsive","cancelled"].includes(result)?result:"exited";
     if(wasReady)scheduleRecovery();
    }};
    owned.once("error",ended);owned.once("exit",ended);owned.unref?.();
    result="starting";
-   const deadline=Date.now()+15000;
-   for(let i=0;i<attempts&&!signal.aborted&&child===owned&&Date.now()<deadline;i++){
+   for(let i=0;i<attempts&&!signal.aborted&&child===owned;i++){
     if(await reachable(signal)&&child===owned){readyChild=owned;result="running";return;}
     if(!signal.aborted&&child===owned)await wait(intervalMs,undefined,{signal});
    }
    if(!signal.aborted&&child===owned){result="unresponsive";terminate();}
   };
-  pending=operation().catch(()=>{if(!signal.aborted)result="failed";}).finally(()=>{pending=null;controller=null;});
+  pending=operation().catch(()=>{if(!signal.aborted)result="failed";}).finally(()=>{clearTimeout(timeout);pending=null;controller=null;});
   return pending.then(()=>status());
+ }
+ function cancelStart(){
+  if(!pending)return;
+  result="cancelled";controller?.abort();
+  if(child&&child!==readyChild)terminate();
  }
  async function close(){
   closed=true;cancelRecovery();controller?.abort();terminate();await pending;result="stopped";
  }
- return {status,start,close,tickRecovery,cancelRecovery};
+ return {status,start,cancelStart,waitForStart:()=>pending??Promise.resolve(),close,tickRecovery,cancelRecovery};
 }
 // Explicit cloud provider, fixed HTTPS destination. Credentials are only held in process memory.
 const CLAUDE_MODELS=Object.freeze(["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]);
@@ -978,7 +990,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -987,7 +999,10 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const engineAutoKey="localEngineAutoStartV1",engineRecoveryKey="localEngineRecoveryV1";
   const health=createHostHealth({dataDir:resolve(dataDir)});
   const localEngine=createLocalEngineManager({ollama,recoveryPressure:()=>health.status().pressure,recoveryBusy:()=>aiRunning||voice.isRunning(),...localEngineOptions,recoveryEnabled:()=>s.meta(engineRecoveryKey)===true});
-  const engineStatus=()=>({...localEngine.status(),autoStart:s.meta(engineAutoKey)===true});
+  // A missing preference in a real Windows launch means automatic preparation.
+  // Explicit false (including from older versions) is never overwritten.
+  const engineAuto=()=>s.meta(engineAutoKey)??autoStartDefault;
+  const engineStatus=()=>({...localEngine.status(),autoStart:engineAuto()===true});
   let activeBenchmarkController=null;
   const recentLocalPerformance=[]; // Process-only, no prompt, response, attachment or persistent storage.
   const engineResources=()=>{const h=health.status();return {at:h.at,cpuPercent:h.cpuPercent,memoryTotalMiB:h.memoryTotalMiB,memoryFreeMiB:h.memoryFreeMiB,memoryUsedPercent:h.memoryUsedPercent,serverRssMiB:h.serverRssMiB,diskFreeMiB:h.diskFreeMiB,pressure:h.pressure};};
@@ -1818,7 +1833,16 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
           const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once("close",cancel);
           try{
             const started=performance.now();
-            let models;try{models=await ollama.chatModels(controller.signal);}catch{fail(503,"Ollama local não está acessível. Abra o Ollama ou prepare a IA local.");}
+            // A browser that connects while the launcher is preparing the service
+            // must not race that attempt or start a second one.
+            await localEngine.waitForStart();
+            if(controller.signal.aborted||res.destroyed)return;
+            let models;try{models=await ollama.chatModels(controller.signal);}catch{
+              const state=localEngine.status().result;
+              if(state==="not-installed")fail(503,"Ollama não foi encontrado. Prepare a IA offline uma vez; as próximas aberturas iniciarão o motor instalado.");
+              if(state==="port-in-use")fail(503,"A porta 11434 está ocupada por um serviço que não respondeu como Ollama. Confira o Diagnóstico; nenhum processo externo foi encerrado.");
+              fail(503,"Ollama local não respondeu. Veja a preparação da IA no Núcleo e tente novamente.");
+            }
             if(!models.length)fail(503,"Nenhum modelo conversacional local instalado. Prepare a IA local uma vez com internet.");
             const model=b.model??models[0].name;
             if(!models.some(m=>m.name===model))fail(400,"Modelo conversacional local não encontrado. Atualize a lista.");
@@ -2510,16 +2534,31 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
   const recoveryTimer=setInterval(()=>{try{localEngine.tickRecovery();}catch{}},engineRecoveryTickMs);recoveryTimer.unref();
-  if(s.meta(engineAutoKey)===true)void localEngine.start();
+  // Native READY / console ready / supervisor ready are emitted only after
+  // this one bounded attempt. Optional dependencies cannot block the app forever.
+  if(engineAuto()===true&&!startupSignal?.aborted){
+    const cancel=()=>localEngine.cancelStart();
+    startupSignal?.addEventListener("abort",cancel,{once:true});
+    try{await localEngine.start();}finally{startupSignal?.removeEventListener("abort",cancel);}
+  }
   return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const folder=dirname(fileURLToPath(import.meta.url)),dataDir=process.env.PLANB_DATA_DIR?resolve(process.env.PLANB_DATA_DIR):resolve(folder,"../Dados"),distDir=resolve(folder,"../dist");
-  const run=await startDesktop({distDir,dataDir});
+  const managed=process.argv.includes("--managed")&&typeof process.send==="function";
+  const startup=new AbortController(),stopStartup=()=>startup.abort(),onStartupMessage=m=>{if(m?.type==="shutdown")stopStartup();};
+  process.on("SIGINT",stopStartup);process.on("SIGTERM",stopStartup);
+  if(managed){process.on("message",onStartupMessage);process.on("disconnect",stopStartup);}
+  let run;
+  try{run=await startDesktop({distDir,dataDir,autoStartDefault:process.platform==="win32",startupSignal:startup.signal});}
+  finally{
+    process.off("SIGINT",stopStartup);process.off("SIGTERM",stopStartup);
+    if(managed){process.off("message",onStartupMessage);process.off("disconnect",stopStartup);}
+  }
+  if(startup.signal.aborted){await run.close();process.exit(0);}
   console.log("Plan-B Desktop local:",run.url,"\nBanco:",join(dataDir,"plan-b.sqlite"),"\nMantenha esta janela aberta. Ctrl+C encerra.");
   if(process.argv.includes("--open"))console.log("Este comando mantém apenas o servidor. Encerre-o antes de abrir Plan-B.exe na pasta do programa.");
-  const managed=process.argv.includes("--managed")&&typeof process.send==="function";
   let heartbeat,closing=false;
   async function shutdown(){
     if(closing)return;closing=true;clearInterval(heartbeat);

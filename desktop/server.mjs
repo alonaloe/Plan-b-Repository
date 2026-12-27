@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.117";
+const VERSION = "2.1-desktop-alpha.118";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -850,7 +850,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,bridgeVerifyIntervalMs=10000,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -945,7 +945,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const health=createHostHealth({dataDir:resolve(dataDir)});
   const localVoice=voiceEngine??createLocalVoice({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
+  const mobile=createMobileGateway({store:s,distDir:root,port:mobilePort,privateProbe,verifyIntervalMs:bridgeVerifyIntervalMs,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     if(!localVoice.status().ready)fail(409,"Motor de voz local não instalado no PC");
     aiRunning=true;
@@ -1427,8 +1427,17 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(parts.length!==3||q.size)fail(404,"Rota inválida");
         const action=parts[2];
         if(action==="status"&&method==="GET")return json(res,{...mobile.status(),networkMode});
+        if(action==="diagnostics"&&method==="GET")return json(res,await mobile.diagnostics());
         if(method!=="POST")fail(405,"Método não permitido");
         const b=await jsonBody(req);if(!plain(b)||b.confirmed!==true)fail(400,"Confirme a operação");
+        if(action==="start-verified"){
+          if(Object.keys(b).join(",")!=="confirmed")fail(400,"Confirme a rota detectada");
+          requireOnline();
+          if(mobilePort===port||mobilePort===4187)fail(409,"Porta da ponte deve ser separada");
+          const started=await mobile.startVerified();
+          if(networkMode!=="online"){await mobile.stop();fail(409,"Modo offline");}
+          return json(res,{...started,networkMode});
+        }
         if(action==="start"){
           if(b.origin!=="")requireOnline();
           const started=await mobile.start(b.origin);

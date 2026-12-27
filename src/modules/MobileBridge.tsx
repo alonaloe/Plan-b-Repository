@@ -1,12 +1,15 @@
 import {useEffect,useRef,useState} from "react";
 import {api} from "../api";
 type Device={id:string;name:string;createdAt:string;lastSeen:string|null;lastContact:string|null;chatModel?:string|null;memoryAllowed?:boolean;voiceAllowed?:boolean;archiveReadAllowed?:boolean;alertsAllowed?:boolean};
-type Status={enabled:boolean;networkMode?:"offline"|"online";localUrl:string|null;phoneUrl:string|null;privateNetwork:boolean;pairExpiresAt:string|null;devices:Device[]};
+type Probe={state:string;origin?:string;command?:string};
+const diagnosticLabels:Record<string,string>={"ready":"Rota Serve privada detectada","not-installed":"Tailscale não encontrado no PC","not-connected":"Tailscale desconectado ou sem nome DNS","not-configured":"Tailscale conectado; falta configurar Serve","conflict":"Configuração existente não corresponde à ponte dedicada","public-funnel":"Funnel público detectado: não ative a ponte","unverified":"Não foi possível verificar a configuração","changed":"Endereço privado mudou","invalid-port":"Porta da ponte inválida"};
+type Status={verification?:"verified"|"manual"|null;verifyFailure?:string|null;enabled:boolean;networkMode?:"offline"|"online";localUrl:string|null;phoneUrl:string|null;privateNetwork:boolean;pairExpiresAt:string|null;devices:Device[]};
 type Pair={code:string;expiresAt:string;chatModel?:string|null;memoryAllowed?:boolean;voiceAllowed?:boolean;archiveReadAllowed?:boolean;alertsAllowed?:boolean};
 const panel={padding:16,display:"grid",gap:12,minWidth:0} as const;
 export default function MobileBridge({onImport}:{onImport:()=>void}){
  const [status,setStatus]=useState<Status|null>(null),[origin,setOrigin]=useState(()=>{try{return localStorage.getItem("pb-private-bridge-origin")??"";}catch{return "";}}),[pair,setPair]=useState<Pair|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[backup,setBackup]=useState<File|null>(null);
  const [models,setModels]=useState<{name:string;size:number}[]>([]),[chatModel,setChatModel]=useState(""),[memoryAllowed,setMemoryAllowed]=useState(false),[voiceAllowed,setVoiceAllowed]=useState(false),[archiveReadAllowed,setArchiveReadAllowed]=useState(false),[alertsAllowed,setAlertsAllowed]=useState(false);
+ const [probe,setProbe]=useState<Probe|null>(null);
  const lock=useRef(false);
  async function refresh(){const s=await api.get<Status>("/api/mobile-bridge/status");setStatus(s);if(!s.pairExpiresAt)setPair(null);}
  useEffect(()=>{void refresh().catch(()=>setMessage("Ponte indisponível"));const timer=window.setInterval(()=>{if(!lock.current)void refresh().catch(()=>{});},5000);return()=>clearInterval(timer);},[]);
@@ -23,11 +26,25 @@ export default function MobileBridge({onImport}:{onImport:()=>void}){
  }
  return <section className="panel" style={panel}>
  <h2>Ponte celular</h2><strong>{status?.enabled?"Ponte ativa — captura e consulta opcional":status?"Ponte desligada":"Verificando…"}</strong>
- <p className="small">Modo do computador: <strong>{status?.networkMode==="online"?"Online":status?.networkMode==="offline"?"Offline":"Verificando"}</strong> · {status?.privateNetwork?"Endereço privado configurado (alcance externo não verificado)":status?.enabled?"Teste local":"Ponte precisa ser ativada"}</p>
+ <p className="small">Modo do computador: <strong>{status?.networkMode==="online"?"Online":status?.networkMode==="offline"?"Offline":"Verificando"}</strong> · {status?.privateNetwork?(status.verification==="verified"?"Serve verificado no PC (alcance externo não testado)":"Endereço informado manualmente (privacidade não verificada)"):status?.enabled?"Teste local":"Ponte precisa ser ativada"}</p>
  <p className="small muted">O telefone usa uma página separada, com fila offline. O servidor recebe novas capturas autorizadas. Opcionalmente, um vínculo pode consultar um modelo local, com acesso opcional apenas à busca e seleção de trechos de memória. A leitura integral de conversas arquivadas exige autorização separada. Não libera arquivos do sistema, AutoControl ou outras APIs do PC. Sessões e códigos terminam quando a ponte fecha. Com a página do celular aberta, o envio é retomado após falha temporária; após reiniciar o PC, reative a ponte e gere um novo código.</p>
- {!status?.enabled?<><label>URL privada Tailscale (opcional para teste local)<input className="input" style={{width:"100%"}} value={origin} onChange={e=>setOrigin(e.target.value)} placeholder="https://seu-pc.sua-rede.ts.net"/></label><button className="btn btn-accent" disabled={busy||!status||!!origin.trim()&&status.networkMode!=="online"} onClick={()=>void act(async()=>{const s=await call("start",{origin:origin.trim()});setStatus(s);if(s.privateNetwork&&s.phoneUrl)try{localStorage.setItem("pb-private-bridge-origin",s.phoneUrl);}catch{}setPair(null);})}>{origin.trim()?"Ativar ponte privada":"Ativar teste no próprio PC"}</button></>:<>
+ {status?.verifyFailure&&<p role="status">Ponte verificada desligada: {diagnosticLabels[status.verifyFailure]??"Configuração mudou"}. Confira novamente antes de reativar.</p>}
+ {!status?.enabled?<>
+ <h3>Conexão privada guiada</h3>
+ <button className="btn" disabled={busy||!status} onClick={()=>void act(async()=>{setProbe(await api.get<Probe>("/api/mobile-bridge/diagnostics"));})}>Verificar Tailscale neste PC</button>
+ {probe&&<div className="panel" style={panel}>
+ <strong>{diagnosticLabels[probe.state]??"Configuração não verificada"}</strong>
+ {probe.origin&&<span className="small">{probe.origin}</span>}
+ {probe.state==="not-installed"&&<p className="small">Instale o Tailscale no computador e no celular. Conecte ambos à mesma rede privada e volte para verificar.</p>}
+ {probe.command&&<><p className="small">No terminal do PC, configure Serve apenas para a ponte. Não use Funnel. Depois verifique novamente.</p><input className="input" readOnly value={probe.command} style={{width:"100%"}}/><button className="chip" disabled={busy} onClick={()=>void act(async()=>{await navigator.clipboard.writeText(probe.command!);setMessage("Comando copiado. Execute no terminal do PC e verifique novamente.");})}>Copiar comando de configuração</button></>}
+ {probe.state==="ready"&&<button className="btn btn-accent" disabled={busy||status?.networkMode!=="online"} onClick={()=>void act(async()=>{setStatus(await call("start-verified"));setPair(null);setProbe(null);})}>Ativar ponte verificada</button>}
+ {probe.state==="ready"&&status?.networkMode!=="online"&&<span className="small">Ative o modo Online do Desktop para conectar o celular.</span>}
+ </div>}
+ <details><summary>Configuração manual ou teste no PC</summary><label>URL privada Tailscale (opcional para teste local)<input className="input" style={{width:"100%"}} value={origin} onChange={e=>setOrigin(e.target.value)} placeholder="https://seu-pc.sua-rede.ts.net"/></label><button className="btn btn-accent" disabled={busy||!status||!!origin.trim()&&status.networkMode!=="online"} onClick={()=>void act(async()=>{const s=await call("start",{origin:origin.trim()});setStatus(s);if(s.privateNetwork&&s.phoneUrl)try{localStorage.setItem("pb-private-bridge-origin",s.phoneUrl);}catch{}setPair(null);})}>{origin.trim()?"Ativar ponte manual (não verificada)":"Ativar teste no próprio PC"}</button></details></>:<>
  <p className="small">Endereço: <a href={status.phoneUrl??"#"} target="_blank" rel="noreferrer">{status.phoneUrl}</a></p>
- {status.privateNetwork&&<p className="small muted">Configure o Tailscale Serve para HTTPS privado apontando apenas para 127.0.0.1:4190. A configuração do serviço externo não é automática; não use Funnel nem encaminhe a porta principal 4187.</p>}
+ {status.phoneUrl&&<button className="chip" disabled={busy} onClick={()=>void act(async()=>{await navigator.clipboard.writeText(status.phoneUrl!);setMessage("Endereço copiado.");})}>Copiar endereço do celular</button>}
+ {status.verification==="verified"&&<p className="small muted">Configuração Serve monitorada a cada 10 segundos. Se a rota mudar ou deixar de ser verificável, o Plan-B fecha a ponte e revoga sessões. O acesso real deve ser testado no telefone.</p>}
+ {status.privateNetwork&&status.verification!=="verified"&&<p className="small muted">Configure o Tailscale Serve para HTTPS privado apontando apenas para 127.0.0.1:4190. A configuração do serviço externo não é automática; não use Funnel nem encaminhe a porta principal 4187.</p>}
  <h3>Permissão do próximo dispositivo</h3>
  <label>Modelo para consulta (opcional)<select className="input" style={{width:"100%"}} value={chatModel} onChange={e=>{setChatModel(e.target.value);setMemoryAllowed(false);setVoiceAllowed(false);}}><option value="">Somente captura</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select></label>
  <button className="btn" disabled={busy} onClick={()=>void act(async()=>{const r=await api.get<{models:{name:string;size:number}[]}>("/api/local-ai/models");setModels(r.models);setChatModel("");setMemoryAllowed(false);setVoiceAllowed(false);setMessage(r.models.length?"Selecione um modelo para permitir consultas.":"Nenhum modelo GGUF local encontrado.");})}>Consultar modelos instalados no PC</button>

@@ -7,6 +7,7 @@ import {promisify} from "node:util";
 import {join} from "node:path";
 import {saveCapture,normalizeCapture,saveDocumentCapture} from "./quick-capture.mjs";
 import {mobileCapabilities,MOBILE_CAPABILITY_SCHEMA} from "./mobile-capabilities.mjs";
+import {LINK_LIFETIME_MS} from "./mobile-links.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const token=()=>randomBytes(32).toString("base64url");
@@ -88,28 +89,51 @@ async function body(req,max){
  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
 }
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
-export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),privateSetup=createTailscaleSetup(),verifyIntervalMs=10000}){
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),privateSetup=createTailscaleSetup(),verifyIntervalMs=10000,linkRegistry}){
  let verification=null,verifyTimer=null,verifyFailure=null,verifyEpoch=0,setupTask=null;
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
- const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,verification:verification?"verified":externalOrigin?"manual":null,verifyFailure,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,devices:[...devices.values()].map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed}))});
- function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false,archiveReadAllowed=false,alertsAllowed=false){
+ let saved=[],registryError=false;
+ if(linkRegistry){try{saved=linkRegistry.read();}catch{registryError=true;}}
+ function commitSaved(rows){
+  if(!linkRegistry||registryError)fail(503,"Armazenamento de vínculos indisponível");
+  try{linkRegistry.write(rows);saved=rows;}catch{registryError=true;fail(503,"Não foi possível gravar os vínculos; confira o armazenamento antes de retomar");}
+ }
+ const liveSaved=()=>saved.filter(r=>r.createdAt<=clock()&&r.expiresAt>clock());
+ const savedView=r=>({id:r.id,name:r.name,createdAt:new Date(r.createdAt).toISOString(),lastSeen:null,lastContact:null,chatModel:null,memoryAllowed:false,voiceAllowed:false,archiveReadAllowed:false,alertsAllowed:false,persistent:true,expiresAt:new Date(r.expiresAt).toISOString(),active:false});
+ const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,verification:verification?"verified":externalOrigin?"manual":null,verifyFailure,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,
+   persistence:linkRegistry?(registryError?"unavailable":"available"):"unavailable",
+   devices:[...[...devices.values()].filter(d=>!d.persistent||d.expiresAt>clock()).map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,persistent,expiresAt})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,persistent:!!persistent,expiresAt:persistent?new Date(expiresAt).toISOString():null,active:!persistent||!registryError})),...liveSaved().filter(r=>!devices.has(r.id)).map(savedView)]});
+ function liveDevice(r){
+  return {...r,createdAt:new Date(r.createdAt).toISOString(),lastSeen:null,lastContact:null,requests:[],chatModel:null,memoryAllowed:false,voiceAllowed:false,archiveReadAllowed:false,alertsAllowed:false,chatRequests:[],chatController:null,archiveRefs:new Map(),archiveUntil:0,persistent:true};
+ }
+ function pruneDevices(){for(const [id,d] of devices)if(d.persistent&&d.expiresAt<=clock()){devices.delete(id);d.chatController?.abort();}}
+ function onVerifiedOrigin(req){return !!verification&&verification.origin===externalOrigin&&req.headers.origin===externalOrigin&&req.headers.host===new URL(externalOrigin).host;}
+ function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false,archiveReadAllowed=false,alertsAllowed=false,remember=false){
+  if(typeof remember!=="boolean")fail(400,"Confirme a continuidade do vínculo");
+  if(remember&&(!verification||!linkRegistry||registryError||chatModel||memoryAllowed||voiceAllowed||archiveReadAllowed||alertsAllowed))fail(400,"Vínculo de sete dias exige ponte verificada e somente captura/documentos");
   if(typeof alertsAllowed!=="boolean"||alertsAllowed&&!alerts)fail(400,"Permissão de alertas inválida");
   if(typeof archiveReadAllowed!=="boolean")fail(400,"Permissão de arquivo inválida");
   if(typeof voiceAllowed!=="boolean"||voiceAllowed&&(!chatModel||!transcribe))fail(400,"Confirme modelo e transcrição de voz");
   if(typeof memoryAllowed!=="boolean"||memoryAllowed&&(!chatModel||!searchMemory))fail(400,"Confirme modelo e acesso à memória");
   if(chatModel!==null&&(typeof chatModel!=="string"||!chat||!chatModel.length||chatModel.length>128))fail(400,"Modelo local inválido");
   if(!localOrigin)fail(409,"Inicie a ponte primeiro");
-  if(devices.size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
-  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed};failures=[];
+  pruneDevices();if(new Set([...devices.keys(),...liveSaved().map(r=>r.id)]).size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
+  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember};failures=[];
   // Fragment is not transmitted in HTTP requests, and the code stays single-use.
   const pairingUrl=new URL(externalOrigin??localOrigin);pairingUrl.hash="pair="+code;
-  return {code,pairingUrl:pairingUrl.href,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed};
+  return {code,pairingUrl:pairingUrl.href,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember};
  }
- function revoke(id){const d=devices.get(id);if(!d)fail(404,"Dispositivo não encontrado");devices.delete(id);d.chatController?.abort();return status();}
+ function revoke(id){
+  const d=devices.get(id),stored=saved.some(r=>r.id===id);
+  if(!d&&!stored)fail(404,"Dispositivo não encontrado");
+  // Durable revocation must be saved before reporting success.
+  if(stored){try{commitSaved(saved.filter(r=>r.id!==id));}catch(e){devices.delete(id);d?.chatController?.abort();throw e;}}
+  devices.delete(id);d?.chatController?.abort();return status();
+ }
  function auth(req){
   const h=req.headers.authorization;if(typeof h!=="string"||!/^Bearer [A-Za-z0-9_-]{43}$/.test(h))fail(401,"Pareie novamente");
-  const secret=h.slice(7),device=[...devices.values()].find(d=>equalHash(secret,d.hash));
-  if(!device)fail(401,"Sessão expirada ou revogada. Pareie novamente.");
+  pruneDevices();const secret=h.slice(7),device=[...devices.values()].find(d=>equalHash(secret,d.hash));
+  if(!device||device.persistent&&(!onVerifiedOrigin(req)||registryError||device.origin!==externalOrigin||device.port!==port))fail(401,"Sessão expirada ou revogada. Pareie novamente.");
   return device;
  }
  async function handle(req,res){
@@ -133,10 +157,15 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      const b=await body(req,2048);
      // Code consumption is synchronous; concurrent requests cannot reuse it.
      if(!pair||pair.until<=clock()||typeof b?.code!=="string"||!(/^[A-Za-z0-9_-]{22}$/).test(b.code)||!equalHash(b.code,pair.hash)){failures.push(clock());fail(401,"Código inválido ou vencido");}
-     if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||devices.size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
-     const {chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed}=pair;pair=null;failures=[];const key=token(),id=randomUUID(),createdAt=new Date(clock()).toISOString();
-     devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,chatRequests:[],chatController:null,archiveRefs:new Map(),archiveUntil:0});
-     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{ }),...(memoryAllowed?{memoryAllowed:true}:{}),...(voiceAllowed?{voiceAllowed:true}:{}),...(archiveReadAllowed?{archiveReadAllowed:true}:{}),...(alertsAllowed?{alertsAllowed:true}:{})},201);
+     pruneDevices();if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||new Set([...devices.keys(),...liveSaved().map(r=>r.id)]).size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
+     const {chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember}=pair;
+     if(remember&&!onVerifiedOrigin(req))fail(403,"Use o endereço HTTPS privado verificado para vincular por sete dias");
+     pair=null;failures=[];const key=token(),id=randomUUID(),created=clock(),createdAt=new Date(created).toISOString();
+     if(remember){
+      const record={id,name:b.name.trim(),hash:hash(key),createdAt:created,expiresAt:created+LINK_LIFETIME_MS,origin:externalOrigin,port};
+      commitSaved([...liveSaved(),record]);devices.set(id,liveDevice(record));
+     }else devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,chatRequests:[],chatController:null,archiveRefs:new Map(),archiveUntil:0});
+     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{ }),...(memoryAllowed?{memoryAllowed:true}:{}),...(voiceAllowed?{voiceAllowed:true}:{}),...(archiveReadAllowed?{archiveReadAllowed:true}:{}),...(alertsAllowed?{alertsAllowed:true}:{}),...(remember?{persistent:true,expiresAt:new Date(created+LINK_LIFETIME_MS).toISOString()}: {})},201);
     }finally{inflight--;}
    }
    const device=auth(req),now=clock();device.requests=device.requests.filter(t=>t>now-60000);
@@ -144,7 +173,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    device.requests.push(now);inflight++;
    try{
     const b=await body(req,["/check","/archive-search","/archive-read","/alerts"].includes(u.pathname)?2048:u.pathname==="/archive-chat"?2*1024*1024:["/chat","/memory-chat","/memory-search"].includes(u.pathname)?65536:8*1024*1024);
-    if(devices.get(device.id)!==device||!localOrigin)fail(401,"Dispositivo revogado");
+    if(devices.get(device.id)!==device||!localOrigin||device.persistent&&(registryError||device.expiresAt<=clock()||!onVerifiedOrigin(req)))fail(401,"Dispositivo revogado");
     if(u.pathname==="/document"){
      if(!b||typeof b!=="object"||Array.isArray(b)||!["document,instance","document,instance,requestId"].includes(Object.keys(b).sort().join(","))||b.instance!==store.meta("instance")||Object.hasOwn(b,"requestId")&&(typeof b.requestId!=="string"||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(b.requestId)))fail(400,"Computador ou pedido inválido");
      saveDocumentCapture(store,b.document);
@@ -264,7 +293,8 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    return checked;
   }finally{if(setupTask===job)setupTask=null;}
  }
- async function startVerified(){
+ async function startVerified(resumeSaved=false){
+  if(typeof resumeSaved!=="boolean")fail(400,"Confirme a retomada de vínculos");
   if(server||starting||setupTask)fail(409,"Ponte já iniciada ou configuração em andamento");
   const epoch=++verifyEpoch;
   const checked=await diagnostics();
@@ -274,6 +304,11 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   if(epoch!==verifyEpoch||!opened.enabled||!server)fail(409,"Ativação cancelada");
   const marker={origin:checked.origin};
   verification=marker;verifyFailure=null;
+  if(linkRegistry&&!registryError){
+   const matching=liveSaved().filter(r=>r.origin===checked.origin&&r.port===port);
+   try{if(matching.length!==saved.length)commitSaved(matching);if(resumeSaved)for(const r of matching)devices.set(r.id,liveDevice(r));}
+   catch{ /* Fail closed for durable grants; temporary pairing remains available. */ }
+  }
   let checking=false;
   verifyTimer=setInterval(async()=>{
    if(checking||verification!==marker)return;
@@ -282,7 +317,7 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
     const check=await diagnostics();
     if(verification===marker&&(check.state!=="ready"||check.origin!==marker.origin)){
      verifyFailure=check.state==="ready"?"changed":check.state;
-     await stop();
+     try{await stop();}catch{/* closed; persistence fault is reported in status */}
     }
    }finally{checking=false;}
   },verifyIntervalMs);verifyTimer.unref();
@@ -296,11 +331,12 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   try{await starting;localOrigin="http://127.0.0.1:"+server.address().port;return status();}
   catch{server=null;externalOrigin=null;fail(503,"Porta da ponte indisponível");}finally{starting=null;}
  }
- async function stop(){
+ async function stop({preserveSaved=false}={}){
   verifyEpoch++;verification=null;clearInterval(verifyTimer);verifyTimer=null;
   if(starting)try{await starting;}catch{}
   const current=server;server=null;localOrigin=null;externalOrigin=null;pair=null;for(const d of devices.values())d.chatController?.abort();devices.clear();failures=[];
   if(current){await new Promise(resolve=>{current.close(resolve);current.closeAllConnections();});}
+  if(!preserveSaved&&saved.length)commitSaved([]);
   return status();
  }
  return {start,startVerified,configurePrivate,diagnostics,stop,status,issue,revoke};

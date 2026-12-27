@@ -7,6 +7,7 @@ import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {createServer} from "node:net";
 import {request} from "node:http";
+import {EventEmitter} from "node:events";
 const prefix=process.env.PLANB_PLAYWRIGHT;
 const {chromium}=prefix?await import(pathToFileURL(join(prefix,"node_modules/playwright/index.mjs")).href):createRequire(import.meta.url)("playwright");
 const pkg=resolve(process.env.PLANB_MOBILE_PACKAGE??"desktop-release/Plan-B"),temp=await mkdtemp(join(tmpdir(),"pb-prep-browser-")),dataDir=join(temp,"data");
@@ -98,4 +99,33 @@ try{
  await cloud.close();
  console.log("PASS: painel universal local e web, tela de 390px e ciclo de instalação simulado");
  console.log("PASS: abertura automática do painel, pastas, atualização de motores e nenhuma inferência real");
+ // Alpha 136: a real browser submits one question after an externally
+ // available fixture stops. The same prepared server then answers once.
+ await run.close();run=null;
+ let available=true,launches=0,inferences=0;
+ const model={name:"fixture:chat",size:42};
+ const localOllama={models:async()=>{if(!available)throw Error("offline");return [model];},chatModels:async()=>localOllama.models(),chat:async({model:chosen})=>{inferences++;assert.equal(chosen,model.name);return {model:chosen,text:"RESPOSTA FICTÍCIA ALPHA 136",truncated:false};}};
+ run=await startDesktop({distDir:join(pkg,"dist"),dataDir:join(temp,"demand"),port:0,mobilePort,autoStartDefault:true,ollama:localOllama,localEngineOptions:{findExecutable:()=>join(temp,"fixture-ollama.exe"),portBusy:async()=>false,recoveryPressure:()=>[],spawnProcess:()=>{launches++;available=true;const proc=new EventEmitter();proc.kill=()=>{available=false;proc.emit("exit",0);return true;};return proc;}}});
+ await page.setViewportSize({width:800,height:700});await page.goto(run.url+"/#/nucleo");
+ await page.getByRole("button",{name:"Configurações do Núcleo"}).click();
+ const motor=page.locator("summary").filter({hasText:"Motor de IA local"}).locator("..");
+ await motor.locator("summary").click();
+ const auto=motor.getByLabel("Preparar Ollama ao abrir e quando necessário no chat");
+ await auto.waitFor();assert.equal(await auto.isChecked(),true);
+ await motor.getByText("IA conversacional local disponível",{exact:true}).waitFor();
+ available=false;
+ await motor.getByRole("button",{name:"Detectar IA"}).click();
+ await motor.getByText("IA local: Ollama não acessível",{exact:true}).waitFor();
+ assert.equal(launches,0);
+ await page.getByRole("button",{name:"Voltar à conversa"}).click();
+ await page.getByRole("textbox",{name:"Escrever mensagem ao Núcleo"}).fill("Qual é o significado de uma metáfora literária?");
+ await page.getByRole("button",{name:"Enviar",exact:true}).click();
+ await page.getByText("RESPOSTA FICTÍCIA ALPHA 136",{exact:false}).waitFor();
+ assert.equal(launches,1);assert.equal(inferences,1);
+ await page.getByRole("button",{name:"Configurações do Núcleo"}).click();
+ if(await motor.getAttribute("open")===null)await motor.locator("summary").click();
+ await motor.getByText("Motor respondeu após preparação do chat",{exact:false}).waitFor();
+ assert.match(await motor.innerText(),/1\/2 tentativas nesta sessão/);
+ console.log("PASS: Alpha 136 — recuperação sob demanda antes de uma única consulta simulada no chat real");
+
 }finally{await browser?.close();await run?.close();await rm(temp,{recursive:true,force:true,maxRetries:3});}

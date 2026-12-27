@@ -15,6 +15,8 @@ import {createAlpacaPaper,parseStatement,statementPreview,reconcile,validDay,fin
 import { createGoogleCalendar,parseCalendarFile } from "./google-calendar.mjs";
 import { acquireDataLock } from "./lock.mjs";
 import { createServer } from "node:http";
+import { createConnection } from "node:net";
+import { setTimeout as waitFor } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { resolve, sep, extname, dirname, join } from "node:path";
@@ -22,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID, createHash,randomBytes,scryptSync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 
-const VERSION = "2.1-desktop-alpha.118";
+const VERSION = "2.1-desktop-alpha.119";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
@@ -172,6 +174,63 @@ export function createOllamaClient(fetchImpl=fetch){
     return r.embeddings;
   }
   return {models,chatModels,chat,embed,embeddingIdentity};
+}
+// Start only the official installed Windows CLI, never download models or terminate an external service.
+function installedOllama(){
+ if(process.platform!=="win32"||!process.env.LOCALAPPDATA)return null;
+ const path=resolve(process.env.LOCALAPPDATA,"Programs","Ollama","ollama.exe");
+ try{return statSync(path).isFile()?path:null;}catch{return null;}
+}
+function localPortBusy(){
+ return new Promise(resolve=>{
+  const socket=createConnection({host:"127.0.0.1",port:11434});
+  const done=value=>{socket.destroy();resolve(value);};
+  socket.setTimeout(1000,()=>done(true));socket.once("connect",()=>done(true));socket.once("error",e=>done(e.code!=="ECONNREFUSED"));
+ });
+}
+export function createLocalEngineManager({ollama,findExecutable=installedOllama,spawnProcess=spawn,portBusy=localPortBusy,wait=waitFor,attempts=20,intervalMs=500}){
+ let child=null,pending=null,controller=null,closed=false,result="idle";
+ const status=()=>({installed:!!findExecutable(),managed:!!child,starting:!!pending,result});
+ const terminate=()=>{if(child){try{child.kill();}catch{}}};
+ async function reachable(signal){try{await ollama.models(signal);return !signal.aborted;}catch{return false;}}
+ function start(){
+  if(closed)return Promise.resolve(status());
+  if(pending)return pending.then(()=>status());
+  controller=new AbortController();
+  const signal=controller.signal;
+  const operation=async()=>{
+   result="checking";
+   if(await reachable(signal)){result=child?"running":"external";return;}
+   if(signal.aborted)return;
+   if(child){result="unresponsive";return;}
+   const exe=findExecutable();
+   if(!exe){result="not-installed";return;}
+   if(await portBusy()){result="port-in-use";return;}
+   if(signal.aborted)return;
+   // Replace these variables case-insensitively (Windows environment names are case-insensitive).
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!["OLLAMA_HOST","OLLAMA_NO_CLOUD","OLLAMA_ORIGINS"].includes(key.toUpperCase())));
+   Object.assign(env,{OLLAMA_HOST:"127.0.0.1:11434",OLLAMA_NO_CLOUD:"1",OLLAMA_ORIGINS:""});
+   let owned;
+   try{owned=spawnProcess(exe,["serve"],{cwd:dirname(exe),env,stdio:"ignore",windowsHide:true,shell:false});}
+   catch{result="failed";return;}
+   child=owned;
+   const ended=()=>{if(child===owned){child=null;result=closed?"stopped":"exited";}};
+   owned.once("error",ended);owned.once("exit",ended);owned.unref?.();
+   result="starting";
+   const deadline=Date.now()+15000;
+   for(let i=0;i<attempts&&!signal.aborted&&child===owned&&Date.now()<deadline;i++){
+    if(await reachable(signal)&&child===owned){result="running";return;}
+    if(!signal.aborted&&child===owned)await wait(intervalMs,undefined,{signal});
+   }
+   if(!signal.aborted&&child===owned){result="unresponsive";terminate();}
+  };
+  pending=operation().catch(()=>{if(!signal.aborted)result="failed";}).finally(()=>{pending=null;controller=null;});
+  return pending.then(()=>status());
+ }
+ async function close(){
+  closed=true;controller?.abort();terminate();await pending;result="stopped";
+ }
+ return {status,start,close};
 }
 // Explicit cloud provider, fixed HTTPS destination. Credentials are only held in process memory.
 const CLAUDE_MODELS=Object.freeze(["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"]);
@@ -850,12 +909,15 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,bridgeVerifyIntervalMs=10000,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,voiceEngine,ollama=createOllamaClient(),claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,bridgeVerifyIntervalMs=10000,localEngineOptions,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine=createPdfTextEngine({executable:documentEnginePaths(dataDir).pdfText}),documentOcrEngine=createDocumentOcrEngine({tesseract:documentEnginePaths(dataDir).ocr,renderer:documentEnginePaths(dataDir).pdfRender})}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
   try{s=createStore(resolve(dataDir));memoryLinks=createMemoryLinks(s);}catch(e){s?.db.close();releaseLock();throw e;}
   const ownerAccess=createOwnerAccess(s);
+  const localEngine=createLocalEngineManager({ollama,...localEngineOptions});
+  const engineAutoKey="localEngineAutoStartV1";
+  const engineStatus=()=>({...localEngine.status(),autoStart:s.meta(engineAutoKey)===true});
   const auditDir=join(resolve(dataDir),"AutoControl");
   const autoControl=createAutoControl({auditDir,...(windowCaptureEngine?{windowCapture:windowCaptureEngine.capture,inventoryProvider:windowCaptureEngine.inventory,...(windowCaptureEngine.elements?{elementReader:windowCaptureEngine.elements}:{}),...(windowCaptureEngine.visual?{visualReader:windowCaptureEngine.visual}:{})}:{})});
   const windowAvailable=windowCaptureEngine?windowCaptureEngine.available===true:process.platform==="win32";
@@ -1580,8 +1642,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
         if(q.size||parts.length!==3)fail(404,"Rota inválida");
         const action=parts[2];
         if(action==="status"&&method==="GET"){
-          try{const models=await ollama.chatModels();return json(res,{mode:networkMode,models,state:models.length?"ready":"no-model"});}
-          catch{return json(res,{mode:networkMode,models:[],state:"unavailable"});}
+          try{const models=await ollama.chatModels();return json(res,{mode:networkMode,models,state:models.length?"ready":"no-model",engine:engineStatus()});}
+          catch{return json(res,{mode:networkMode,models:[],state:"unavailable",engine:engineStatus()});}
+        }
+        if(action==="engine-start"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a inicialização da IA local");
+          void localEngine.start();
+          return json(res,engineStatus(),202);
+        }
+        if(action==="engine-auto"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,enabled"||b.confirmed!==true||typeof b.enabled!=="boolean")fail(400,"Confirme a preferência de inicialização local");
+          s.setMeta(engineAutoKey,b.enabled);
+          return json(res,engineStatus());
         }
         if(action==="cloud-status"&&method==="GET")return json(res,claudeStatus());
         if(action==="cloud-connect"&&method==="POST"){
@@ -2308,7 +2382,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,vo
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(port,"127.0.0.1",resolve);}).catch(e=>{clearInterval(timer);clearInterval(indexTimer);try{s.db.close();}finally{releaseLock();}throw e;});
   origin="http://127.0.0.1:"+server.address().port;
   let closed=false;
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  if(s.meta(engineAutoKey)===true)void localEngine.start();
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 function openWindow(url,dataDir){

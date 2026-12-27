@@ -20,7 +20,9 @@ type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; 
 
 type ScreenCapture = {width:number;height:number;screenWidth:number;screenHeight:number;x:number;y:number;png:string;at:string};
 type LocalModel = {name:string;size:number};
-type AssistantStatus = {mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
+type LocalEngineStatus={installed:boolean;managed:boolean;starting:boolean;result:string;autoStart:boolean};
+const LOCAL_ENGINE_LABEL:Record<string,string>={checking:"Verificando motor local",starting:"Iniciando Ollama",running:"Motor iniciado pelo Plan-B",external:"Ollama já estava aberto",exited:"O motor encerrou; você pode tentar novamente",unresponsive:"Motor não respondeu; confira Ollama",failed:"Não foi possível iniciar o motor","not-installed":"Instalação padrão do Ollama não encontrada","port-in-use":"Porta local ocupada; confira o Ollama"};
+type AssistantStatus = {engine?:LocalEngineStatus;mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
 type CloudStatus={configured:boolean;models:string[];verifiedAt:string|null;mode:"offline"|"online";busy:boolean};
 type AssistantAnswer={model:string;text:string;truncated:boolean;usage?:{inputTokens:number|null;outputTokens:number|null};historyMessages?:number};
 const CLAUDE_LABEL:Record<string,string>={"claude-haiku-5-5":"Haiku 5.5 · rápido","claude-sonnet-5-5":"Sonnet 5.5 · equilibrado","claude-opus-5-5":"Opus 5.5 · avançado"};
@@ -316,6 +318,18 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const [assistantStatus,setAssistantStatus]=useState<AssistantStatus|null>(null);
   const [assistantModel,setAssistantModel]=useState(()=>localStorage.getItem("pb.assistantModel")??"");
   const [checkingAssistant,setCheckingAssistant]=useState(false);
+  const [engineBusy,setEngineBusy]=useState(false),[engineError,setEngineError]=useState("");
+  const assistantCheckLock=useRef(false),engineActionLock=useRef(false);
+  async function engineAction(action:"engine-start"|"engine-auto",enabled?:boolean){
+    if(engineActionLock.current)return;
+    engineActionLock.current=true;setEngineBusy(true);setEngineError("");
+    try{
+      const info=await api.post<LocalEngineStatus>("/api/nucleo-assistant/"+action,{confirmed:true,...(enabled===undefined?{}:{enabled})});
+      setAssistantStatus(old=>old?{...old,engine:info}:old);
+      await refreshAssistant();
+    }catch(e){setEngineError(e instanceof Error?e.message:"Não foi possível alterar o motor local");}
+    finally{engineActionLock.current=false;setEngineBusy(false);}
+  }
   const [cloudStatus,setCloudStatus]=useState<CloudStatus|null>(null),[cloudModel,setCloudModel]=useState("");
   const [engine,setEngine]=useState<"local"|"cloud">("local"),[includeRecent,setIncludeRecent]=useState(false);
   const [cloudBusy,setCloudBusy]=useState(false),[cloudError,setCloudError]=useState("");
@@ -367,12 +381,13 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   }
 
   async function refreshAssistant(){
-    setCheckingAssistant(true);
-    try{const status=await api.get<AssistantStatus>("/api/nucleo-assistant/status");setAssistantStatus(status);setAssistantModel(old=>status.models.some(m=>m.name===old)?old:status.models[0]?.name??"");}
+    if(assistantCheckLock.current)return;assistantCheckLock.current=true;setCheckingAssistant(true);
+    try{const status=await api.get<AssistantStatus>("/api/nucleo-assistant/status");setAssistantStatus(status);setAssistantModel(old=>!status.models.length||status.models.some(m=>m.name===old)?old:status.models[0].name);}
     catch{setAssistantStatus(null);}
-    finally{setCheckingAssistant(false);}
+    finally{assistantCheckLock.current=false;setCheckingAssistant(false);}
   }
   useEffect(()=>{if(!isDesktop)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);return()=>window.removeEventListener("pb:desktop-mode",changed);},[]);
+  useEffect(()=>{if(!isDesktop||state==="thinking")return;const timer=window.setInterval(()=>void refreshAssistant(),assistantStatus?.engine?.starting?2500:assistantStatus?.state==="ready"?30000:10000);return()=>window.clearInterval(timer);},[assistantStatus?.state,assistantStatus?.engine?.starting,state]);
   useEffect(()=>{if(isDesktop)localStorage.setItem("pb.assistantModel",assistantModel);},[assistantModel]);
 
 
@@ -432,7 +447,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
         r={text:reply.text+(reply.truncated?"\n\n(Resposta parcial: peça para continuar.)":""),actions:[],changed:false};
       }catch(e){
         const detail=e instanceof Error?e.message:"Não foi possível concluir a consulta";
-        r={text:"Não criei nenhuma nota. "+detail+(online?" A consulta não foi repetida automaticamente em outro motor. Se desejar, selecione IA local e envie novamente.":" Use Preparar-IA-Offline.cmd e Detectar IA caso o modelo local ainda não esteja preparado."),actions:[],changed:false};
+        r={text:"Não criei nenhuma nota. "+detail+(online?" A consulta não foi repetida automaticamente em outro motor. Se desejar, selecione IA local e envie novamente.":" Use Iniciar IA local ou Preparar-IA-Offline.cmd se ainda não houver modelo instalado."),actions:[],changed:false};
       }
     }
     const now = new Date().toISOString();
@@ -586,7 +601,13 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           <button className="chip" disabled={checkingAssistant||state==="thinking"} onClick={()=>void refreshAssistant()}>{checkingAssistant?"Detectando…":"Detectar IA"}</button>
           {!!assistantStatus?.models.length&&<select className="input" aria-label="Modelo do chat local" value={assistantModel} disabled={state==="thinking"} onChange={e=>setAssistantModel(e.target.value)}>{assistantStatus.models.map(m=><option key={m.name} value={m.name}>{m.name}</option>)}</select>}
         </div>
-        {assistantStatus?.state!=="ready"&&<span className="small muted">Na pasta do Plan-B, execute Preparar-IA-Offline.cmd uma vez com internet. Depois, mantenha o Ollama aberto; não há download automático ao conversar.</span>}
+        {assistantStatus?.engine&&<div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+          {assistantStatus.state!=="ready"&&<button className="chip" type="button" disabled={engineBusy||assistantStatus.engine.starting||state==="thinking"||!assistantStatus.engine.installed} onClick={()=>void engineAction("engine-start")}>{assistantStatus.engine.starting?"Iniciando IA…":"Iniciar IA local"}</button>}
+          <label className="small"><input type="checkbox" checked={assistantStatus.engine.autoStart} disabled={engineBusy||state==="thinking"} onChange={e=>void engineAction("engine-auto",e.target.checked)}/> Iniciar Ollama junto com Plan-B</label>
+          <span className="small muted">{assistantStatus.engine.managed?"Motor gerenciado pelo Plan-B · endereço local":assistantStatus.state==="unavailable"&&assistantStatus.engine.result==="external"?"Motor externo não respondeu":LOCAL_ENGINE_LABEL[assistantStatus.engine.result]??(assistantStatus.state==="ready"?"Motor local disponível; configuração externa não verificada":"")}</span>
+        </div>}
+        {engineError&&<span className="small" role="alert">{engineError}</span>}
+        {assistantStatus?.state!=="ready"&&<span className="small muted">Se ainda não houver instalação ou modelo, execute Preparar-IA-Offline.cmd uma vez com internet. Iniciar IA local não baixa modelos nem configura a nuvem. A busca por disponibilidade é retomada automaticamente.</span>}
         <div className="seg" aria-label="Inteligência do chat">
           <button type="button" className={engine==="local"?"on":""} disabled={state==="thinking"} onClick={()=>setEngine("local")}><Cpu size={13}/> IA local</button>
           <button type="button" className={engine==="cloud"?"on":""} disabled={state==="thinking"||cloudStatus?.mode!=="online"||!cloudStatus.configured} onClick={()=>setEngine("cloud")}><Globe size={13}/> Claude online</button>

@@ -422,7 +422,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     catch{setAssistantStatus(null);}
     finally{assistantCheckLock.current=false;setCheckingAssistant(false);}
   }
-  useEffect(()=>{if(!isDesktop)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);return()=>window.removeEventListener("pb:desktop-mode",changed);},[]);
+  useEffect(()=>{if(!isDesktop)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);window.addEventListener("pb:model-prepared",changed);return()=>{window.removeEventListener("pb:desktop-mode",changed);window.removeEventListener("pb:model-prepared",changed);};},[]);
   useEffect(()=>{if(!isDesktop||state==="thinking")return;const timer=window.setInterval(()=>void refreshAssistant(),assistantStatus?.engine?.starting||assistantStatus?.engine?.recovery?.state==="waiting"||assistantStatus?.engine?.recovery?.state==="recovering"||assistantStatus?.engine?.recovery?.state==="busy"?2500:assistantStatus?.state==="ready"?30000:10000);return()=>window.clearInterval(timer);},[assistantStatus?.state,assistantStatus?.engine?.starting,assistantStatus?.engine?.recovery?.state,state]);
   useEffect(()=>{if(isDesktop)localStorage.setItem("pb.assistantModel",assistantModel);},[assistantModel]);
 

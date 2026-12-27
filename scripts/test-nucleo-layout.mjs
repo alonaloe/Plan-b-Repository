@@ -55,9 +55,11 @@ try{
  }
  const mobile=await bridge("start",{origin:""}),pair=await bridge("pair");
  await size(390,720);await call("Page.navigate",{url:mobile.localUrl});
- await until(()=>ev("!!document.querySelector('#testConnection') && !document.querySelector('#pair').disabled"));
+ // Wait for the module initialization, not just parsed HTML (the pairing click needs its listener).
+ await until(()=>ev("!!document.querySelector('#testConnection') && document.querySelector('#sync').disabled && !document.querySelector('#pair').disabled && document.querySelector('#storageStatus').textContent.startsWith('Interface offline')"),20000);
  await ev(`document.querySelector('#code').value=${JSON.stringify(pair.code)};document.querySelector('#pair').click()`);
- await until(()=>ev("document.querySelector('#connection')?.textContent==='PC conectado' && !document.querySelector('#testConnection').disabled"));
+ try{await until(()=>ev("document.querySelector('#connection')?.textContent==='PC conectado' && !document.querySelector('#testConnection').disabled"),20000);}
+ catch(e){console.log("Mobile pairing diagnostics",await ev("({connection:document.querySelector('#connection')?.textContent,pairStatus:document.querySelector('#pairStatus')?.textContent,syncStatus:document.querySelector('#syncStatus')?.textContent,storageStatus:document.querySelector('#storageStatus')?.textContent})"));throw e;}
  await ev("document.querySelector('#testConnection').closest('details').open=true;document.querySelector('#testConnection').click()");
  await until(()=>ev("document.querySelector('#connectionTestStatus')?.textContent.includes('3/3 confirmações')"));
  const diagnostic=await ev("document.querySelector('#connectionTestStatus').textContent");assert.match(diagnostic,/Conexão confirmada.*mediana.*ms/);

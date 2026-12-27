@@ -24,9 +24,14 @@ type LocalEngineStatus={installed:boolean;managed:boolean;starting:boolean;resul
 type EngineResources={at:string;cpuPercent:number|null;memoryFreeMiB:number;memoryTotalMiB:number;memoryUsedPercent:number|null;serverRssMiB:number;diskFreeMiB:number|null;pressure:string[]};
 const RECOVERY_LABELS:Record<string,string>={waiting:"Nova tentativa programada",busy:"Aguardando fim da operação local",recovering:"Recuperando motor local",recovered:"Motor recuperado",blocked:"Recuperação suspensa por falta de recursos; tente manualmente",limit:"Limite de recuperação desta sessão atingido",failed:"Recuperação não concluída; revise o motor",external:"Serviço externo encontrado; não gerenciado",cancelled:"Recuperação cancelada"};
 const LOCAL_ENGINE_LABEL:Record<string,string>={checking:"Verificando motor local",starting:"Iniciando Ollama",running:"Motor iniciado pelo Plan-B",external:"Ollama já estava aberto",exited:"O motor encerrou; você pode tentar novamente",unresponsive:"Motor não respondeu; confira Ollama",failed:"Não foi possível iniciar o motor","not-installed":"Instalação padrão do Ollama não encontrada","port-in-use":"Porta local ocupada; confira o Ollama"};
-type AssistantStatus = {engine?:LocalEngineStatus;resources?:EngineResources;mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
+type LocalMetrics={totalMs:number|null;loadMs:number|null;promptTokens:number|null;promptMs:number|null;outputTokens:number|null;generationMs:number|null;tokensPerSecond:number|null};
+type PerformanceSample={at:string;model:string;elapsedMs:number;metrics:LocalMetrics|null};
+type LoadedPerformance={at:string;loaded:{state:"available"|"unavailable";models:{name:string;sizeBytes:number;vramBytes:number|null;contextTokens:number|null}[]};recent:PerformanceSample[]};
+const seconds=(v:number|null|undefined)=>v==null?"indisponível":(v/1000).toFixed(2)+" s";
+const gib=(v:number|null)=>v==null?"indisponível":(v/1073741824).toFixed(2)+" GiB";
+type AssistantStatus = {latestPerformance?:PerformanceSample|null;engine?:LocalEngineStatus;resources?:EngineResources;mode:"offline"|"online";models:LocalModel[];state:"ready"|"no-model"|"unavailable"};
 type CloudStatus={configured:boolean;models:string[];verifiedAt:string|null;mode:"offline"|"online";busy:boolean};
-type AssistantAnswer={model:string;text:string;truncated:boolean;usage?:{inputTokens:number|null;outputTokens:number|null};historyMessages?:number};
+type AssistantAnswer={model:string;text:string;truncated:boolean;usage?:{inputTokens:number|null;outputTokens:number|null};historyMessages?:number;performance?:PerformanceSample};
 const CLAUDE_LABEL:Record<string,string>={"claude-haiku-5-5":"Haiku 5.5 · rápido","claude-sonnet-5-5":"Sonnet 5.5 · equilibrado","claude-opus-5-5":"Opus 5.5 · avançado"};
 type ContextRef = {id:number;title:string;source:string;start:number;excerpt:string;digest:string};
 type LocalAiReply = {profileApplied?:boolean;model:string;text:string;references:Array<{id:number;title:string;source:string}>;truncated:boolean};
@@ -320,6 +325,14 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
   const [assistantStatus,setAssistantStatus]=useState<AssistantStatus|null>(null);
   const [assistantModel,setAssistantModel]=useState(()=>localStorage.getItem("pb.assistantModel")??"");
   const [checkingAssistant,setCheckingAssistant]=useState(false);
+  const [performanceView,setPerformanceView]=useState<LoadedPerformance|null>(null),[checkingPerformance,setCheckingPerformance]=useState(false),[performanceError,setPerformanceError]=useState("");
+  const performanceLock=useRef(false);
+  async function refreshPerformance(){
+    if(performanceLock.current)return;performanceLock.current=true;setCheckingPerformance(true);setPerformanceError("");
+    try{setPerformanceView(await api.get<LoadedPerformance>("/api/nucleo-assistant/performance"));}
+    catch(e){setPerformanceError(e instanceof Error?e.message:"Diagnóstico indisponível");setPerformanceView(null);}
+    finally{performanceLock.current=false;setCheckingPerformance(false);}
+  }
   const [engineBusy,setEngineBusy]=useState(false),[engineError,setEngineError]=useState("");
   const assistantCheckLock=useRef(false),engineActionLock=useRef(false);
   async function engineAction(action:"engine-start"|"engine-auto"|"engine-recovery",enabled?:boolean){
@@ -446,6 +459,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
           ?await askDesktop("/api/nucleo-assistant/cloud-chat",{prompt:t,model:cloudModel,includeRecent,confirmed:true})
           :await askDesktop("/api/nucleo-assistant/chat",{prompt:t,...(assistantModel?{model:assistantModel}:{})});
         usedModel=reply.model;usedCloud=online;cloudUsage=reply.usage;
+        if(!online&&reply.performance){const sample=reply.performance;setAssistantStatus(old=>old?{...old,latestPerformance:sample}:old);setPerformanceView(old=>old?{...old,recent:[sample,...old.recent].slice(0,12)}:old);}
         r={text:reply.text+(reply.truncated?"\n\n(Resposta parcial: peça para continuar.)":""),actions:[],changed:false};
       }catch(e){
         const detail=e instanceof Error?e.message:"Não foi possível concluir a consulta";
@@ -621,6 +635,27 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
             {!!assistantStatus.resources.pressure.length&&<span className="small" role="status">Pressão detectada: {assistantStatus.resources.pressure.map(p=>(({memory:"RAM",disk:"disco",cpu:"CPU"} as Record<string,string>)[p]??p)).join(", ")}. A recuperação automática fica suspensa se houver pressão no momento da tentativa.</span>}
           </div>
         </details>}
+        <details>
+          <summary className="small" style={{cursor:"pointer"}}>Desempenho da IA local {assistantStatus?.latestPerformance?.metrics?.tokensPerSecond!=null?"· "+assistantStatus.latestPerformance.metrics.tokensPerSecond.toFixed(1)+" tokens/s":""}</summary>
+          <div style={{display:"grid",gap:8,marginTop:8}}>
+            {assistantStatus?.latestPerformance?<div className="panel" style={{padding:10,display:"grid",gap:4}}>
+              <strong>Última resposta local · {assistantStatus.latestPerformance.model}</strong>
+              <span className="small">Tempo no servidor Plan-B: {seconds(assistantStatus.latestPerformance.elapsedMs)} · Motor Ollama: {seconds(assistantStatus.latestPerformance.metrics?.totalMs)}</span>
+              <span className="small">Carregamento: {seconds(assistantStatus.latestPerformance.metrics?.loadMs)} · Geração: {seconds(assistantStatus.latestPerformance.metrics?.generationMs)}</span>
+              <span className="small">Tokens de entrada: {assistantStatus.latestPerformance.metrics?.promptTokens??"—"} · Saída: {assistantStatus.latestPerformance.metrics?.outputTokens??"—"} · Velocidade: {assistantStatus.latestPerformance.metrics?.tokensPerSecond==null?"indisponível":assistantStatus.latestPerformance.metrics.tokensPerSecond.toFixed(1)+" tokens/s"}</span>
+              <span className="small muted">{new Date(assistantStatus.latestPerformance.at).toLocaleTimeString("pt-BR")} · Métricas do motor quando fornecidas; não incluem comandos simples nem Claude.</span>
+            </div>:<span className="small muted">Converse com a IA local para medir a resposta, sem pergunta adicional.</span>}
+            <button className="chip" type="button" disabled={checkingPerformance||state==="thinking"} onClick={()=>void refreshPerformance()}>{checkingPerformance?"Consultando…":"Atualizar modelos em memória"}</button>
+            {performanceError&&<span role="alert" className="small">{performanceError}</span>}
+            {performanceView&&<>
+              <strong className="small">Modelos GGUF em memória · {new Date(performanceView.at).toLocaleTimeString("pt-BR")}</strong>
+              {performanceView.loaded.state==="unavailable"?<span className="small muted">Ollama não retornou a lista de modelos carregados.</span>:!performanceView.loaded.models.length?<span className="small muted">Nenhum modelo GGUF local confirmado em memória nesta amostra.</span>:performanceView.loaded.models.map(m=><div key={m.name} className="panel" style={{padding:8}}><strong>{m.name}</strong><div className="small">Tamanho carregado: {gib(m.sizeBytes)} · VRAM informada: {gib(m.vramBytes)} · Contexto: {m.contextTokens??"—"} tokens</div></div>)}
+              <span className="small muted">Tamanho e VRAM informados por Ollama; não são medição de RAM do sistema. A lista pode mudar após a amostra.</span>
+              {!!performanceView.recent.length&&<details><summary className="small">Respostas recentes desta sessão ({performanceView.recent.length}/12)</summary>{performanceView.recent.map((r,i)=><div key={r.at+"-"+i} className="small" style={{padding:"4px 0"}}>{r.model} · {seconds(r.elapsedMs)} · {r.metrics?.tokensPerSecond==null?"velocidade indisponível":r.metrics.tokensPerSecond.toFixed(1)+" tokens/s"}</div>)}</details>}
+            </>}
+            <span className="small muted">Só números de desempenho e nome do modelo, mantidos em memória até fechar o servidor. Nenhum conteúdo de conversa neste diagnóstico.</span>
+          </div>
+        </details>
         {engineError&&<span className="small" role="alert">{engineError}</span>}
         {assistantStatus?.state!=="ready"&&<span className="small muted">Se ainda não houver instalação ou modelo, execute Preparar-IA-Offline.cmd uma vez com internet. Iniciar IA local não baixa modelos nem configura a nuvem. A busca por disponibilidade é retomada automaticamente.</span>}
         <div className="seg" aria-label="Inteligência do chat">

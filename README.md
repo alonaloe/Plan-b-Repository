@@ -125,3 +125,8 @@ Portabilidade de pontos GPX/KML, duração/franquia/cobertura nos seguros e suge
 ### Alpha 125 — janela própria do Windows
 
 O pacote Windows x64 inclui `Plan-B.exe`, uma janela WinForms com WebView2, e inicia/encerra seu próprio servidor local. Não precisa abrir o navegador padrão para usar o sistema. A interface React original e o banco em `Dados` são mantidos. O runtime Microsoft Edge WebView2 precisa estar instalado; .NET e Node vão no pacote. Extraia em pasta nova, feche ambas as versões e copie `Dados` após backup. O launcher de manutenção segue disponível; não execute simultaneamente o servidor avulso na mesma porta. Links HTTPS externos pedem confirmação e abrem no navegador padrão. Não é Opera embutido, nem acesso à sessão do ChatGPT ou sincronização automática. A janela é ainda experimental e não assinada.
+
+
+### Alpha 126 — área de navegação
+
+Na janela nativa, menu Navegação abre uma área web separada no próprio Plan-B. Tem atalhos ChatGPT, Google, Claude e Gemini, endereço HTTPS público, voltar/avançar e copiar link revisado (sem query/fragmento) para Captura rápida. Voltar ao Plan-B encerra a visualização web e preserva a tela local; o perfil independente fica em Dados/Navegacao-Web. Navegação requer internet e é independente do seletor local/nuvem da IA. Sem ponte web-host, envio automático ao Hub, importação de sessão Opera, downloads ou pop-ups. A política de URL não é isolamento de rede completo; nenhum login ou site externo real foi validado. Use o navegador padrão quando o site exigir recursos incompatíveis. Não compartilhar a pasta de perfil do navegador nem copiar cookies entre instalações.

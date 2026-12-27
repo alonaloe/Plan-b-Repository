@@ -11,7 +11,7 @@ static class Program
     {
         if (args.SequenceEqual(new[]{"--policy-test"}))
         {
-            Environment.ExitCode = LocalPolicy.Check() ? 0 : 1;
+            Environment.ExitCode = LocalPolicy.Check() && BrowserPolicy.Check() ? 0 : 1;
             return;
         }
         bool smoke = args.SequenceEqual(new[]{"--smoke-test"});
@@ -59,6 +59,8 @@ sealed class PlanBWindow : Form
     readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
         Text = "Iniciando Plan-B no computador…", ForeColor = Color.FromArgb(224,164,88), Font = new Font("Segoe UI", 15) };
     readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
+    readonly MenuStrip menu = new() { Visible = false, Dock = DockStyle.Top };
+    BrowserPane? browser;
     Process? server;
     string? smokeProfile;
     bool closing, allowClose;
@@ -73,6 +75,14 @@ sealed class PlanBWindow : Form
         MinimumSize = new Size(380, 480);
         Controls.Add(view);
         Controls.Add(status);
+        var plan = new ToolStripMenuItem("Plan-B");
+        plan.Click += (_, _) => CloseBrowser();
+        var navigation = new ToolStripMenuItem("Navegação");
+        navigation.Click += async (_, _) => await ShowBrowser();
+        menu.Items.Add(plan);
+        menu.Items.Add(navigation);
+        Controls.Add(menu);
+        MainMenuStrip = menu;
         Shown += async (_, _) => await StartAsync();
         FormClosing += CloseAsync;
     }
@@ -151,13 +161,41 @@ sealed class PlanBWindow : Form
                         await Task.Delay(200);
                     }
                     if (!success) Result = 3;
+                    else {
+                        var pane = new BrowserPane(Path.Combine(smokeProfile!, "Teste-Web"), true, () => {});
+                        Controls.Add(pane); pane.BringToFront();
+                        try { if (!await pane.SmokeAsync(origin)) Result = 5; }
+                        finally { pane.Dispose(); }
+                    }
                 } catch { Result = 3; }
                 Close();
             };
-            status.Visible = false; view.Visible = true; view.BringToFront();
+            status.Visible = false; view.Visible = true; view.BringToFront(); menu.Visible = !smoke; menu.BringToFront();
             core.Navigate(origin.AbsoluteUri);
         }
         catch (Exception ex) { if (!closing) Fail(ex is WebView2RuntimeNotFoundException ? "Microsoft WebView2 Runtime não encontrado. Instale-o pela página oficial da Microsoft." : ex.Message); }
+    }
+    async Task ShowBrowser(string? url = null)
+    {
+        if (closing || Result != 0 || view.CoreWebView2 == null) return;
+        if (browser != null) { if (url != null) browser.Navigate(url); return; }
+        var pane = new BrowserPane(Path.Combine(root, "Dados", "Navegacao-Web"), false, CloseBrowser);
+        browser = pane;
+        Controls.Add(pane);
+        view.Visible = false; pane.BringToFront(); menu.BringToFront();
+        try {
+            await pane.InitializeAsync();
+            if (browser == pane && url != null) pane.Navigate(url);
+        } catch {
+            if (browser == pane) { CloseBrowser(); MessageBox.Show(this, "Não foi possível iniciar a navegação. O Plan-B local continua disponível.", "Plan-B"); }
+        }
+    }
+    void CloseBrowser()
+    {
+        if (browser == null) return;
+        var pane = browser; browser = null;
+        Controls.Remove(pane); pane.Dispose();
+        if (!closing) { view.Visible = true; view.BringToFront(); menu.BringToFront(); }
     }
     void VerifyBootstrap()
     {
@@ -177,6 +215,11 @@ sealed class PlanBWindow : Form
     void OpenExternal(string url)
     {
         if (smoke || !LocalPolicy.External(url)) return;
+        if (BrowserPolicy.PublicHttps(url, out _)) {
+            var choice = MessageBox.Show(this, "Abrir dentro da área de navegação isolada do Plan-B?\n" + new Uri(url).GetLeftPart(UriPartial.Authority) + "\nSim = dentro do Plan-B; Não = escolher navegador padrão.", "Navegação", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (choice == DialogResult.Yes) { _ = ShowBrowser(url); return; }
+            if (choice == DialogResult.Cancel) return;
+        }
         if (MessageBox.Show(this, "Abrir este link HTTPS no navegador padrão do Windows?\n"+new Uri(url).GetLeftPart(UriPartial.Authority),
             "Link externo ao Plan-B", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             try { Process.Start(new ProcessStartInfo(url){UseShellExecute=true}); } catch { MessageBox.Show(this,"Não foi possível abrir o link."); }
@@ -198,6 +241,7 @@ sealed class PlanBWindow : Form
         status.Text = "Encerrando servidor local e preservando o banco…";
         view.Visible=false; status.Visible=true; status.BringToFront();
         // Dispose the view before requesting shutdown; it may hold live HTTP connections.
+        CloseBrowser();
         view.Dispose();
         if (server != null)
         {

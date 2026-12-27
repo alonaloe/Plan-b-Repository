@@ -23,8 +23,8 @@ async function desktop(action,body){
  assert.equal(r.status,200,action+": "+await r.clone().text());return r.json();
 }
 async function condition(selector,text){await page.waitForFunction(({selector,text})=>document.querySelector(selector)?.textContent.includes(text),{selector,text});}
-async function pair(){
- const ticket=await desktop("pair",{});assert.equal(new URL(ticket.pairingUrl).hash,"#pair="+ticket.code);
+async function pair(permissions={}){
+ const ticket=await desktop("pair",permissions);assert.equal(new URL(ticket.pairingUrl).hash,"#pair="+ticket.code);
  const before=(await desktop("status")).devices.length;
  await page.goto(ticket.pairingUrl);
  await page.waitForFunction(code=>document.querySelector("#code")?.value===code&&!location.hash,ticket.code);
@@ -66,6 +66,16 @@ try{
  assert.equal(await page.locator("#installDevice").isHidden(),true);
 
  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+ await condition("#capabilityStatus","Permissões confirmadas");
+ assert.equal(await page.locator('[data-capability="chat"]').isDisabled(),true);
+ assert.equal(await page.locator('[data-capability="capture"]').isEnabled(),true);
+ // Browser-side stored permission flags are not authority. Reload must confirm actual token scope.
+ await page.evaluate(()=>{const saved=JSON.parse(localStorage.getItem("pb-mobile-session"));Object.assign(saved,{chatModel:"forged:model",memoryAllowed:true,voiceAllowed:true,archiveReadAllowed:true,alertsAllowed:true});localStorage.setItem("pb-mobile-session",JSON.stringify(saved));});
+ await page.reload();await condition("#capabilityStatus","Permissões confirmadas");
+ for(const k of ["chat","memory","voice","archives","alerts"])assert.equal(await page.locator('[data-capability="'+k+'"]').isDisabled(),true);
+ assert.equal(await page.locator("#ask").isDisabled(),true);
+ assert.equal(await page.locator("#memoryPanel").isHidden(),true);
+
  await clearLink();
  await capture("Anotação sem vínculo A",1);await document("offline-a.txt",1);
  // Reload the actual cached PWA while network is physically disabled in the browser.
@@ -84,6 +94,23 @@ try{
  await pc.close();pc=null;await start("pc-a");await pair();await condition("#pending","0");
  await page.locator("#sendDocument").click();await condition("#documentCount","0 documento(s)");
  assert.equal((await cards()).filter(x=>x.card.body==="Somente para PC A").length,1);
+ // Independent archive/alert scopes without chat: same universal catalog enables only granted destinations.
+ await clearLink();await pair({archiveReadAllowed:true,alertsAllowed:true});await condition("#capabilityStatus","Permissões confirmadas");
+ for(const key of ["archives","alerts"])assert.equal(await page.locator('[data-capability="'+key+'"]').isEnabled(),true);
+ assert.equal(await page.locator('[data-capability="chat"]').isDisabled(),true);
+ await page.locator('[data-capability="archives"]').click();assert.equal(await page.locator("#pcArchiveQuery").evaluate(e=>document.activeElement===e),true);
+ await context.setOffline(true);await condition("#capabilityStatus","Aguardando confirmação");
+ assert.equal(await page.locator('[data-capability="archives"]').isDisabled(),true);
+ assert.equal(await page.locator('[data-capability="capture"]').isEnabled(),true);
+ await context.setOffline(false);await condition("#capabilityStatus","Permissões confirmadas");
+ const lastDevice=(await desktop("status")).devices.at(-1);
+ await desktop("revoke",{id:lastDevice.id});
+ await page.locator("#testConnection").evaluate(e=>e.closest("details").open=true);
+ await page.locator("#testConnection").click();
+ await condition("#connection","Sem vínculo · fila do último PC");
+ assert.equal(await page.locator('[data-capability="alerts"]').isDisabled(),true);
+ assert.equal(await page.evaluate(()=>localStorage.getItem("pb-mobile-session")),null);
  assert.deepEqual(errors,[]);
+ console.log("PASS: escopos confirmados, flags adulteradas rejeitadas na interface, revogação, offline e atalhos");
  console.log("PASS: outra instalação na mesma origem não recebe dados; recuperação de A mantém recibos");
 }finally{await context?.close();await browser?.close();await pc?.close();await rm(temp,{recursive:true,force:true});}

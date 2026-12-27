@@ -16,6 +16,7 @@ async function walk(dir, prefix = "") {
 // The private gateway gets the same installation code, not the main app APIs.
 if (await stat(join(root,"mobile")).then(s=>s.isDirectory()).catch(()=>false)) {
   await copyFile(new URL("../src/device-install.mjs", import.meta.url),join(root,"mobile","device-install.js"));
+  await copyFile(new URL("../desktop/mobile-capabilities.mjs", import.meta.url),join(root,"mobile","mobile-capabilities.js"));
 }
 
 const files = (await walk(root)).filter(p => p !== "sw.js" && !p.endsWith(".map") && p !== "_redirects" && p !== "_headers").sort();

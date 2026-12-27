@@ -6,13 +6,14 @@ import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {join} from "node:path";
 import {saveCapture,normalizeCapture,saveDocumentCapture} from "./quick-capture.mjs";
+import {mobileCapabilities,MOBILE_CAPABILITY_SCHEMA} from "./mobile-capabilities.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const token=()=>randomBytes(32).toString("base64url");
 const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const equalHash=(a,b)=>same(hash(a),b);
 const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",webmanifest:"application/manifest+json",png:"image/png"};
-const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/device-install.js":["mobile/device-install.js","js"],"/connection-test.js":["mobile/connection-test.js","js"],"/pairing.js":["mobile/pairing.js","js"],"/queue.js":["mobile/queue.js","js"],"/document-queue.js":["mobile/document-queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
+const files={"/":["mobile/index.html","html"],"/app.js":["mobile/app.js","js"],"/device-install.js":["mobile/device-install.js","js"],"/mobile-capabilities.js":["mobile/mobile-capabilities.js","js"],"/connection-test.js":["mobile/connection-test.js","js"],"/pairing.js":["mobile/pairing.js","js"],"/queue.js":["mobile/queue.js","js"],"/document-queue.js":["mobile/document-queue.js","js"],"/speech.js":["mobile/speech.js","js"],"/history.js":["mobile/history.js","js"],"/sw.js":["mobile/sw.js","js"],"/style.css":["mobile/style.css","css"],"/manifest.webmanifest":["mobile/manifest.webmanifest","webmanifest"],"/icon-192.png":["icon-192.png","png"],"/icon-512.png":["icon-512.png","png"]};
 export function validateMobileOrigin(raw){
  if(raw==="")return null;
  if(typeof raw!=="string"||raw.length>250)fail(400,"Informe a URL HTTPS privada do Tailscale");
@@ -152,9 +153,11 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      return json(res,{instance:store.meta("instance"),saved:true,...(b.requestId?{requestId:b.requestId}:{})});
     }
     if(u.pathname==="/check"){
-     if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).length)fail(400,"Verificação sem dados");
+     if(!b||typeof b!=="object"||Array.isArray(b))fail(400,"Verificação inválida");
+     const keys=Object.keys(b);
+     if(keys.length&&(keys.length!==1||keys[0]!=="capabilities"||b.capabilities!==MOBILE_CAPABILITY_SCHEMA))fail(400,"Verificação sem dados ou versão de capacidades inválida");
      device.lastContact=new Date(clock()).toISOString();
-     return json(res,{connected:true,instance:store.meta("instance")});
+     return json(res,{connected:true,instance:store.meta("instance"),...(keys.length?{capabilities:mobileCapabilities(device)}:{})});
     }
     if(u.pathname==="/alerts"){
      if(!device.alertsAllowed||!alerts)fail(403,"Pendências não autorizadas para este dispositivo");

@@ -1,0 +1,148 @@
+// Acquisition of pinned, non-executable model/language data only.
+// No arbitrary URL, archive extraction, process launch, overwrite or update.
+import {createHash,randomUUID} from "node:crypto";
+import {lstatSync,realpathSync,mkdirSync} from "node:fs";
+import {open,link,unlink,lstat,realpath} from "node:fs/promises";
+import {join,resolve,relative} from "node:path";
+import {createStorageProbe} from "./model-preparation.mjs";
+const MiB=1048576;
+const tessRef="65727574dfcd264acbb0c3e07860e4e9e9b22185";
+const whisperRef="0b364b566045a405be7225ee1e415a073e04da77";
+const tessFolder=Object.freeze(["Documentos","Tesseract","tessdata"]);
+const whisperFolder=Object.freeze(["Voz"]);
+const allowHf=Object.freeze(["huggingface.co","cas-bridge.xethub.hf.co","cdn-lfs.huggingface.co","cdn-lfs.hf.co","cdn-lfs-us-1.hf.co"]);
+export const COMPONENT_DATA=Object.freeze([
+ {id:"whisper-base",label:"Voz · Whisper base multilíngue",name:"ggml-base.bin",folder:whisperFolder,version:whisperRef,size:147951465,sha256:"60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",url:"https://huggingface.co/ggerganov/whisper.cpp/resolve/"+whisperRef+"/ggml-base.bin",hosts:allowHf},
+ {id:"ocr-por",label:"OCR portátil · português",name:"por.traineddata",folder:tessFolder,version:"tessdata_fast 4.1.0",size:1982756,sha256:"c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb",url:"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/"+tessRef+"/por.traineddata",hosts:Object.freeze(["raw.githubusercontent.com"])},
+ {id:"ocr-eng",label:"OCR portátil · inglês",name:"eng.traineddata",folder:tessFolder,version:"tessdata_fast 4.1.0",size:4113088,sha256:"7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",url:"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/"+tessRef+"/eng.traineddata",hosts:Object.freeze(["raw.githubusercontent.com"])}
+].map(Object.freeze));
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+const abort=signal=>{if(signal?.aborted)fail(409,"Preparação cancelada");};
+const samePath=(a,b)=>relative(a,b)==="";
+const safeRoot=path=>!path.startsWith("\\")&&!path.startsWith("//");
+function directory(path){
+ try{const s=lstatSync(path);return s.isDirectory()&&!s.isSymbolicLink()&&samePath(path,realpathSync(path))?"ready":"blocked";}
+ catch(e){return e.code==="ENOENT"?"missing":"blocked";}
+}
+function destination(root,asset,prepare=false){
+ if(!safeRoot(root)||directory(root)!=="ready")return {state:"blocked"};
+ let folder=root;
+ for(const item of asset.folder){
+  folder=join(folder,item);let state=directory(folder);
+  if(state==="missing"&&prepare){try{mkdirSync(folder);}catch(e){if(e.code!=="EEXIST")return {state:"blocked"};}state=directory(folder);}
+  if(state!=="ready")return {state};
+ }
+ const file=join(folder,asset.name);
+ try{const s=lstatSync(file);return {folder,file,state:s.isFile()&&!s.isSymbolicLink()&&samePath(file,realpathSync(file))?"present":"blocked"};}
+ catch(e){return {folder,file,state:e.code==="ENOENT"?"missing":"blocked"};}
+}
+function getAsset(id,catalog=COMPONENT_DATA){const a=catalog.find(x=>x.id===id);if(!a)fail(400,"Componente fora do catálogo");return a;}
+const publicAsset=(asset,state)=>({id:asset.id,label:asset.label,name:asset.name,version:asset.version,size:asset.size,sha256:asset.sha256,destination:["Dados",...asset.folder,asset.name].join("/"),state});
+// Used by fixed catalog and protocol tests, never with paths/URLs from HTTP.
+export async function downloadComponent(asset,handle,{signal,onProgress=()=>{},fetchImpl=fetch,idleMs=45000,deadlineMs=30*60000}={}){
+ abort(signal);
+ const idle=new AbortController(),combined=AbortSignal.any([signal,idle.signal,AbortSignal.timeout(deadlineMs)]);
+ let timer,reader,response,written=0;
+ const touch=()=>{clearTimeout(timer);timer=setTimeout(()=>idle.abort(),idleMs);timer.unref?.();};
+ try{
+  let url=asset.url;
+  for(let redirect=0;redirect<=4;redirect++){
+   const u=new URL(url);if(u.protocol!=="https:"||u.username||u.password||u.port||u.hash||!asset.hosts.includes(u.hostname))fail(503,"Destino de transferência não autorizado");
+   touch();response=await fetchImpl(u.href,{redirect:"manual",signal:combined,headers:{"user-agent":"Plan-B-Desktop/2.1","accept":"application/octet-stream","accept-encoding":"identity"}});
+   if(![301,302,303,307,308].includes(response.status))break;
+   const location=response.headers.get("location");await response.body?.cancel().catch(()=>{});
+   if(!location||redirect===4)fail(503,"Redirecionamento não autorizado");
+   try{url=new URL(location,u).href;}catch{fail(503,"Redirecionamento inválido");}
+  }
+  if(response?.status!==200||!response.body)fail(503,"Fonte oficial indisponível");
+  const length=response.headers.get("content-length"),encoding=response.headers.get("content-encoding");
+  if((length!==null&&(!/^\d+$/.test(length)||Number(length)!==asset.size))||(encoding&&encoding!=="identity"))fail(503,"Tamanho ou codificação divergente");
+  reader=response.body.getReader();const hash=createHash("sha256");
+  for(;;){
+   abort(combined);const {value,done}=await reader.read();if(done)break;touch();
+   written+=value.byteLength;if(written>asset.size)fail(503,"Transferência excedeu tamanho fixado");
+   hash.update(value);let offset=0;while(offset<value.byteLength){abort(combined);const r=await handle.write(value,offset,value.byteLength-offset,null);if(!r.bytesWritten)fail(503,"Gravação interrompida");offset+=r.bytesWritten;}
+   onProgress(written);
+  }
+  abort(combined);if(written!==asset.size||hash.digest("hex")!==asset.sha256)fail(503,"Integridade do componente divergente");
+  await handle.sync();abort(combined);
+ }finally{clearTimeout(timer);if(reader){await reader.cancel().catch(()=>{});reader.releaseLock();}else await response?.body?.cancel().catch(()=>{});}
+}
+async function hashFile(handle,size,signal,onProgress=()=>{}){
+ const stat=await handle.stat();if(!stat.isFile()||stat.size!==size)return null;
+ const hash=createHash("sha256"),buffer=Buffer.alloc(256*1024);let position=0;
+ while(position<size){abort(signal);const {bytesRead}=await handle.read(buffer,0,Math.min(buffer.length,size-position),position);if(!bytesRead)return null;hash.update(buffer.subarray(0,bytesRead));position+=bytesRead;onProgress(position);}
+ abort(signal);const end=await handle.stat();if(end.size!==stat.size||end.mtimeMs!==stat.mtimeMs||end.ctimeMs!==stat.ctimeMs)return null;
+ return hash.digest("hex");
+}
+const sameFile=(a,b)=>a.isFile()&&b.isFile()&&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
+export function createComponentClient({dataDir,platform=process.platform,fetchImpl=fetch,storage=createStorageProbe(),download=downloadComponent,catalog=COMPONENT_DATA}={}){
+ const root=resolve(dataDir),supported=platform==="win32";
+ const status=()=>catalog.map(a=>publicAsset(a,destination(root,a).state));
+ async function verify(id,signal,onProgress){
+  if(!supported)fail(405,"Preparação assistida disponível no Windows");
+  const asset=getAsset(id,catalog),d=destination(root,asset);if(d.state!=="present")fail(409,"Arquivo ausente ou bloqueado");
+  abort(signal);const before=await lstat(d.file);if(!samePath(d.file,await realpath(d.file))||!before.isFile()||before.isSymbolicLink())fail(409,"Arquivo bloqueado");
+  const handle=await open(d.file,"r");
+  try{
+   const opened=await handle.stat();if(!sameFile(opened,before))fail(409,"Arquivo alterado durante verificação");
+   const sha=await hashFile(handle,asset.size,signal,onProgress);
+   if(!sameFile(await handle.stat(),await lstat(d.file))||destination(root,asset).state!=="present")fail(409,"Arquivo alterado durante verificação");
+   return sha===asset.sha256?"verified":"different";
+  }finally{await handle.close();}
+ }
+ async function acquire(id,signal,onProgress=()=>{},onPhase=()=>{}){
+  if(!supported)fail(405,"Preparação assistida disponível no Windows");
+  const asset=getAsset(id,catalog);abort(signal);
+  const before=destination(root,asset);if(before.state!=="missing")fail(409,"Destino já existe ou está bloqueado; nenhum arquivo será substituído");
+  const expected=join(root,...asset.folder),space=await storage(expected);abort(signal);
+  if(space?.state!=="measured"||!Number.isSafeInteger(space.freeMiB)||space.freeMiB<Math.ceil(asset.size/MiB)+256)fail(507,"Espaço de armazenamento insuficiente ou não confirmado");
+  const d=destination(root,asset,true);if(d.state!=="missing"||!d.folder||!d.file)fail(409,"Destino bloqueado ou já existe");
+  const staged=join(d.folder,".planb-component-"+randomUUID()+".part");let handle,identity=null;
+  try{
+   handle=await open(staged,"wx+",0o600);identity=await handle.stat();onPhase("downloading");await download(asset,handle,{signal,onProgress,fetchImpl});abort(signal);
+   onPhase("verifying");if(await hashFile(handle,asset.size,signal)!==asset.sha256)fail(503,"Integridade em disco divergente");
+   const verified=await handle.stat();await handle.close();handle=null;abort(signal);
+   if(destination(root,asset).state!=="missing"||!samePath(staged,await realpath(staged))||!sameFile(verified,await lstat(staged)))fail(409,"Destino ou arquivo temporário mudou");
+   abort(signal);onPhase("publishing");
+   // Atomic no-clobber publication on same volume. Do not replace/copy on
+   // filesystems where hardlink publication is unsupported.
+   await link(staged,d.file);
+   return "installed";
+  }finally{
+   await handle?.close().catch(()=>{});
+   if(identity&&directory(d.folder)==="ready"){const current=await lstat(staged).catch(()=>null);if(current?.isFile()&&!current.isSymbolicLink()&&current.dev===identity.dev&&current.ino===identity.ino)await unlink(staged).catch(()=>{});}
+  }
+ }
+ return {supported,status,verify,acquire};
+}
+export function createComponentPreparation({client,onFinished=()=>{}}){
+ let job=null,task=null,controller=null,closed=false;
+ const status=()=>({supported:client.supported,active:!!task,assets:client.status(),job:job?{...job}:null});
+ function start(action,id){
+  if(closed||!client.supported)fail(405,"Preparação assistida indisponível");
+  if(task)fail(409,"Preparação em andamento");
+  const asset=getAsset(id),state=client.status().find(a=>a.id===id)?.state;
+  if(action==="download"?state!=="missing":action!=="verify"||state!=="present")fail(409,"Estado do componente não permite esta operação");
+  controller=new AbortController();const signal=controller.signal;
+  job={id:randomUUID(),asset:id,action,state:action==="verify"?"verifying":"preparing",received:0,total:asset.size,error:null};
+  task=Promise.resolve().then(async()=>{
+   const progress=n=>{if(!signal.aborted)job={...job,received:n};};
+   const phase=p=>{if(!signal.aborted)job={...job,state:p};};
+   abort(signal);
+   const state=action==="download"?await client.acquire(id,signal,progress,phase):await client.verify(id,signal,progress);
+   if(state==="installed")job={...job,state,received:asset.size};
+   else {abort(signal);job={...job,state,received:state==="verified"?asset.size:job.received};}
+  }).catch(e=>{job={...job,state:signal.aborted?"cancelled":"failed",error:signal.aborted?null:e?.status===507?"Espaço insuficiente ou não confirmado.":e?.status===409?"Destino existente, bloqueado ou alterado.":"Não foi possível validar ou preparar o componente."};})
+   .finally(()=>{task=null;controller=null;onFinished();});
+  return status();
+ }
+ function cancel(id){
+  if(!task||job.id!==id)fail(409,"Nenhuma preparação correspondente");
+  if(job.state==="publishing")fail(409,"Publicação local já iniciada; aguarde conclusão");
+  controller.abort();job={...job,state:"cancelling"};return status();
+ }
+ function cancelActive(){if(task&&job.state!=="publishing"&&job.state!=="cancelling")cancel(job.id);}
+ async function close(){closed=true;cancelActive();await task;}
+ return {status,start,cancel,cancelActive,close};
+}

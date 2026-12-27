@@ -20,7 +20,7 @@ export default function AISetupPanel(){
  return <details className="net-strip" style={{display:"block"}} onToggle={e=>{setOpen(e.currentTarget.open);if(e.currentTarget.open&&!r&&!lock.current)void check();}}>
   <summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>Preparação local · IA, voz e documentos</strong></summary>
   <div style={{display:"grid",gap:10,marginTop:10}}>
-   <p className="small muted">Verificação dos componentes locais. Nenhum instalador ou modelo é baixado automaticamente.</p>
+   <p className="small muted">Verificação e preparação assistida dos componentes locais. Downloads exigem confirmação.</p>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
     <button className="btn" disabled={busy} onClick={()=>void check()}>{busy?"Verificando…":"Atualizar diagnóstico"}</button>
     <button className="btn" disabled={busy} onClick={()=>void check(true)}>Preparar pastas locais</button>
@@ -45,13 +45,13 @@ export default function AISetupPanel(){
     <div className="panel" style={{padding:10,display:"grid",gap:5}}>
      <strong>Voz local · {r.voice.ready?"arquivos encontrados":"preparação pendente"}</strong>
      {r.voice.files.map(f=><span key={f.name}>{f.name} — {f.found?"Encontrado":"Ausente ou inválido"}</span>)}
-     <p className="small muted">Coloque arquivos oficiais e DLLs em Dados/Voz; use Preparar-Voz.cmd ou a opção 10 do Launcher atualizado.</p>
+     <p className="small muted">Instale os executáveis oficiais e DLLs em Dados/Voz. O modelo multilíngue pode ser preparado pelo catálogo acima.</p>
      <a href="https://github.com/ggml-org/whisper.cpp/releases" target="_blank" rel="noreferrer">Whisper.cpp</a><a href="https://ffmpeg.org/download.html" target="_blank" rel="noreferrer">FFmpeg</a><a href="https://huggingface.co/ggerganov/whisper.cpp/tree/main" target="_blank" rel="noreferrer">Modelo ggml-base.bin multilíngue</a>
     </div>
     {r.documents&&<div className="panel" style={{padding:10,display:"grid",gap:6}}>
      <strong>Motores de documentos</strong>
      {([["PDF — texto",r.documents.pdfText],["OCR — imagem",r.documents.imageOcr],["OCR — PDF",r.documents.pdfOcr]] as const).map(([label,available])=><div key={label} style={{display:"flex",justifyContent:"space-between",gap:8}}><span>{label}</span><span className="small">{available?"Motor encontrado":"Pendente"}</span></div>)}
-     <span className="small muted">Coloque o Poppler completo em Dados/Documentos/Poppler/bin e o Tesseract com tessdata em Dados/Documentos/Tesseract. Atualize o diagnóstico após terminar a cópia; não é necessário reiniciar para detectar motores portáteis.</span>
+     <span className="small muted">Coloque o Poppler completo em Dados/Documentos/Poppler/bin e o Tesseract em Dados/Documentos/Tesseract. Prepare os idiomas OCR pelo catálogo acima. Atualize o diagnóstico após terminar a cópia; não é necessário reiniciar para detectar motores portáteis.</span>
     </div>}
     <p className="small muted">A presença dos arquivos não comprova autenticidade, idiomas instalados, funcionamento dos motores ou isolamento de nuvem. Execute apenas componentes confiáveis. Feche o servidor Desktop antes dos testes de inferência no Launcher.</p>
    </>}
@@ -64,11 +64,13 @@ type Storage={state:"unknown"|"measured";freeMiB:number|null;reason:string|null}
 type Job={id:string;model:string;state:string;phase:string;layer:string|null;completedBytes:number|null;totalBytes:number|null;error:string|null;storage:Storage|null};
 type InstallerJob={id:string;state:string;version:string|null;size:number|null;received:number;error:string|null};
 type InstallerStatus={supported:boolean;active:boolean;job:InstallerJob|null};
-type Preparation={installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
+type ComponentAsset={id:string;label:string;name:string;version:string;size:number;sha256:string;destination:string;state:"present"|"missing"|"blocked"};
+type ComponentStatus={supported:boolean;active:boolean;assets:ComponentAsset[];job:{id:string;asset:string;action:string;state:string;received:number;total:number;error:string|null}|null};
+type Preparation={components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
  const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
- const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),ready=useRef(onReady);
+ const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),ready=useRef(onReady);
  ready.current=onReady;
  const path="/api/ai-setup/model-download";
  useEffect(()=>{
@@ -90,6 +92,8 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   if(j&&["ready","already-installed"].includes(j.state)&&acknowledged.current!==j.id){
    acknowledged.current=j.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));
   }
+  const c=data?.components?.job;
+  if(c?.state==="installed"&&componentAck.current!==c.id){componentAck.current=c.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
  },[data]);
  const selected=data?.models.find(m=>m.name===chosen),job=data?.job;
  const engine=data?.engine,installer=data?.installer,ij=installer?.job;
@@ -132,7 +136,7 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   {data?<><div className="small" role="status">{engineLabels[engine?.result??""]??"Verifique o motor local"}</div>
    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
     <button className="btn" disabled={pending||data.busy||data.active||engine?.starting||installBlocked} onClick={()=>void prepareEngine()}>Preparar motor local</button>
-    <button className="btn" disabled={pending||data.active||engine?.starting||installBlocked} onClick={()=>void verifyStorage()}>Verificar espaço dos modelos</button>
+    <button className="btn" disabled={pending||data.active||engine?.starting||installBlocked||data.components?.active} onClick={()=>void verifyStorage()}>Verificar espaço dos modelos</button>
    </div>
    {engine&&!engine.installed&&engine.result!=="external"&&<a href="https://ollama.com/download/windows" target="_blank" rel="noreferrer">Obter instalador oficial do Ollama</a>}
    {storage&&<span className="small" role="status">{storageMessage(storage)} O espaço será verificado novamente antes de uma transferência.</span>}
@@ -142,6 +146,7 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
     <button className="btn" disabled={pending||data.mode==="offline"} onClick={()=>void mode("offline")}>Voltar ao modo offline</button>
    </div>
    {installer?.supported&&(!engine?.installed||ij)&&<OllamaInstallationPanel status={installer} busy={pending||data.busy||data.active||!!engine?.starting||!!engine?.managed||!!engine?.installed||engine?.result==="external"} pending={pending} online={data.mode==="online"} perform={perform}/>}
+   {data.components?.supported&&<ComponentDataPanel status={data.components} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
    <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
    {selected&&<span className="small muted">Recomendação: {selected.recommendedFreeGiB} GiB livres na unidade de modelos do Ollama (pode ser diferente da unidade do Plan-B). A solicitação de download será impedida se a medição estiver abaixo da recomendação.</span>}
    {storage?.state==="measured"&&storage.freeMiB!==null&&selected&&storage.freeMiB<selected.recommendedFreeGiB*1024&&<span role="alert">Espaço medido abaixo do recomendado. Uma tag já instalada ainda pode ser verificada sem download.</span>}
@@ -183,5 +188,33 @@ function OllamaInstallationPanel({status,busy,pending,online,perform}:{status:In
    {["downloading","verifying"].includes(state)&&j.size!==null&&<progress aria-label="Progresso do instalador" value={j.received} max={j.size} style={{width:"100%"}}/>}
    {j.error&&<span role="alert">{j.error}</span>}
   </>}
+ </div>;
+}
+
+const componentLabels:Record<string,string>={preparing:"Verificando espaço e pasta de destino…",downloading:"Baixando arquivo…",verifying:"Verificando SHA-256…",publishing:"Publicando arquivo verificado…",installed:"Arquivo instalado e verificado nesta tentativa",verified:"Arquivo correspondia à versão fixada na verificação",different:"Arquivo difere da versão fixada; preservado",cancelling:"Cancelando…",cancelled:"Preparação cancelada",failed:"Preparação não concluída"};
+function ComponentDataPanel({status,busy,pending,online,perform}:{status:ComponentStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
+ const j=status.job;
+ async function act(asset:ComponentAsset,action:"download"|"verify"){
+  if(!window.confirm(action==="download"?`Baixar ${asset.name} (${(asset.size/1e6).toFixed(1)} MB) da fonte oficial e instalar em ${asset.destination}? Tamanho e SHA-256 fixados serão validados. Nenhum executável será baixado ou arquivo substituído.`:`Verificar localmente ${asset.name} contra a versão fixada no Plan-B? Nenhum arquivo será alterado.`))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/component-data",{action,asset:asset.id,confirmed:true}));
+ }
+ async function cancel(){if(!j||!window.confirm("Interromper a preparação do arquivo?"))return;await perform(()=>api.post<Preparation>("/api/ai-setup/component-data",{action:"cancel",id:j.id,confirmed:true}));}
+ const states={missing:"Ausente",present:"Presente (integridade não verificada nesta leitura)",blocked:"Destino bloqueado"};
+ return <div className="panel" style={{display:"grid",gap:8,padding:10}}>
+  <strong>Dados de voz e idiomas OCR · Windows</strong>
+  <span className="small muted">Prepare os arquivos de dados com versões fixadas. O reconhecimento ainda requer os motores Whisper/FFmpeg e Tesseract portáteis instalados. Não altera instaladores, executáveis ou idiomas de instalações externas.</span>
+  {status.assets.map(a=><div key={a.id} style={{display:"grid",gap:4,borderTop:"1px solid var(--border)",paddingTop:6}}>
+   <strong className="small">{a.label}</strong><span className="small">{states[a.state]} · {(a.size/1e6).toFixed(1)} MB</span>
+   <div className="small muted">{a.destination}</div>
+   <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+    {a.state==="missing"&&<button className="btn" disabled={busy||status.active||!online} onClick={()=>void act(a,"download")}>Baixar {a.name}</button>}
+    {a.state==="present"&&<button className="btn" disabled={busy||status.active} onClick={()=>void act(a,"verify")}>Verificar {a.name}</button>}
+   </div>
+   {j?.asset===a.id&&<><span role="status">{componentLabels[j.state]??"Estado desconhecido"}</span>
+    {status.active&&["downloading","verifying"].includes(j.state)&&<progress aria-label={`Progresso de ${a.name}`} value={j.received} max={j.total} style={{width:"100%"}}/>}
+    {j.error&&<span role="alert">{j.error}</span>}
+   </>}
+  </div>)}
+  {status.active&&<button className="btn" disabled={pending||j?.state==="cancelling"||j?.state==="publishing"} onClick={()=>void cancel()}>Cancelar dados de componente</button>}
  </div>;
 }

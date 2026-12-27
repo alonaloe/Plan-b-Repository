@@ -536,3 +536,11 @@ Sem instalação silenciosa, atualização ou execução de scripts remotos.
 Se não for possível confirmar espaço, SHA-256 ou assinatura do publicador
 Ollama Inc., use o instalador oficial manualmente. O ZIP não inclui o motor
 ou modelos. Depois da abertura, o arquivo permanece no temporário do Windows.
+
+ALPHA 140 — PREPARAÇÃO DE DADOS DE VOZ E OCR
+Em Núcleo > Configurações > Preparação local, baixe os dados oficiais
+Whisper base multilíngue e idiomas OCR português/inglês (Tesseract portátil).
+Verificação por tamanho e SHA-256 fixados, cancelamento antes da publicação,
+sem substituição de arquivos. Verifique os arquivos presentes mesmo Offline.
+O ZIP não contém os modelos. Ainda é necessário instalar os motores
+Whisper/FFmpeg, Tesseract e Poppler, com DLLs, nas pastas indicadas.

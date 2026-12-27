@@ -1,0 +1,40 @@
+// Real compiled UI, local HTTP/SQLite and filesystem; small download fixture.
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {mkdtemp,rm,readFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import {pathToFileURL} from "node:url";
+import {createHash} from "node:crypto";
+const prefix=process.env.PLANB_PLAYWRIGHT;
+const {chromium}=prefix?await import(pathToFileURL(join(prefix,"node_modules/playwright/index.mjs")).href):createRequire(import.meta.url)("playwright");
+const pkg=resolve(process.env.PLANB_MOBILE_PACKAGE??"desktop-release/Plan-B"),temp=await mkdtemp(join(tmpdir(),"pb-component-browser-")),dataDir=join(temp,"data");
+const {startDesktop}=await import(pathToFileURL(join(pkg,"desktop/server.mjs")).href);
+const {createComponentClient,COMPONENT_DATA}=await import(pathToFileURL(join(pkg,"desktop/component-preparation.mjs")).href);
+const bytes=Buffer.from("test data not executable"),catalog=COMPONENT_DATA.map(a=>({...a,size:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")}));
+let calls=0,complete,browser,run;
+const client=createComponentClient({dataDir,platform:"win32",catalog,storage:async()=>({state:"measured",freeMiB:4096}),fetchImpl:async(_url,o)=>{calls++;return new Response(new ReadableStream({start(c){const cancel=()=>c.error(Error("cancelled"));o.signal.addEventListener("abort",cancel,{once:true});c.enqueue(bytes.subarray(0,4));complete=()=>{o.signal.removeEventListener("abort",cancel);c.enqueue(bytes.subarray(4));c.close();};}}));}});
+try{
+ run=await startDesktop({distDir:join(pkg,"dist"),dataDir,port:0,mobilePort:0,componentClient:client,ollama:{models:async()=>[],chatModels:async()=>[]},modelPreparationPressure:()=>[]});
+ browser=await chromium.launch({headless:true,...(process.env.PLANB_TEST_BROWSER?{executablePath:process.env.PLANB_TEST_BROWSER}:prefix?{channel:"chromium"}:{}),args:["--disable-background-networking","--disable-component-update"]});
+ const page=await browser.newPage({viewport:{width:800,height:700}});page.setDefaultTimeout(20000);
+ await page.goto(run.url+"/#/nucleo");
+ await page.getByRole("button",{name:"Configurações do Núcleo"}).click();
+ const section=page.locator("summary").filter({hasText:"Preparação local · IA, voz e documentos"}).locator("..");await section.locator("summary").click();
+ await section.getByText("Dados de voz e idiomas OCR · Windows",{exact:true}).waitFor();
+ const download=section.getByRole("button",{name:"Baixar por.traineddata",exact:true});
+ assert.equal(await download.isDisabled(),true);assert.equal(calls,0);
+ page.once("dialog",d=>d.accept());await section.getByRole("button",{name:"Permitir rede para preparar"}).click();
+ await section.getByText("Modo Desktop: Online",{exact:true}).waitFor();
+ page.once("dialog",d=>d.dismiss());await download.click();assert.equal(calls,0);
+ page.once("dialog",d=>d.accept());await download.click();
+ await section.locator('progress[aria-label="Progresso de por.traineddata"][value="4"]').waitFor();assert.equal(calls,1);
+ assert.equal(await section.getByRole("button",{name:"Baixar eng.traineddata",exact:true}).isDisabled(),true);complete();
+ await section.getByText("Arquivo instalado e verificado nesta tentativa",{exact:true}).waitFor();
+ assert.deepEqual(await readFile(join(dataDir,"Documentos","Tesseract","tessdata","por.traineddata")),bytes);
+ page.once("dialog",d=>d.accept());await section.getByRole("button",{name:"Voltar ao modo offline"}).click();await section.getByText("Modo Desktop: Offline",{exact:true}).waitFor();
+ page.once("dialog",d=>d.accept());await section.getByRole("button",{name:"Verificar por.traineddata",exact:true}).click();
+ await section.getByText("Arquivo correspondia à versão fixada na verificação",{exact:true}).waitFor();
+ assert.equal(calls,1);assert.deepEqual(await (await fetch(run.url+"/api/cards")).json(),[]);
+ console.log("PASS: Alpha 140 — catálogo de voz/OCR, consentimento, progresso, publicação sem sobrescrita, verificação offline (transferência simulada)");
+}finally{await browser?.close();await run?.close();await rm(temp,{recursive:true,force:true,maxRetries:3});}

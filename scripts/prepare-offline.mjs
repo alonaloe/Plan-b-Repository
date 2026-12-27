@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile, copyFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -11,6 +11,11 @@ async function walk(dir, prefix = "") {
     else if (entry.isFile()) out.push(relative);
   }
   return out;
+}
+
+// The private gateway gets the same installation code, not the main app APIs.
+if (await stat(join(root,"mobile")).then(s=>s.isDirectory()).catch(()=>false)) {
+  await copyFile(new URL("../src/device-install.mjs", import.meta.url),join(root,"mobile","device-install.js"));
 }
 
 const files = (await walk(root)).filter(p => p !== "sw.js" && !p.endsWith(".map") && p !== "_redirects" && p !== "_headers").sort();

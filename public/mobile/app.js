@@ -1,3 +1,4 @@
+import {createInstallController,installMessages,installResults} from "./device-install.js";
 import {consumePairingFragment,restoreMobileLink,validMobileSession,rememberTarget,captureTarget} from "./pairing.js";
 import {measureConnection} from "./connection-test.js";
 import {openDocumentQueue,listDocuments,enqueueDocument,removeDocument,deliverDocuments} from "./document-queue.js";
@@ -5,6 +6,16 @@ import {readHistory,setHistoryEnabled,saveTurn,clearAllHistories,clearHistory,hi
 import {localVoices,createLocalSpeech} from "./speech.js";
 import {openQueue,queueList,enqueue,updateQueue,deliverPending,retryDelay,verifyConnection} from "./queue.js";
 const $=id=>document.getElementById(id),max=5*1024*1024,types=["audio/webm","audio/ogg","audio/mp4","audio/wav"];
+const deviceInstall=createInstallController(window);
+function renderInstall(){
+ const state=deviceInstall.state();
+ $("installStatus").textContent=installMessages[state];
+ $("installDevice").hidden=state!=="prompt"&&state!=="busy";
+ $("installDevice").disabled=state==="busy";
+ $("installHelp").hidden=["standalone","added","insecure"].includes(state);
+}
+deviceInstall.subscribe(renderInstall);renderInstall();
+$("installDevice").addEventListener("click",async()=>{$("installResult").textContent=installResults[await deviceInstall.install()];});
 let latencyController=null,latencySession=null;
 let documentBusy=false,documentDb=null,documentRows=[],documentRefresh=0,documentInstance=null;
 let db,session=null,audio=null,url=null,recorder=null,stream=null,recordTimer=null,busy=false,syncing=false,requesting=false,connection="unknown",retryTimer=null,failures=0,pairing=false,chatting=false,chatAbort=null,lastAnswer=null,memoryBusy=false,memoryQuery="",memoryArchiveSearch=false,memoryItems=[],selectedMemory=new Set(),voiceBusy=false,voiceAbort=null;

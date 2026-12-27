@@ -55,12 +55,22 @@ try{
  page=await context.newPage();page.on("dialog",d=>d.accept());
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await pair();assert.equal(await page.evaluate(()=>localStorage.getItem("pb-mobile-last-instance")),instanceA);
+ // Simulate the browser-provided install event, not a real OS installation.
+ await page.waitForFunction(()=>!document.querySelector("#installStatus").textContent.includes("Verificando"));
+ await page.evaluate(()=>{
+  const e=new Event("beforeinstallprompt",{cancelable:true});
+  Object.assign(e,{prompt:async()=>{},userChoice:Promise.resolve({outcome:"dismissed"})});window.dispatchEvent(e);
+ });
+ await page.locator("#installDevice").click();
+ await condition("#installResult","Instalação cancelada");
+ assert.equal(await page.locator("#installDevice").isHidden(),true);
+
  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
  await clearLink();
  await capture("Anotação sem vínculo A",1);await document("offline-a.txt",1);
  // Reload the actual cached PWA while network is physically disabled in the browser.
  await context.setOffline(true);await page.reload();await condition("#connection","Sem vínculo · fila do último PC");
- await condition("#pending","1");await capture("Anotação offline A",2);
+ await condition("#pending","1");await page.waitForFunction(()=>!document.querySelector("#installStatus").textContent.includes("Verificando"));await capture("Anotação offline A",2);
  await context.setOffline(false);
  await pc.close();pc=null;await start("pc-a");assert.equal(pc.instance,instanceA);assert.equal(origin,stableOrigin);
  await pair();await condition("#pending","0");await condition("#sent","2");assert.equal((await cards()).length,2);

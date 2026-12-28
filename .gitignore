@@ -13,3 +13,9 @@ desktop-release/
 .env
 .env.*
 !.env.example
+
+# Android build intermediates / signing keys
+android-build/
+*.jks
+*.keystore
+*.p12

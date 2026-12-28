@@ -669,3 +669,15 @@ ALPHA 146 — CONVERSA CHATGPT NO OPERA
    Opera (se disponível). A navegação requer internet e não altera modo IA local.
    A Alpha não confirma autenticação/histórico na conta real nem automatiza
    envio, leitura ou resposta do ChatGPT. Navegação WebView2 continua separada.
+
+ALPHA 147 — ANDROID
+O aplicativo Android é distribuído como APK separado do executável Windows. Usa
+a mesma API de captura da ponte privada e guarda notas pendentes mesmo sem PC
+ligado. Na tela Computador, use o link HTTPS privado .ts.net gerado por este
+Desktop; gere um código por aparelho e confirme o envio no Android. O aplicativo
+não encaminha notas automaticamente a outro computador. Confira os recibos pelo
+ID da captura. A versão Web publicada ainda usa banco separado.
+A conversa privada do ChatGPT pode ser vinculada no aplicativo Android e aberta
+em uma aba do navegador do aparelho (Opera quando compatível, ou outro navegador).
+Compartilhe texto com Plan-B ou cole para revisão. O APK não copia sessão nem
+automatiza o ChatGPT. O atalho deve ser vinculado separadamente no aparelho.

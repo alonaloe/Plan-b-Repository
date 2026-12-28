@@ -12,6 +12,18 @@ static class OperaContinuity
     static readonly Regex PrivateLink = new(@"\Ahttps://chatgpt\.com/(?:g/g-(?:p-)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}/)?c/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z",RegexOptions.CultureInvariant);
     public static bool ValidThread(string? url) => url != null && PrivateLink.IsMatch(url);
     public static bool ValidDestination(string? url) => url == Workspace || ValidThread(url);
+    public static bool IsWorkspace(string raw,Uri local) =>
+        LocalPolicy.Same(raw,local)&&new Uri(raw).AbsolutePath=="/chatgpt-workspace.html";
+    public static bool IsActivation(string raw,Uri local) =>
+        LocalPolicy.Same(raw,local)&&new Uri(raw).AbsolutePath=="/api/chatgpt-continuity/open";
+    public static string? ActivationRevision(string raw,Uri local)
+    {
+        if(!IsActivation(raw,local))return null;
+        var target=new Uri(raw);
+        if(target.Fragment.Length!=0 || !target.Query.StartsWith("?revision=",StringComparison.Ordinal))return null;
+        string revision=target.Query["?revision=".Length..];
+        return Guid.TryParseExact(revision,"D",out var parsed)&&parsed.ToString("D")==revision?revision:null;
+    }
     static string? LocalExecutable(string? raw)
     {
         if(string.IsNullOrWhiteSpace(raw))return null;
@@ -64,21 +76,26 @@ static class OperaContinuity
     }
     // Read the saved address via the authenticated trusted local view. Never use
     // an external page, Opera session, or a remote request to retrieve the link.
-    public static async Task<string?> ReadLink(CoreWebView2 core,Uri local)
+    public static async Task<string?> ReadLink(CoreWebView2 core,Uri local,string? expectedRevision=null)
     {
         if(!LocalPolicy.Same(core.Source,local))throw new InvalidOperationException("Volte à tela local do Plan-B.");
         string origin=JsonSerializer.Serialize(local.GetLeftPart(UriPartial.Authority));
         string script="(async()=>{if(location.origin!=="+origin+"||document.querySelector('meta[name=planb-desktop]')?.content!=='local')return {status:0};"+
             "const r=await fetch('/api/chatgpt-continuity',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(9000)});"+
-            "return {status:r.status,url:r.ok?(await r.json()).url:null};})()";
+            "const data=r.ok?await r.json():null;return {status:r.status,url:data?.url??null,revision:data?.revision??null};})()";
         string raw=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new{expression=script,awaitPromise=true,returnByValue=true})).WaitAsync(TimeSpan.FromSeconds(12));
         using var doc=JsonDocument.Parse(raw);
         if(!LocalPolicy.Same(core.Source,local)||doc.RootElement.TryGetProperty("exceptionDetails",out _)||
             !doc.RootElement.TryGetProperty("result",out var result)||!result.TryGetProperty("value",out var value)||
             !value.TryGetProperty("status",out var code)||!code.TryGetInt32(out int status))
             throw new InvalidOperationException("Vínculo local indisponível.");
-        if(status==401)return null; // Let the owner unlock in Opera's own local tab.
+        if(status==401){
+            if(expectedRevision!=null)throw new InvalidOperationException("Acesso bloqueado. Desbloqueie o Plan-B e atualize a central.");
+            return null; // Menu fallback opens the Opera workspace.
+        }
         if(status!=200||!value.TryGetProperty("url",out var item))throw new InvalidOperationException("Vínculo local indisponível.");
+        if(expectedRevision!=null&&(!value.TryGetProperty("revision",out var rev)||rev.ValueKind!=JsonValueKind.String||
+            rev.GetString()!=expectedRevision||item.ValueKind==JsonValueKind.Null))throw new InvalidOperationException("O vínculo mudou. Atualize a central antes de abrir.");
         if(item.ValueKind==JsonValueKind.Null)return null;
         string? url=item.GetString();
         return ValidThread(url)?url:throw new InvalidOperationException("Vínculo inválido.");
@@ -93,6 +110,13 @@ static class OperaContinuity
            ValidThread("https://chatgpt.com.evil/c/11111111-2222-3333-4444-555555555555")||
            LocalExecutable(@"\\server\share\opera.exe")!=null ||
            LocalExecutable(@"C:\Opera\opera.exe --remote-debugging-port=9222")!=null)return false;
+        var local=new Uri("http://127.0.0.1:4187/");
+        const string revision="11111111-2222-3333-4444-555555555555";
+        string activation=local+"api/chatgpt-continuity/open?revision="+revision;
+        if(!IsWorkspace(Workspace,local)||IsWorkspace(project,local)||
+           ActivationRevision(activation,local)!=revision||ActivationRevision(activation+"&other=1",local)!=null||
+           ActivationRevision(activation+"#fragment",local)!=null||
+           ActivationRevision("http://127.0.0.1:4199/api/chatgpt-continuity/open?revision="+revision,local)!=null)return false;
         var info=Build(@"C:\Program Files\Opera\launcher.exe",project);
         return !info.UseShellExecute&&info.ArgumentList.Count==1&&info.ArgumentList[0]==project;
     }

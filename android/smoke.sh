@@ -18,17 +18,17 @@ for name in app test; do
   "$tools/apksigner" verify "$out/$name.apk"
 done
 adb="$sdk/platform-tools/adb"
-"$adb" install "$out/app.apk"
-"$adb" install "$out/test.apk"
+"$adb" install --no-incremental "$out/app.apk"
+"$adb" install --no-incremental "$out/test.apk"
 "$adb" shell input keyevent 82
 # No connected PC or user data. The test verifies the actual app offline.
 "$adb" shell svc wifi disable
 "$adb" shell svc data disable
 for phase in normal reopen; do
   "$adb" shell am force-stop com.planb.personal
-  "$adb" shell am instrument -w -e phase "$phase" com.planb.smoke/.StartupSmoke | tee "$out/$phase.log"
+  "$adb" shell am instrument -w -r -e phase "$phase" com.planb.smoke/.StartupSmoke | tee "$out/$phase.log"
   grep -q '^PASS:' "$out/$phase.log" || grep -q 'INSTRUMENTATION_RESULT: stream=PASS:' "$out/$phase.log"
   grep -q 'INSTRUMENTATION_CODE: -1' "$out/$phase.log"
-  ! grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|Process crashed' "$out/$phase.log"
+  if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|Process crashed' "$out/$phase.log"; then exit 1; fi
 done
 echo 'PASS: Android emulator startup and recovery, two independent processes.'

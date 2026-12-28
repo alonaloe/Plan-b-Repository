@@ -5,7 +5,7 @@ type Folder={id:string;path:string;state:"ready"|"missing"|"blocked"};
 type ReadinessStep={id:string;state:string;next:string};
 type StartupReadiness={state:string;checkedAt:string|null;steps:ReadinessStep[];autoStart:boolean;engineResult:string|null};
 type Readiness={checkedAt:string;steps:ReadinessStep[];startup:StartupReadiness};
-type Report={readiness?:Readiness;platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
+type Report={readiness?:Readiness;platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;source?:string;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
 const folderLabels={ready:"Disponível",missing:"Ausente",blocked:"Bloqueada ou redirecionada"};
 export default function AISetupPanel(){
  const [open,setOpen]=useState(false);
@@ -49,7 +49,8 @@ export default function AISetupPanel(){
     <div className="panel" style={{padding:10,display:"grid",gap:5}}>
      <strong>Voz local · {r.voice.ready?"arquivos encontrados":"preparação pendente"}</strong>
      {r.voice.files.map(f=><span key={f.name}>{f.name} — {f.found?"Encontrado":"Ausente ou inválido"}</span>)}
-     <p className="small muted">Instale os executáveis oficiais e DLLs em Dados/Voz. O modelo multilíngue pode ser preparado pelo catálogo acima.</p>
+     {r.voice.source==="managed"&&<span className="small">Whisper preparado pelo Plan-B · b5907 (CPU x64)</span>}
+     <p className="small muted">Prepare o Whisper portátil pelo painel acima ou instale os executáveis oficiais e DLLs em Dados/Voz. O modelo multilíngue pode ser preparado pelo catálogo acima.</p>
      <a href="https://github.com/ggml-org/whisper.cpp/releases" target="_blank" rel="noreferrer">Whisper.cpp</a><a href="https://ffmpeg.org/download.html" target="_blank" rel="noreferrer">FFmpeg</a><a href="https://huggingface.co/ggerganov/whisper.cpp/tree/main" target="_blank" rel="noreferrer">Modelo ggml-base.bin multilíngue</a>
     </div>
     {r.documents&&<div className="panel" style={{padding:10,display:"grid",gap:6}}>
@@ -87,11 +88,12 @@ type ComponentAsset={id:string;label:string;name:string;version:string;size:numb
 type ComponentBatch={id:string;action:"download"|"verify";state:string;current:string|null;received:number;total:number;error:string|null;items:{asset:string;state:string;received:number;total:number;error:string|null}[]};
 type ComponentStatus={batch?:ComponentBatch|null;supported:boolean;active:boolean;assets:ComponentAsset[];job:{id:string;asset:string;action:string;state:string;received:number;total:number;error:string|null}|null};
 type EngineCheckStatus={supported:boolean;active:boolean;probes:{id:string;label:string;destination:string;availability:"available"|"missing"|"blocked";reason:string|null}[];job:{id:string;state:string;startedAt:string;finishedAt:string|null;steps:{id:string;state:string;reason:string|null}[]}|null};
-type Preparation={engineCheck?:EngineCheckStatus;components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
+type WhisperStatus={supported:boolean;active:boolean;package:{state:string;version:string;downloadBytes:number;installedBytes:number;destination:string;sha256:string;license:string;source:string};job:{id:string;action:"download"|"verify";state:string;received:number;total:number;error:string|null}|null};
+type Preparation={whisper?:WhisperStatus;engineCheck?:EngineCheckStatus;components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
  const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
- const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),lastEngineStarting=useRef(false),ready=useRef(onReady);
+ const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),whisperAck=useRef(""),lastEngineStarting=useRef(false),ready=useRef(onReady);
  ready.current=onReady;
  const path="/api/ai-setup/model-download";
  useEffect(()=>{
@@ -115,6 +117,8 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   }
   const c=data?.components?.job;
   if(c?.state==="installed"&&componentAck.current!==c.id){componentAck.current=c.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
+  const w=data?.whisper?.job;
+  if(w?.state==="installed"&&whisperAck.current!==w.id){whisperAck.current=w.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
   const batch=data?.components?.batch;
   if(batch&&!data?.components.active&&batch.items.some(i=>i.state==="installed")&&componentAck.current!==batch.id){componentAck.current=batch.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
  },[data]);
@@ -174,6 +178,7 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
     <button className="btn" disabled={pending||data.mode==="offline"} onClick={()=>void mode("offline")}>Voltar ao modo offline</button>
    </div>
    {installer?.supported&&(!engine?.installed||ij)&&<OllamaInstallationPanel status={installer} busy={pending||data.busy||data.active||!!engine?.starting||!!engine?.managed||!!engine?.installed||engine?.result==="external"} pending={pending} online={data.mode==="online"} perform={perform}/>}
+   {data.whisper?.supported&&<WhisperPreparationPanel status={data.whisper} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
    {data.engineCheck?.supported&&<EngineCheckPanel status={data.engineCheck} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} perform={perform}/>}
    {data.components?.supported&&<ComponentDataPanel status={data.components} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
    <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
@@ -220,6 +225,30 @@ function OllamaInstallationPanel({status,busy,pending,online,perform}:{status:In
  </div>;
 }
 
+function WhisperPreparationPanel({status,busy,pending,online,perform}:{status:WhisperStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
+ const p=status.package,j=status.job, mb=(n:number)=>(n/1e6).toFixed(2)+" MB";
+ const states:Record<string,string>={missing:"Motor portátil ausente",present:"Arquivos encontrados (integridade não verificada nesta consulta)",different:"Pasta existente divergente ou incompleta; preservada",blocked:"Destino bloqueado"};
+ const labels:Record<string,string>={preparing:"Verificando espaço e destino…",downloading:"Baixando pacote fixado…",verifying:"Verificando SHA-256 e arquivos…",publishing:"Publicando motor portátil…",installed:"Motor instalado e verificado nesta tentativa",verified:"Todos os arquivos correspondem ao catálogo",different:"Integridade divergente; arquivos preservados",cancelling:"Interrompendo…",cancelled:"Preparação interrompida",failed:"Preparação não concluída"};
+ async function act(action:"download"|"verify"|"cancel"){
+  const message=action==="download"?`Baixar Whisper.cpp ${p.version}, CPU Windows x64 (${mb(p.downloadBytes)}), da versão oficial fixada? SHA-256 do ZIP e dos 13 binários serão conferidos; serão instalados em ${p.destination}, sem substituir nada. Os binários não têm assinatura Authenticode confirmada. Esta etapa não executa os arquivos. O Visual C++ Runtime, o FFmpeg e o modelo de voz ainda podem ser necessários.`:action==="verify"?"Conferir SHA-256 dos arquivos do Whisper preparado, sem executar ou alterar os binários?":"Interromper preparação antes da publicação?";
+  if(!window.confirm(message))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/whisper-portable",{action,confirmed:true,...(action==="cancel"?{id:j?.id}:{})}));
+ }
+ return <section className="panel" aria-label="Whisper portátil" style={{display:"grid",gap:7,padding:10}}>
+  <strong>Preparar Whisper portátil · Windows x64</strong>
+  <span className="small">Versão {p.version} · CPU · {mb(p.downloadBytes)} de download · {mb(p.installedBytes)} instalados · MIT</span>
+  <span className="small" role="status">{states[p.state]??"Estado desconhecido"}</span>
+  <code className="small">{p.destination}</code>
+  <a href="https://github.com/ggml-org/whisper.cpp/releases/tag/b5907" target="_blank" rel="noreferrer">Versão oficial fixada</a>
+  <span className="small muted">Sem atualização automática ou substituição. A instalação manual em Dados/Voz tem precedência. O pacote não inclui FFmpeg, modelo nem Visual C++ Runtime. Depois de preparar, use o teste funcional abaixo; a CLI não comprova transcrição.</span>
+  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+   {p.state==="missing"&&<button className="btn" disabled={busy||status.active||!online} onClick={()=>void act("download")}>Preparar motor Whisper</button>}
+   {p.state==="present"&&<button className="btn" disabled={busy||status.active} onClick={()=>void act("verify")}>Verificar integridade do Whisper</button>}
+   {status.active&&<button className="btn" disabled={pending||j?.state==="cancelling"||j?.state==="publishing"} onClick={()=>void act("cancel")}>Cancelar preparação do Whisper</button>}
+  </div>
+  {j&&<><span role="status">{labels[j.state]??"Estado desconhecido"}</span><progress aria-label="Progresso do Whisper" value={j.received} max={j.total} style={{width:"100%"}}/><span className="small">{mb(j.received)} de {mb(j.total)} · {j.action==="download"?"transferidos":"lidos"}</span>{j.error&&<span role="alert">{j.error}</span>}</>}
+ </section>;
+}
 const componentLabels:Record<string,string>={preparing:"Verificando espaço e pasta de destino…",downloading:"Baixando arquivo…",verifying:"Verificando SHA-256…",publishing:"Publicando arquivo verificado…",installed:"Arquivo instalado e verificado nesta tentativa",verified:"Arquivo correspondia à versão fixada na verificação",different:"Arquivo difere da versão fixada; preservado",cancelling:"Cancelando…",cancelled:"Preparação cancelada",failed:"Preparação não concluída"};
 function ComponentDataPanel({status,busy,pending,online,perform}:{status:ComponentStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
  const j=status.job,b=status.batch;
@@ -278,7 +307,7 @@ function ComponentDataPanel({status,busy,pending,online,perform}:{status:Compone
 
 
 const engineStepLabels:Record<string,string>={pending:"Aguardando",running:"Testando…",passed:"Teste funcional aprovado", "cli-ok":"CLI respondeu · inferência não testada",failed:"Teste falhou",skipped:"Não executado",cancelled:"Interrompido"};
-const engineReasonLabels:Record<string,string>={language:"Idioma ausente ou bloqueado",missing:"Executável ou pasta ausente",blocked:"Arquivo ou pasta bloqueada", "unexpected-result":"Resposta diferente do teste esperado", "process-error":"Falha ao iniciar, tempo excedido ou saída inválida",cancelled:"Teste interrompido"};
+const engineReasonLabels:Record<string,string>={language:"Idioma ausente ou bloqueado",missing:"Executável ou pasta ausente",blocked:"Arquivo ou pasta bloqueada", integrity:"Whisper preparado divergente do catálogo", "unexpected-result":"Resposta diferente do teste esperado", "process-error":"Falha ao iniciar, tempo excedido ou saída inválida",cancelled:"Teste interrompido"};
 function EngineCheckPanel({status,busy,pending,perform}:{status:EngineCheckStatus;busy:boolean;pending:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
  const j=status.job;
  async function start(){

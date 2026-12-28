@@ -584,3 +584,24 @@ substituídos. Detecção não comprova SHA-256, autenticidade, idiomas
 do OCR do sistema, capacidade conversacional ou funcionamento.
 As verificações funcionais e de integridade continuam disponíveis
 nas respectivas seções e a aquisição exige confirmação.
+
+
+ALPHA 144 - WHISPER PORTATIL ASSISTIDO (WINDOWS X64 CPU)
+Núcleo > Configurações do Núcleo > Preparação local > Preparar Whisper
+portátil. Permita a rede e confirme Preparar motor Whisper. O Plan-B
+baixa o pacote oficial b5907 fixado (9,17 MB), confere SHA-256 e
+prepara somente a CLI, as 12 DLLs necessárias e a licença MIT em
+Dados/Voz/Whisper-b5907. Não abre executáveis nesta operação, não
+sobrescreve uma pasta existente, não baixa o modelo ou FFmpeg.
+Uma instalação manual em Dados/Voz/whisper-cli.exe tem precedência.
+Verifique a integridade offline. O motor gerenciado é revalidado
+antes do teste funcional e da transcrição; a mera presença não
+comprova integridade. Use o teste de CLI antes de tentar transcrever.
+Os binários não têm assinatura Authenticode confirmada; respeite
+as políticas do Windows. O Visual C++ Runtime x64 pode ser necessário
+(MSVCP140, VCRUNTIME140, VCRUNTIME140_1, VCOMP140). Instale-o somente
+da fonte oficial Microsoft se faltar. Sem alteração de PATH, registro
+ou serviços. Uma interrupção antes da publicação limpa os arquivos
+temporários identificados; durante a publicação aguarde a conclusão.
+O modelo Whisper multilíngue e FFmpeg continuam sendo preparados
+separadamente; a prova de CLI não equivale a uma transcrição.

@@ -5,6 +5,7 @@ import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch,hubArchiveSource,listArchiveOptIns,configureArchiveOptIn,configureArchiveOptInBatch} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup,summarizeReadiness} from "./local-voice.mjs";
+import {createWhisperClient,createWhisperPreparation} from "./whisper-preparation.mjs";
 import {createModelPreparation,createModelPreparationClient,STARTER_MODELS,modelStorageTarget,createStorageProbe,normalizeStorage} from "./model-preparation.mjs";
 import {createComponentClient,createComponentPreparation,COMPONENT_DATA,validComponentBatch} from "./component-preparation.mjs";
 import {createEngineCheckClient,createEngineCheck} from "./engine-check.mjs";
@@ -1030,7 +1031,7 @@ function createOwnerAccess(store,clock=Date.now){
  function disable(b){if(!enabled()||!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,password,username"||b.confirmed!==true)fail(400,"Confirme a desativação");verify(b);store.setMeta(key,null);return revoke();}
  return {enabled,hasSession,status,setup,unlock,disable,revoke};
 }
-export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),modelPreparationClient=createModelPreparationClient(),modelPreparationPressure,modelStorageProbe,ollamaInstallerClient=createOllamaInstallerClient(),installerPortBusy=localPortBusy,componentClient,engineCheckClient,claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
+export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,autoStartDefault=process.platform==="win32"&&port===4187,prepareFoldersOnStartup=process.platform==="win32"&&port===4187,startupSignal,voiceEngine,ollama=createOllamaClient(),modelPreparationClient=createModelPreparationClient(),modelPreparationPressure,modelStorageProbe,ollamaInstallerClient=createOllamaInstallerClient(),installerPortBusy=localPortBusy,componentClient,engineCheckClient,whisperClient,claude=createClaudeClient(),google=createGoogleCalendar(),alpaca=createAlpacaPaper(),privateProbe,privateSetup,bridgeVerifyIntervalMs=10000,localEngineOptions,engineRecoveryTickMs=1000,benchmarkPressure,historyIndexIntervalMs=5000,historyIndexPressure,historyContinuousRescanMs=60000,windowCaptureEngine,pdfTextEngine,documentOcrEngine}){
   const root=resolve(distDir);if(!existsSync(join(root,"index.html")))throw new Error("Interface não compilada. Execute npm run build.");
   const releaseLock=acquireDataLock(dataDir,"servidor");
   let s,memoryLinks;
@@ -1087,7 +1088,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
   }});
   const components=createComponentPreparation({client:componentClient??createComponentClient({dataDir}),onFinished:()=>{aiRunning=false;},beforeBatchItem:action=>{if(action==="download"&&networkMode!=="online")fail(409,"Modo offline");if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(429,"Computador sob pressão de recursos");}});
   const engineCheck=createEngineCheck({client:engineCheckClient??createEngineCheckClient({dataDir}),onFinished:()=>{aiRunning=false;}});
-  const preparationStatus=()=>({...modelPreparation.status(),installer:installer.status(),components:components.status(),engineCheck:engineCheck.status(),mode:networkMode,busy:aiRunning||voice.isRunning(),engine:localEngine.status()});
+  const whisperPreparation=createWhisperPreparation({client:whisperClient??createWhisperClient({dataDir}),onFinished:()=>{aiRunning=false;}});
+  const preparationStatus=()=>({...modelPreparation.status(),installer:installer.status(),components:components.status(),engineCheck:engineCheck.status(),whisper:whisperPreparation.status(),mode:networkMode,busy:aiRunning||voice.isRunning(),engine:localEngine.status()});
   // The startup receipt is process-local and historical. Live checks recompute
   // the advisory plan from the current filesystem and local service catalog.
   let startupReadiness={state:prepareFoldersOnStartup?"checking":"skipped",checkedAt:null,steps:[],autoStart:engineAuto()===true,engineResult:null};
@@ -1372,7 +1374,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         else{
           if(!ownerAccess.hasSession(req))fail(401,"Desbloqueie o Plan-B");
           if(action==="disable"){cookie=ownerAccess.disable(b);clearClaude();}
-          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();engineCheck.cancelActive();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
+          else if(action==="lock"&&plain(b)&&Object.keys(b).join(",")==="confirmed"&&b.confirmed===true){cookie=ownerAccess.revoke();modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();whisperPreparation.cancelActive();engineCheck.cancelActive();localEngine.cancelDemand();activeBenchmarkController?.abort();screenOcrTickets.clear();windowTickets.clear();visualObservationTickets.clear();visualAnalysisTickets.clear();networkMode="offline";clearClaude();google.clear();alpaca.clear();await mobile.stop();}
           else fail(400,"Operação inválida");
         }
         return json(res,{enabled:ownerAccess.enabled(),unlocked:action!=="lock"},200,{"set-cookie":cookie});
@@ -1406,6 +1408,18 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
           if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(409,"Computador sob pressão de recursos; confira o diagnóstico");
           aiRunning=true;
           try{engineCheck.start();return json(res,preparationStatus(),202);}catch(e){aiRunning=false;throw e;}
+        }
+        if(parts.length===3&&parts[2]==="whisper-portable"&&method==="GET")return json(res,preparationStatus());
+        if(parts.length===3&&parts[2]==="whisper-portable"&&method==="POST"){
+          const b=await jsonBody(req);
+          if(!plain(b)||b.confirmed!==true||!["download","verify","cancel"].includes(b.action)||Object.keys(b).sort().join(",")!==(b.action==="cancel"?"action,confirmed,id":"action,confirmed")||(b.action==="cancel"&&typeof b.id!=="string"))fail(400,"Confirme uma ação do catálogo Whisper fixo");
+          if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+          if(b.action==="cancel"){whisperPreparation.cancel(b.id);return json(res,preparationStatus());}
+          if(b.action==="download")requireOnline();
+          if(aiRunning||voice.isRunning()||installer.blocksEngine()||localEngine.status().starting)fail(409,"Já existe uma operação em andamento");
+          if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(409,"Computador sob pressão de recursos; confira o diagnóstico");
+          aiRunning=true;
+          try{whisperPreparation.start(b.action);return json(res,preparationStatus(),202);}catch(e){aiRunning=false;throw e;}
         }
         if(parts.length===3&&parts[2]==="component-data"&&method==="GET")return json(res,preparationStatus());
         if(parts.length===3&&parts[2]==="component-data"&&method==="POST"){
@@ -1925,7 +1939,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         if(action==="engine-start"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a inicialização da IA local");
-          if(installer.blocksEngine()||components.status().active||engineCheck.status().active)fail(409,"Conclua ou cancele a preparação assistida");
+          if(installer.blocksEngine()||components.status().active||whisperPreparation.status().active||engineCheck.status().active)fail(409,"Conclua ou cancele a preparação assistida");
           void localEngine.start();
           return json(res,engineStatus(),202);
         }
@@ -2031,7 +2045,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         const b=await jsonBody(req);
         if(!plain(b)||!["offline","online"].includes(b.mode)||b.confirmed!==true||Object.keys(b).some(k=>!["mode","confirmed"].includes(k)))fail(400,"Confirme o modo de conexão");
         networkMode=b.mode;
-        if(networkMode==="offline"){modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();cancelClaude();google.clear();alpaca.clear();await mobile.stop();}
+        if(networkMode==="offline"){modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();whisperPreparation.cancelActive();cancelClaude();google.clear();alpaca.clear();await mobile.stop();}
         return json(res,modeStatus());
       }
       if(kind==="physical-acceptance"){
@@ -2722,7 +2736,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
       startupReadiness={state:startupSignal?.aborted?"cancelled":"failed",checkedAt:now(),steps:[],autoStart:engineAuto()===true,engineResult:localEngine.status().result};
     }
   }
-  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();engineCheck.cancelActive();activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await modelPreparation.close();await installer.close();await components.close();await engineCheck.close();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
+  return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();whisperPreparation.cancelActive();engineCheck.cancelActive();activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await modelPreparation.close();await installer.close();await components.close();await whisperPreparation.close();await engineCheck.close();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

@@ -41,7 +41,7 @@ export function validComponentBatch(ids){
  return Array.isArray(ids)&&ids.length>0&&ids.length<=COMPONENT_DATA.length&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&COMPONENT_DATA.some(a=>a.id===id));
 }
 const publicAsset=(asset,d)=>({id:asset.id,label:asset.label,name:asset.name,version:asset.version,size:asset.size,sha256:asset.sha256,destination:["Dados",...asset.folder,asset.name].join("/"),state:d.state,sizeMatches:d.state==="present"?d.size===asset.size:null});
-// Used by fixed catalog and protocol tests, never with paths/URLs from HTTP.
+// Pinned transfer primitive also reused by the separate portable archive workflow. Never with paths/URLs from HTTP.
 export async function downloadComponent(asset,handle,{signal,onProgress=()=>{},fetchImpl=fetch,idleMs=45000,deadlineMs=30*60000}={}){
  abort(signal);
  const idle=new AbortController(),combined=AbortSignal.any([signal,idle.signal,AbortSignal.timeout(deadlineMs)]);

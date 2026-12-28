@@ -18,10 +18,11 @@ import org.json.*;
 
 public final class LocalWorkspaceActivity extends Activity {
     static final String ORIGIN="https://planb.local";
-    private static final int IMPORT=120,EXPORT=121,BROWSER=122;
+    private static final int IMPORT=120,EXPORT=121,BROWSER=122,FAVORITES_IMPORT=123,FAVORITES_EXPORT=124;
     private volatile LocalStore store;
     private WebView web;
     private TextView status;
+    private AlertDialog favoriteBackupDialog;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private boolean dead=false;
     @Override public void onCreate(Bundle state){
@@ -64,7 +65,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 152 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 153 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }
@@ -78,7 +79,13 @@ public final class LocalWorkspaceActivity extends Activity {
     private void openCapture(){if(!dead)startActivity(new Intent(this,MainActivity.class).setAction("com.planb.OPEN_CAPTURE"));}
     private void openBrowser(){if(dead)return;String url=Policy.CHATGPT;try{String s=new Vault(this).load().optString("thread");if(Policy.thread(s)!=null)url=Policy.thread(s);}catch(Exception ignored){}startActivityForResult(new Intent(this,InternalBrowserActivity.class).putExtra("url",url),BROWSER);}
     private void dataMenu(){
-        new AlertDialog.Builder(this).setTitle("Dados do telefone").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel"},(d,w)->{
+        new AlertDialog.Builder(this).setTitle("Dados do telefone").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel","Exportar favoritos e navegador","Importar / restaurar favoritos"},(d,w)->{
+            if(w==3){
+                new AlertDialog.Builder(this).setTitle("Exportar favoritos?").setMessage("O JSON contém nomes, URLs e o navegador preferido de cada atalho. Não inclui cookies, senhas, sessões ou a conversa vinculada da captura. Proteja o arquivo: caminhos de URLs podem conter informações privadas.").setNegativeButton("Cancelar",null).setPositiveButton("Exportar",(a,b)->{
+                    Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"plan-b-android-favoritos.json");startActivityForResult(i,FAVORITES_EXPORT);
+                }).show();return;
+            }
+            if(w==4){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,FAVORITES_IMPORT);return;}
             if(store==null){status.setText("Banco local indisponível");return;}
             if(w==0){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
             if(w==1)new AlertDialog.Builder(this).setTitle("Exportar dados privados?").setMessage("O JSON contém registros pessoais em texto. Escolha um destino privado. Anexos e credenciais não estão incluídos.").setNegativeButton("Cancelar",null).setPositiveButton("Exportar",(a,b)->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"plan-b-android-registros.json");startActivityForResult(i,EXPORT);}).show();
@@ -86,7 +93,11 @@ public final class LocalWorkspaceActivity extends Activity {
         }).show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||store==null)return;
+        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||dead)return;
+        if(request==FAVORITES_IMPORT||request==FAVORITES_EXPORT){
+            Uri uri=data.getData();if(uri!=null)worker.execute(()->favoriteBackup(request,uri));return;
+        }
+        if(store==null)return;
         if(request==BROWSER){
             String url=data.getStringExtra("captureUrl"),title=data.getStringExtra("captureTitle");
             worker.execute(()->{try{JSONObject captured=store.capturePage(url,title);message(captured.optBoolean("duplicate")?"Página já registrada; nenhuma duplicata criada.":"Página guardada no banco do telefone.",true);}catch(Exception e){message("Não foi possível guardar a página.",false);}});
@@ -100,6 +111,34 @@ public final class LocalWorkspaceActivity extends Activity {
         });
         else if(request==EXPORT)worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();out.write(store.exportData().toString(2).getBytes(StandardCharsets.UTF_8));message("Registros exportados.",false);}catch(Exception e){message("Não foi possível exportar.",false);}});
     }
+    private void favoriteBackup(int request,Uri uri){
+        FavoriteApps favorites=new FavoriteApps(getApplicationContext());
+        if(request==FAVORITES_EXPORT){
+            try{
+                byte[] bytes=favorites.exportBackup().toString(2).getBytes(StandardCharsets.UTF_8);
+                if(bytes.length>FavoriteApps.MAX_BACKUP)throw new IOException("Backup grande demais");
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();out.write(bytes);}
+                message("Favoritos exportados. Guarde o arquivo em local privado.",false);
+            }catch(Exception e){message("Não foi possível exportar favoritos. Verifique o arquivo de destino.",false);}
+            return;
+        }
+        try{
+            String raw=LocalStore.read(getContentResolver().openInputStream(uri),FavoriteApps.MAX_BACKUP);
+            if(raw.indexOf('\uFFFD')>=0)throw new IOException("Codificação inválida");
+            JSONTokener tokener=new JSONTokener(raw);Object value=tokener.nextValue();
+            if(!(value instanceof JSONObject)||tokener.nextClean()!=0)throw new IOException("JSON inválido");
+            FavoriteApps.ImportPlan plan=favorites.previewBackup((JSONObject)value);
+            runOnUiThread(()->{
+                if(dead)return;
+                if(favoriteBackupDialog!=null)favoriteBackupDialog.dismiss();
+                favoriteBackupDialog=new AlertDialog.Builder(this).setTitle("Restaurar favoritos?").setMessage(plan.description()+"\n\nAtalhos do arquivo não serão abertos automaticamente. Verifique os endereços antes de usar. Os dados de login não são importados.")
+                    .setNegativeButton("Cancelar",null).setPositiveButton("Confirmar",(d,w)->worker.execute(()->{
+                        try{favorites.applyBackup(plan);message("Favoritos restaurados: "+plan.imported+" importados, "+plan.unchanged+" iguais, "+plan.conflicts+" conflitos mantidos.",false);}
+                        catch(Exception e){message("Restauração não concluída. Confira os favoritos e abra o arquivo novamente.",false);}
+                    })).show();
+            });
+        }catch(Exception e){message("Backup de favoritos inválido, grande demais ou incompatível com a lista atual. Nenhum favorito foi importado.",false);}
+    }
     private void message(String text,boolean reload){runOnUiThread(()->{if(dead)return;status.setText(text);if(reload&&web!=null)web.reload();});}
-    @Override protected void onDestroy(){dead=true;if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){dead=true;if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
 }

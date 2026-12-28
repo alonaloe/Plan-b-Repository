@@ -174,6 +174,66 @@ public final class StartupSmoke extends Instrumentation {
         waitFor(()->"true".equals(js(panel,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.body==='https://fixture.example/article'))")),"confirmed page in central DB");
         must("true".equals(js(panel,"!JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data).includes('synthetic-token')")),"query secret not stored");
     }
+    private void favoriteResult(Activity panel,int request,File file)throws Exception{
+        java.lang.reflect.Method m=panel.getClass().getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);
+        ui(()->{m.invoke(panel,request,Activity.RESULT_OK,new Intent().setData(android.net.Uri.fromFile(file)));return null;});
+    }
+    private void waitFavoriteBackupDialog(Activity panel)throws Exception{
+        waitFor(()->ui(()->{AlertDialog d=dialog(panel,"favoriteBackupDialog");return d!=null&&d.isShowing();}),"favorite backup preview");
+    }
+    private void answerFavoriteBackup(Activity panel,boolean confirm)throws Exception{
+        ui(()->{AlertDialog d=dialog(panel,"favoriteBackupDialog");must(d!=null&&d.isShowing(),"preview visible");
+            must(d.getButton(confirm?DialogInterface.BUTTON_POSITIVE:DialogInterface.BUTTON_NEGATIVE).performClick(),"answer real favorite preview");return null;});
+    }
+    private static JSONObject fixtureFavorite(String id,String name,String url,String engine)throws Exception{
+        return new JSONObject().put("id",id).put("name",name).put("url",url).put("engine",engine);
+    }
+    private void checkFavoriteBackup(Activity panel)throws Exception{
+        SharedPreferences fp=getTargetContext().getSharedPreferences("browser-favorite-apps",0);
+        String original=fp.getString("apps",null);must(original!=null,"existing favorites fixture");
+        File exported=new File(getTargetContext().getCacheDir(),"pb153-export.json"),incoming=new File(getTargetContext().getCacheDir(),"pb153-import.json");
+        try{
+            favoriteResult(panel,124,exported);waitFor(()->has(panel,"Favoritos exportados"),"native favorite export");
+            JSONObject backup=new JSONObject(new String(Files.readAllBytes(exported.toPath()),StandardCharsets.UTF_8));
+            must(backup.length()==2&&"plan-b-favoritos-v1".equals(backup.getString("formato")),"scoped backup format");
+            must(backup.getJSONArray("apps").toString().equals(new JSONArray(original).toString()),"all existing favorites and engines exported exactly");
+            must(!backup.toString().contains("synthetic-sidebar-secret"),"query secret excluded");
+            JSONArray apps=new JSONArray(original);
+            apps.getJSONObject(0).put("name","conflicting remote name");
+            apps.put(fixtureFavorite("pb153-import","PB153 backup","https://backup.example/","chrome"));
+            backup.put("apps",apps);Files.write(incoming.toPath(),backup.toString().getBytes(StandardCharsets.UTF_8));
+            favoriteResult(panel,123,incoming);waitFavoriteBackupDialog(panel);
+            must(ui(()->search(dialog(panel,"favoriteBackupDialog").getWindow().getDecorView(),"1 novos atalhos",TextView.class,true)!=null),"merge preview counts");
+            answerFavoriteBackup(panel,false);must(original.equals(fp.getString("apps",null)),"cancel leaves favorites unchanged");
+            favoriteResult(panel,123,incoming);waitFavoriteBackupDialog(panel);answerFavoriteBackup(panel,true);
+            waitFor(()->has(panel,"1 importados"),"merge confirmed");
+            String merged=fp.getString("apps",null);JSONArray after=new JSONArray(merged);must(after.length()==apps.length(),"one new favorite");
+            must(after.getJSONObject(0).getString("name").equals(new JSONArray(original).getJSONObject(0).getString("name")),"local conflict preserved");
+            must("chrome".equals(after.getJSONObject(after.length()-1).getString("engine")),"preferred engine restored");
+            favoriteResult(panel,123,incoming);waitFavoriteBackupDialog(panel);answerFavoriteBackup(panel,true);
+            waitFor(()->has(panel,"0 importados"),"idempotent retry");must(merged.equals(fp.getString("apps",null)),"no duplicates");
+            // A distinct writer changes the list after preview; stale confirmation must do nothing.
+            JSONArray stale=new JSONArray(merged);stale.put(fixtureFavorite("pb153-race","Race fixture","https://race.example/","opera"));backup.put("apps",stale);
+            Files.write(incoming.toPath(),backup.toString().getBytes(StandardCharsets.UTF_8));favoriteResult(panel,123,incoming);waitFavoriteBackupDialog(panel);
+            JSONArray changed=new JSONArray(merged);changed.getJSONObject(0).put("name","Local edit during preview");
+            must(fp.edit().putString("apps",changed.toString()).commit(),"simulate edit");answerFavoriteBackup(panel,true);
+            waitFor(()->has(panel,"Restauração não concluída"),"stale confirmation denied");
+            must(changed.toString().equals(fp.getString("apps",null)),"concurrent edit preserved");
+            must(fp.edit().putString("apps",merged).commit(),"restore fixture");
+            // Reject a URL that would leak a query token; no write and no navigation.
+            stale.getJSONObject(stale.length()-1).put("url","https://race.example/?secret=fixture");
+            Files.write(incoming.toPath(),backup.toString().getBytes(StandardCharsets.UTF_8));favoriteResult(panel,123,incoming);
+            waitFor(()->has(panel,"Backup de favoritos inválido"),"unsafe backup denied");must(merged.equals(fp.getString("apps",null)),"invalid backup no writes");
+            // Simulate a new phone without personalized favorites; exact restoration of the backed-up list.
+            must(fp.edit().remove("apps").commit(),"pristine CI fixture");
+            JSONObject exact=new JSONObject().put("formato","plan-b-favoritos-v1").put("apps",new JSONArray(merged));
+            Files.write(incoming.toPath(),exact.toString().getBytes(StandardCharsets.UTF_8));favoriteResult(panel,123,incoming);waitFavoriteBackupDialog(panel);
+            must(ui(()->search(dialog(panel,"favoriteBackupDialog").getWindow().getDecorView(),"fábrica",TextView.class,true)!=null),"pristine restore preview");
+            answerFavoriteBackup(panel,true);waitFor(()->has(panel,"Favoritos restaurados"),"restore on clean device");
+            must(merged.equals(fp.getString("apps",null)),"round-trip preserves all favorites");
+            must("true".equals(js(panel,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"SQLite unchanged by browser restore");
+        }finally{exported.delete();incoming.delete();}
+    }
     private void checkCorruptCore()throws Exception{
         File file=getTargetContext().getDatabasePath("plan-b-core.sqlite");must(file.isFile(),"core file exists");
         byte[] original=Files.readAllBytes(file.toPath()),invalid="PB150 synthetic not a sqlite file".getBytes(StandardCharsets.UTF_8);
@@ -201,10 +261,10 @@ public final class StartupSmoke extends Instrumentation {
             try{imp.invoke(store,backup);throw new AssertionError("overwriting modified DB allowed");}catch(java.lang.reflect.InvocationTargetException expected){}
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
             must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
-            checkBrowser(a);
+            checkBrowser(a);checkFavoriteBackup(a);
         }else{
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
-            Activity b=openBrowser(a);checkFavorites(b,true);close(b);
+            Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);
         }
         close(a);
     }
@@ -228,7 +288,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: favorite app persists, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -248,7 +308,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

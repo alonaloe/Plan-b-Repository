@@ -25,23 +25,45 @@ public final class MainActivity extends Activity {
     private static final int BG=0xff151310,PANEL=0xff221e19,TEXT=0xfff2e9d9,MUTED=0xffb4a89a,ACCENT=0xffe6ae62;
     private static final String[] CATEGORIES={"Ideia","Trabalho","Família","Projeto","Pessoal","Outro"};
     private static final int EXPORT=81;
-    private final ExecutorService executor=Executors.newSingleThreadExecutor();
+    // One ordered worker per process. An Activity recreated during sync waits for the previous write.
+    private static final ExecutorService executor=Executors.newSingleThreadExecutor();
     private Vault vault;
     private JSONObject state;
     private LinearLayout rows;
     private TextView message,linkStatus,pcStatus,count;
     private EditText note,thread,pairLink;
     private Spinner category;
-    private Button save,chat,saveThread,clearThread,pair,sync,forget,portal,export;
-    private boolean busy=false,storageBroken=false,dead=false;
+    private Button save,chat,saveThread,clearThread,pair,sync,forget,portal,export,retry;
+    private boolean busy=true,storageBroken=false,dead=false;
     private String pendingShare=null;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        try{vault=new Vault(this);state=vault.load();}catch(Exception e){storageBroken=true;state=new JSONObject();try{state.put("notes",new JSONArray());}catch(Exception ignored){}}
+        state=emptyState();
         build();
-        if(storageBroken)tell("Armazenamento protegido indisponível. Não apague o aplicativo nem seus dados.");
-        else {render();acceptShare(getIntent());}
+        acceptShare(getIntent());setIntent(new Intent(Intent.ACTION_MAIN));
+        loadVault();
+    }
+    private static JSONObject emptyState(){
+        JSONObject s=new JSONObject();try{s.put("notes",new JSONArray());}catch(Exception ignored){}return s;
+    }
+    private void loadVault(){
+        if(dead)return;
+        busy=true;render();tell("Preparando armazenamento protegido…");
+        final android.content.Context context=getApplicationContext();
+        executor.execute(()->{
+            Vault loaded=null;JSONObject value=null;
+            try{loaded=new Vault(context);value=loaded.load();}catch(Exception ignored){}
+            final Vault nextVault=loaded;final JSONObject next=value;
+            runOnUiThread(()->{
+                if(dead)return;
+                busy=false;storageBroken=next==null;vault=storageBroken?null:nextVault;
+                if(!storageBroken)state=next;
+                render();
+                tell(storageBroken?"Armazenamento protegido indisponível. Seus dados não foram apagados. Tente novamente.":"Plan-B pronto. Funciona sem computador e sem internet.");
+                if(!storageBroken&&pendingShare!=null){String share=pendingShare;pendingShare=null;reviewShared(share);}
+            });
+        });
     }
     private int dp(int value){return (int)(getResources().getDisplayMetrics().density*value+.5f);}
     private GradientDrawable rounded(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -78,15 +100,16 @@ public final class MainActivity extends Activity {
             }else scroll.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
             return insets;
         });
-        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 147 · Android",13,MUTED,false));
+        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 148 · Android",13,MUTED,false));
         LinearLayout capture=panel(root,"Captura rápida");capture.addView(label("Guarde suas ideias mesmo sem computador ou internet.",14,MUTED,false));
         note=input(capture,"Escreva ou cole um trecho do ChatGPT…",8000,true);
         category=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,CATEGORIES);category.setAdapter(adapter);
         capture.addView(category,new LinearLayout.LayoutParams(-1,dp(48)));save=button(capture,"Guardar no aparelho",true,this::saveNote);
         message=label("",14,ACCENT,false);capture.addView(message);message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        retry=button(capture,"Tentar novamente",false,this::loadVault);retry.setVisibility(View.GONE);
         LinearLayout chatPanel=panel(root,"ChatGPT · sua conversa");
         linkStatus=label("",14,MUTED,false);chatPanel.addView(linkStatus);
-        chat=button(chatPanel,"Abrir ChatGPT",true,()->{if(!busy)showBrowser(state.optString("thread",Policy.CHATGPT));});
+        chat=button(chatPanel,"Abrir ChatGPT",true,()->{if(!busy)showBrowser(storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT));});
         thread=input(chatPanel,"Cole o endereço privado da conversa",2048,false);
         saveThread=button(chatPanel,"Vincular conversa",false,this::pinThread);
         clearThread=button(chatPanel,"Remover vínculo local",false,()->confirm("Remover somente o atalho? A conversa no ChatGPT não será apagada.",()->change(s->s.remove("thread"))));
@@ -111,8 +134,10 @@ public final class MainActivity extends Activity {
     private JSONArray notes(){return state.optJSONArray("notes");}
     private interface Mutation{void apply(JSONObject s)throws Exception;}
     private boolean change(Mutation mutation){
-        if(busy||storageBroken)return false;
-        try{JSONObject next=new JSONObject(state.toString());mutation.apply(next);vault.save(next);state=next;render();return true;}
+        if(dead||busy||storageBroken||vault==null)return false;
+        final JSONObject next;
+        try{next=vault.load();}catch(Exception e){storageBroken=true;render();tell("Armazenamento protegido indisponível. Tente novamente sem apagar os dados.");return false;}
+        try{mutation.apply(next);vault.save(next);state=next;render();return true;}
         catch(Exception e){tell("Não foi possível guardar a alteração. Os dados anteriores foram mantidos.");return false;}
     }
     private void render(){
@@ -139,7 +164,8 @@ public final class MainActivity extends Activity {
             Button remove=button(row,"Remover deste aparelho",false,()->confirm("Remover esta cópia local? Se já houve envio, a nota pode continuar no PC.",()->removeNote(id)));remove.setEnabled(!busy&&!storageBroken);
         }
         count.setText(pending+" pendente(s) · "+sent+" confirmada(s) no PC");
-        boolean ready=!busy&&!storageBroken;
+        boolean ready=!busy&&!storageBroken&&!dead;
+        retry.setVisibility(storageBroken?View.VISIBLE:View.GONE);retry.setEnabled(!busy&&!dead);
         save.setEnabled(ready);note.setEnabled(ready);category.setEnabled(ready);saveThread.setEnabled(ready);thread.setEnabled(ready);pair.setEnabled(ready);pairLink.setEnabled(ready);
         sync.setEnabled(ready&&linked&&eligible>0);forget.setEnabled(ready&&linked);portal.setEnabled(ready&&Policy.origin(origin));export.setEnabled(ready&&values!=null&&values.length()>0);chat.setEnabled(!busy);
     }
@@ -186,7 +212,7 @@ public final class MainActivity extends Activity {
     private void showBrowser(String url){if(!Browser.open(this,url))tell("Não foi possível abrir o navegador. Confira a instalação do Opera ou Chrome.");}
     private interface Job{String run(JSONObject working)throws Exception;}
     private void runJob(Job task,boolean revokeOn401){
-        if(busy||storageBroken)return;
+        if(dead||busy||storageBroken||vault==null)return;
         busy=true;render();tell("Comunicando com o computador…");
         executor.execute(()->{
             String result;JSONObject latest=null;
@@ -196,7 +222,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){result="PC indisponível, erro de conexão ou confirmação inválida. Notas pendentes preservadas.";}
             try{latest=vault.load();}catch(Exception ignored){}
             final JSONObject updated=latest;final String feedback=result;
-            runOnUiThread(()->{if(dead)return;busy=false;if(updated!=null)state=updated;else storageBroken=true;render();tell(feedback);if(pendingShare!=null){String share=pendingShare;pendingShare=null;reviewShared(share);}});
+            runOnUiThread(()->{if(dead)return;busy=false;if(updated!=null)state=updated;else storageBroken=true;render();tell(storageBroken?"Armazenamento indisponível. Tente novamente; os dados não foram apagados.":feedback);if(!storageBroken&&pendingShare!=null){String share=pendingShare;pendingShare=null;reviewShared(share);}});
         });
     }
     private void pairComputer(){
@@ -217,10 +243,11 @@ public final class MainActivity extends Activity {
             String token=s.optString("token");String pc=s.optString("origin"),target=s.optString("instance");
             JSONObject check=Bridge.post(pc,"/check",new JSONObject(),token);
             if(!check.optBoolean("connected")||!target.equals(check.optString("instance")))throw new IllegalStateException("Instalação diferente");
-            JSONArray all=s.getJSONArray("notes");int sent=0,blocked=0;
+            JSONArray all=s.getJSONArray("notes");int sent=0,blocked=0;long deadline=android.os.SystemClock.elapsedRealtime()+25000L;
             for(int i=0;i<all.length();i++){
                 JSONObject n=all.getJSONObject(i);if(n.optBoolean("sent"))continue;
                 if(!Policy.eligible(n.optString("target",""),target)){blocked++;continue;}
+                if(sent>0&&android.os.SystemClock.elapsedRealtime()>=deadline)return sent+" nota(s) confirmada(s). Envie as demais novamente.";
                 // Retain exact capture ID and payload even if the request gets lost after server commit.
                 n.put("target",target).put("attempted",true);vault.save(s);
                 JSONObject result=Bridge.post(pc,"/capture",new JSONObject().put("captureId",n.getString("id")).put("category",n.getString("category")).put("text",n.getString("text")),token);
@@ -239,13 +266,15 @@ public final class MainActivity extends Activity {
             if(out==null)throw new IllegalStateException();out.write(new JSONObject().put("format","planb-android-notes-v1").put("notes",notes()).toString(2).getBytes(StandardCharsets.UTF_8));tell("Notas exportadas sem token, endereço do PC ou link do ChatGPT. Guarde o arquivo com cuidado.");
         }catch(Exception e){tell("Exportação não confirmada.");}
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);acceptShare(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);acceptShare(intent);setIntent(new Intent(Intent.ACTION_MAIN));}
     private void acceptShare(Intent intent){
-        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction())||!"text/plain".equals(intent.getType())||storageBroken)return;
-        CharSequence raw=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);if(raw==null)return;String value=raw.toString();
+        if(dead||intent==null||!Intent.ACTION_SEND.equals(intent.getAction())||!"text/plain".equals(intent.getType()))return;
+        final String value;
+        try{CharSequence raw=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);if(raw==null)return;value=raw.toString();}
+        catch(RuntimeException malformed){tell("Compartilhamento inválido. Nenhum dado foi salvo.");return;}
         // Never silently truncate or save shared content.
         if(!Policy.text(value)){tell("Texto compartilhado inválido ou acima de 8.000 caracteres. Copie em partes.");return;}
-        if(busy){if(pendingShare==null){pendingShare=value;tell("Compartilhamento recebido; revise ao terminar a operação.");}else tell("Já há um compartilhamento aguardando revisão. Reenvie este trecho depois.");return;}
+        if(busy||storageBroken){if(pendingShare==null){pendingShare=value;tell("Compartilhamento recebido; revise ao terminar a operação.");}else tell("Já há um compartilhamento aguardando revisão. Reenvie este trecho depois.");return;}
         reviewShared(value);
     }
     private void reviewShared(String value){
@@ -261,5 +290,5 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Rascunho já preenchido").setMessage("Substituir o texto não salvo pelo compartilhamento?").setPositiveButton("Substituir",(d,w)->{note.setText(value);note.requestFocus();tell("Revise o texto antes de guardar.");}).setNegativeButton("Manter rascunho",null).show();
         }else{note.setText(value);note.requestFocus();tell("Revise o texto antes de guardar.");}
     }
-    @Override protected void onDestroy(){dead=true;executor.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){dead=true;super.onDestroy();}
 }

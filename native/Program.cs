@@ -14,10 +14,11 @@ static class Program
             Environment.ExitCode = LocalPolicy.Check() && BrowserPolicy.Check() && OperaContinuity.Check() ? 0 : 1;
             return;
         }
-        bool smoke = args.SequenceEqual(new[]{"--smoke-test"});
+        bool fallbackSmoke = args.SequenceEqual(new[]{"--startup-fallback-test"});
+        bool smoke = fallbackSmoke || args.SequenceEqual(new[]{"--smoke-test"});
         if (args.Length != 0 && !smoke) { Environment.ExitCode = 2; return; }
         ApplicationConfiguration.Initialize();
-        using var form = new PlanBWindow(smoke);
+        using var form = new PlanBWindow(smoke, fallbackSmoke);
         Application.Run(form);
         Environment.ExitCode = form.Result;
     }
@@ -54,10 +55,11 @@ static class LocalPolicy
 
 sealed class PlanBWindow : Form
 {
-    readonly bool smoke;
+    readonly bool smoke, fallbackSmoke;
     readonly string root = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
     readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
         Text = "Iniciando Plan-B no computador…", ForeColor = Color.FromArgb(224,164,88), Font = new Font("Segoe UI", 15) };
+    readonly Button fallback = new() { Dock = DockStyle.Bottom, Height = 54, Visible = false, Text = "Abrir painel local no navegador", BackColor = Color.FromArgb(224,164,88), ForeColor = Color.FromArgb(20,18,15), FlatStyle = FlatStyle.Flat };
     readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
     readonly MenuStrip menu = new() { Visible = false, Dock = DockStyle.Top };
     BrowserPane? browser;
@@ -66,9 +68,9 @@ sealed class PlanBWindow : Form
     string? smokeProfile;
     bool closing, allowClose, operaBusy;
     public int Result { get; private set; }
-    public PlanBWindow(bool smoke)
+    public PlanBWindow(bool smoke, bool fallbackSmoke = false)
     {
-        this.smoke = smoke;
+        this.smoke = smoke; this.fallbackSmoke = fallbackSmoke;
         Text = "Plan-B — Desktop";
         BackColor = Color.FromArgb(20,18,15);
         StartPosition = FormStartPosition.CenterScreen;
@@ -76,6 +78,7 @@ sealed class PlanBWindow : Form
         MinimumSize = new Size(380, 480);
         Controls.Add(view);
         Controls.Add(status);
+        Controls.Add(fallback); fallback.Click += (_,_) => OpenLocalFallback();
         var plan = new ToolStripMenuItem("Plan-B");
         plan.Click += (_, _) => CloseBrowser();
         var navigation = new ToolStripMenuItem("Navegação");
@@ -100,8 +103,6 @@ sealed class PlanBWindow : Form
             var node = Path.Combine(root, "runtime", "node.exe");
             var launcher = Path.Combine(root, "desktop", "launcher.mjs");
             if (!File.Exists(node) || !File.Exists(launcher)) throw new InvalidOperationException("Extraia o pacote completo antes de abrir.");
-            if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
-                throw new InvalidOperationException("Instale o Microsoft Edge WebView2 Runtime oficial e abra novamente.");
             var info = new ProcessStartInfo(node) {
                 WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
@@ -127,6 +128,17 @@ sealed class PlanBWindow : Form
             var origin = await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
             localOrigin=origin;
             if (closing) return;
+            // Local server is independent of the WebView runtime. Let the owner access
+            // the verified loopback origin even if the native view cannot initialize.
+            if (fallbackSmoke) {
+                using var http=new System.Net.Http.HttpClient { Timeout=TimeSpan.FromSeconds(10) };
+                string html=await http.GetStringAsync(origin);
+                if(!html.Contains("planb-desktop",StringComparison.Ordinal))throw new InvalidOperationException("Painel local não respondeu.");
+                Fail("Teste de recuperação do navegador.");
+                return;
+            }
+            if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
+                throw new InvalidOperationException("Microsoft Edge WebView2 Runtime ausente.");
             string profile;
             if (smoke) { smokeProfile = Path.Combine(Path.GetTempPath(), "planb-native-profile-"+Guid.NewGuid().ToString("N")); profile = smokeProfile; }
             else profile = Path.Combine(root, "Dados", "Navegador-Nativo");
@@ -197,7 +209,7 @@ sealed class PlanBWindow : Form
                 } catch (Exception ex) { SmokeLog(ex.ToString()); Result = 3; }
                 Close();
             };
-            status.Visible = false; view.Visible = true; view.BringToFront(); menu.Visible = !smoke; menu.BringToFront();
+            fallback.Visible=false; status.Visible = false; view.Visible = true; view.BringToFront(); menu.Visible = !smoke; menu.BringToFront();
             core.Navigate(origin.AbsoluteUri);
         }
         catch (Exception ex) { if (smoke) SmokeLog(ex.ToString()); if (!closing) Fail(ex is WebView2RuntimeNotFoundException ? "Microsoft WebView2 Runtime não encontrado. Instale-o pela página oficial da Microsoft." : ex.Message); }
@@ -280,13 +292,33 @@ sealed class PlanBWindow : Form
     {
         if (smoke) try { File.AppendAllText(Path.Combine(root, "native-smoke.log"), message + Environment.NewLine); } catch { }
     }
+    bool LocalServerReady()
+    {
+        try { return !closing && localOrigin!=null && LocalPolicy.Ready(localOrigin.AbsoluteUri,smoke,out _) && server!=null && !server.HasExited; }
+        catch { return false; }
+    }
+    void OpenLocalFallback()
+    {
+        if(!LocalServerReady() || localOrigin==null) { fallback.Visible=false; status.Text="Servidor local indisponível. Feche e reabra o Plan-B."; return; }
+        try {
+            Process.Start(new ProcessStartInfo(localOrigin.AbsoluteUri) { UseShellExecute=true });
+            status.Text="Painel aberto no navegador. Mantenha esta janela aberta para o servidor continuar funcionando.";
+        } catch { status.Text="Não foi possível abrir o navegador automaticamente. Abra o endereço local: "+localOrigin.AbsoluteUri; }
+    }
     void Fail(string message)
     {
         SmokeLog(message);
         Result = 1;
         view.Visible = false; status.Visible = true;
-        status.Text = message;
+        bool available=LocalServerReady();
+        status.Text = available ? message+"\nO servidor local continua funcionando. Use a opção abaixo." : message;
         status.BringToFront();
+        fallback.Visible=available&&!smoke;
+        if(fallback.Visible) fallback.BringToFront();
+        if (fallbackSmoke) {
+            if(available && message=="Teste de recuperação do navegador.") { SmokeLog("PASS: forced native display failure; verified local server remains available"); Result=0; }
+            else Result=6;
+        }
         if (smoke) Close();
     }
     async void CloseAsync(object? sender, FormClosingEventArgs e)
@@ -295,6 +327,7 @@ sealed class PlanBWindow : Form
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        fallback.Visible=false;
         status.Text = "Encerrando servidor local e preservando o banco…";
         view.Visible=false; status.Visible=true; status.BringToFront();
         // Dispose the view before requesting shutdown; it may hold live HTTP connections.

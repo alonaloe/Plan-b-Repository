@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Runs inside the real Android app process, against the production APK signed with a disposable CI certificate. */
 public final class StartupSmoke extends Instrumentation {
-    private static final String PKG="com.planb.personal", NOTE="PB148-SMOKE-LOCAL", SECOND="PB148-SMOKE-SHARE";
+    private static final String PKG="com.planb.personal", NOTE="PB149-SMOKE-LOCAL", SECOND="PB149-SMOKE-SHARE";
     private String phase;
     @Override public void onCreate(Bundle args){super.onCreate(args);phase=args==null?"normal":args.getString("phase","normal");start();}
     private static void must(boolean ok,String text){if(!ok)throw new AssertionError(text);}
@@ -81,6 +81,9 @@ public final class StartupSmoke extends Instrumentation {
                 Activity a=open();waitFor(()->ready(a),"cold startup");
                 must(has(a,"Sem computador vinculado"),"no PC required");
                 must(has(a,"Abrir ChatGPT"),"ChatGPT entry visible");
+                must(has(a,"Abrir Plan-B completo"),"shared workspace entry visible");
+                must(has(a,"Abrir no Opera"),"explicit Opera entry visible");
+                must(has(a,"Abrir no Chrome (alternativa)"),"explicit Chrome alternative visible");
                 save(a,NOTE);
                 String raw=prefs().getString("data",null);must(raw!=null&&!raw.contains(NOTE),"encrypted first save");
                 close(a);

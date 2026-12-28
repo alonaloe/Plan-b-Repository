@@ -1,6 +1,7 @@
 package com.planb.personal;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -9,33 +10,36 @@ import android.os.Bundle;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** Browser-owned Custom Tabs preserve browser login. No WebView, injected scripts or cookie access. */
+/** Explicit browser selection. Opera gets priority even without Custom Tabs. */
 final class Browser {
-    static boolean open(Activity activity,String url){
+    private static final String[] OPERA={"com.opera.browser","com.opera.browser.beta","com.opera.mini.native","com.opera.mini.native.beta","com.opera.touch"};
+    static boolean open(Activity activity,String url){return open(activity,url,false);}
+    static boolean open(Activity activity,String url,boolean chrome){
         if(url==null)return false;
         try{
-        if(!(Policy.CHATGPT.equals(url)||Policy.CLOUD.equals(url)||Policy.thread(url)!=null&&Policy.thread(url).equals(url)||url.endsWith("/")&&Policy.origin(url.substring(0,url.length()-1))))return false;
-        Intent base=new Intent(Intent.ACTION_VIEW,Uri.parse(url));base.addCategory(Intent.CATEGORY_BROWSABLE);
-        PackageManager pm=activity.getPackageManager();
-        Set<String> handlers=new LinkedHashSet<>();
-        for(ResolveInfo r:pm.queryIntentActivities(base,0))if(r.activityInfo!=null)handlers.add(r.activityInfo.packageName);
-        Set<String> tabs=new LinkedHashSet<>();
-        for(ResolveInfo r:pm.queryIntentServices(new Intent("android.support.customtabs.action.CustomTabsService"),0))
-            if(r.serviceInfo!=null&&handlers.contains(r.serviceInfo.packageName))tabs.add(r.serviceInfo.packageName);
-        String selected=null;
-        if(tabs.contains("com.opera.browser"))selected="com.opera.browser";
-        else {
-            ResolveInfo defaultBrowser=pm.resolveActivity(base,PackageManager.MATCH_DEFAULT_ONLY);
-            if(defaultBrowser!=null&&defaultBrowser.activityInfo!=null&&tabs.contains(defaultBrowser.activityInfo.packageName))selected=defaultBrowser.activityInfo.packageName;
-            else if(!tabs.isEmpty())selected=tabs.iterator().next();
-        }
-            if(selected!=null){
-                Intent tab=new Intent(base);tab.setPackage(selected);
-                Bundle extras=new Bundle();extras.putBinder("android.support.customtabs.extra.SESSION",null);tab.putExtras(extras);
-                tab.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR",0xff211c16);
-                tab.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY",1);
-                try{activity.startActivity(tab);}catch(RuntimeException unavailable){activity.startActivity(Intent.createChooser(base,"Abrir no navegador"));}
-            }else activity.startActivity(Intent.createChooser(base,"Abrir no navegador"));
+            if(!(Policy.CHATGPT.equals(url)||Policy.CLOUD.equals(url)||Policy.thread(url)!=null&&Policy.thread(url).equals(url)||url.endsWith("/")&&Policy.origin(url.substring(0,url.length()-1))))return false;
+            Intent base=new Intent(Intent.ACTION_VIEW,Uri.parse(url));base.addCategory(Intent.CATEGORY_BROWSABLE);
+            PackageManager pm=activity.getPackageManager();
+            Set<String> handlers=new LinkedHashSet<>(),tabs=new LinkedHashSet<>();
+            for(ResolveInfo r:pm.queryIntentActivities(base,0))if(r.activityInfo!=null)handlers.add(r.activityInfo.packageName);
+            for(ResolveInfo r:pm.queryIntentServices(new Intent("android.support.customtabs.action.CustomTabsService"),0))
+                if(r.serviceInfo!=null&&handlers.contains(r.serviceInfo.packageName))tabs.add(r.serviceInfo.packageName);
+            String[] request=chrome?new String[]{"com.android.chrome"}:OPERA;
+            for(String pkg:request){
+                if(!handlers.contains(pkg))continue;
+                Intent explicit=new Intent(base).setPackage(pkg);
+                if(tabs.contains(pkg)){
+                    Intent tab=new Intent(explicit);
+                    Bundle extras=new Bundle();extras.putBinder("android.support.customtabs.extra.SESSION",null);tab.putExtras(extras);
+                    tab.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR",0xff211c16);
+                    try{activity.startActivity(tab);return true;}catch(RuntimeException unavailable){}
+                }
+                try{activity.startActivity(explicit);return true;}catch(RuntimeException unavailable){}
+            }
+            new AlertDialog.Builder(activity).setTitle(chrome?"Chrome indisponível":"Opera indisponível")
+                .setMessage("O navegador solicitado não está disponível. Nenhum outro será aberto sem sua escolha.")
+                .setPositiveButton("Escolher navegador",(d,w)->{try{activity.startActivity(Intent.createChooser(base,"Abrir no navegador"));}catch(RuntimeException ignored){}})
+                .setNegativeButton("Cancelar",null).show();
             return true;
         }catch(Exception e){return false;}
     }

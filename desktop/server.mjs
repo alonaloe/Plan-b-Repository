@@ -4,7 +4,7 @@ import {listBackupCatalog,DESKTOP_VERSION as VERSION} from "./maintenance.mjs";
 import {createMemoryLinks} from "./memory-links.mjs";
 import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createSemanticCache,createSemanticEvidence,createSemanticArchive,semanticHistoryList,semanticHistoryPreview,resolveSemanticHistories,discoverSemanticHistories,searchHistoryPassages,resolveHistoryPassages,createHistoryIndexQueue,searchIndexedHistory,historyIndexCoverage,discoverHistoryIndexBatch,hubArchiveSource,listArchiveOptIns,configureArchiveOptIn,configureArchiveOptInBatch} from "./personal-recall.mjs";
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
-import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
+import {createLocalVoice,inspectAiSetup,summarizeReadiness} from "./local-voice.mjs";
 import {createModelPreparation,createModelPreparationClient,STARTER_MODELS,modelStorageTarget,createStorageProbe,normalizeStorage} from "./model-preparation.mjs";
 import {createComponentClient,createComponentPreparation,COMPONENT_DATA,validComponentBatch} from "./component-preparation.mjs";
 import {createEngineCheckClient,createEngineCheck} from "./engine-check.mjs";
@@ -1088,6 +1088,13 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
   const components=createComponentPreparation({client:componentClient??createComponentClient({dataDir}),onFinished:()=>{aiRunning=false;},beforeBatchItem:action=>{if(action==="download"&&networkMode!=="online")fail(409,"Modo offline");if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(429,"Computador sob pressão de recursos");}});
   const engineCheck=createEngineCheck({client:engineCheckClient??createEngineCheckClient({dataDir}),onFinished:()=>{aiRunning=false;}});
   const preparationStatus=()=>({...modelPreparation.status(),installer:installer.status(),components:components.status(),engineCheck:engineCheck.status(),mode:networkMode,busy:aiRunning||voice.isRunning(),engine:localEngine.status()});
+  // The startup receipt is process-local and historical. Live checks recompute
+  // the advisory plan from the current filesystem and local service catalog.
+  let startupReadiness={state:prepareFoldersOnStartup?"checking":"skipped",checkedAt:null,steps:[],autoStart:engineAuto()===true,engineResult:null};
+  async function inspectReadiness(signal){
+    const report=await inspectAiSetup({dataDir:resolve(dataDir),ollama,signal,documentStatus:{pdf:pdfTextEngine.status(),ocr:documentOcrEngine.status()}});
+    return {...report,readiness:{checkedAt:now(),steps:summarizeReadiness(report,{engine:localEngine.status(),components:components.status()}),startup:structuredClone(startupReadiness)}};
+  }
   const documentVisionTickets=new Map();
   const documentPdfTickets=new Map();
   // Provenance is written only by a confirmed PDF/OCR import, never inferred from text.
@@ -1376,7 +1383,11 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
       }
       if(kind==="ai-setup"){
         if(q.size)fail(405,"Rota de preparação inválida");
-        if(parts.length===2&&method==="GET")return json(res,await inspectAiSetup({dataDir:resolve(dataDir),ollama,documentStatus:{pdf:pdfTextEngine.status(),ocr:documentOcrEngine.status()}}));
+        if(parts.length===2&&method==="GET"){
+          const report=await inspectReadiness();
+          if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+          return json(res,report);
+        }
         if(parts.length===3&&parts[2]==="prepare-folders"&&method==="POST"){
           const b=await jsonBody(req);
           if(!plain(b)||Object.keys(b).join(",")!=="confirmed"||b.confirmed!==true)fail(400,"Confirme a preparação das pastas locais fixas");
@@ -2696,6 +2707,20 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
     const cancel=()=>localEngine.cancelStart();
     startupSignal?.addEventListener("abort",cancel,{once:true});
     try{await localEngine.start();}finally{startupSignal?.removeEventListener("abort",cancel);}
+  }
+  if(prepareFoldersOnStartup){
+    // Once per actual Windows startup, after the existing bounded engine
+    // initialization. No model acquisition, program execution or inference
+    // is added here: only local metadata/presence observations.
+    const signal=startupSignal?AbortSignal.any([startupSignal,AbortSignal.timeout(5500)]):AbortSignal.timeout(5500);
+    try{
+      signal.throwIfAborted();
+      const report=await inspectReadiness(signal);
+      signal.throwIfAborted();
+      startupReadiness={state:"completed",checkedAt:report.readiness.checkedAt,steps:report.readiness.steps,autoStart:engineAuto()===true,engineResult:localEngine.status().result};
+    }catch{
+      startupReadiness={state:startupSignal?.aborted?"cancelled":"failed",checkedAt:now(),steps:[],autoStart:engineAuto()===true,engineResult:localEngine.status().result};
+    }
   }
   return {url:origin,instance:s.meta("instance"),close:async()=>{if(closed)return;closed=true;modelPreparation.cancelActive();installer.cancelActive();components.cancelActive();engineCheck.cancelActive();activeBenchmarkController?.abort();clearInterval(recoveryTimer);localEngine.cancelRecovery();clearClaude();historyIndexClosing=true;historyIndexEnabled=false;if(continuous)continuous.enabled=false;clearInterval(timer);clearInterval(indexTimer);historyIndexController?.abort();await historyIndexTask;if(backupWorker)await backupWorker.terminate();google.clear();alpaca.clear();await mobile.stop({preserveSaved:true});await modelPreparation.close();await installer.close();await components.close();await engineCheck.close();await voice.close();await localEngine.close();try{await new Promise((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}finally{try{s.db.close();}finally{releaseLock();}}}};
 }

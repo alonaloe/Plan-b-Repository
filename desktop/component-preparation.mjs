@@ -33,14 +33,14 @@ function destination(root,asset,prepare=false){
   if(state!=="ready")return {state};
  }
  const file=join(folder,asset.name);
- try{const s=lstatSync(file);return {folder,file,state:s.isFile()&&!s.isSymbolicLink()&&samePath(file,realpathSync(file))?"present":"blocked"};}
+ try{const s=lstatSync(file);return s.isFile()&&!s.isSymbolicLink()&&samePath(file,realpathSync(file))?{folder,file,state:"present",size:s.size}:{folder,file,state:"blocked"};}
  catch(e){return {folder,file,state:e.code==="ENOENT"?"missing":"blocked"};}
 }
 function getAsset(id,catalog=COMPONENT_DATA){const a=catalog.find(x=>x.id===id);if(!a)fail(400,"Componente fora do catálogo");return a;}
 export function validComponentBatch(ids){
  return Array.isArray(ids)&&ids.length>0&&ids.length<=COMPONENT_DATA.length&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&COMPONENT_DATA.some(a=>a.id===id));
 }
-const publicAsset=(asset,state)=>({id:asset.id,label:asset.label,name:asset.name,version:asset.version,size:asset.size,sha256:asset.sha256,destination:["Dados",...asset.folder,asset.name].join("/"),state});
+const publicAsset=(asset,d)=>({id:asset.id,label:asset.label,name:asset.name,version:asset.version,size:asset.size,sha256:asset.sha256,destination:["Dados",...asset.folder,asset.name].join("/"),state:d.state,sizeMatches:d.state==="present"?d.size===asset.size:null});
 // Used by fixed catalog and protocol tests, never with paths/URLs from HTTP.
 export async function downloadComponent(asset,handle,{signal,onProgress=()=>{},fetchImpl=fetch,idleMs=45000,deadlineMs=30*60000}={}){
  abort(signal);
@@ -89,7 +89,7 @@ const pathStat=async p=>lstatSync(p,{bigint:true});
 const sameDirectory=(a,b)=>sameIdentity(a,b)&&a.isDirectory()&&b.isDirectory();
 export function createComponentClient({dataDir,platform=process.platform,fetchImpl=fetch,storage=createStorageProbe(),download=downloadComponent,catalog=COMPONENT_DATA}={}){
  const root=resolve(dataDir),supported=platform==="win32";
- const status=()=>catalog.map(a=>publicAsset(a,destination(root,a).state));
+ const status=()=>catalog.map(a=>publicAsset(a,destination(root,a)));
  async function verify(id,signal,onProgress){
   if(!supported)fail(405,"Preparação assistida disponível no Windows");
   const asset=getAsset(id,catalog),d=destination(root,asset);if(d.state!=="present")fail(409,"Arquivo ausente ou bloqueado");

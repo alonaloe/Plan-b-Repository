@@ -68,18 +68,45 @@ export function createLocalVoice({dataDir}){
 }
 
 // Readiness is advisory: file presence and local service discovery, not executable verification.
-export async function inspectAiSetup({dataDir,ollama,documentStatus,system={totalmem,freemem,platform,arch,availableParallelism},disk=statfsSync}){
+export async function inspectAiSetup({dataDir,ollama,documentStatus,signal,system={totalmem,freemem,platform,arch,availableParallelism},disk=statfsSync}){
  const voice=voicePaths(dataDir);
  const folders=inspectDependencyFolders(dataDir);
  const documents=documentStatus??documentEngineSetup(dataDir);
  let diskFreeMiB=null;try{const d=disk(existsSync(dataDir)?dataDir:resolve(dataDir,".."));const bytes=d.bavail*d.bsize;if(Number.isFinite(bytes)&&bytes>=0)diskFreeMiB=Math.floor(bytes/MiB);}catch{}
  let models=[],ollamaStatus="unavailable";
  try{
-  models=await ollama.models();
+  models=await ollama.models(signal);
   ollamaStatus=models.length?"models-found":"no-local-models";
  }catch{}
  const ramTotalMiB=Math.floor(system.totalmem()/MiB),ramFreeMiB=Math.floor(system.freemem()/MiB);
  return {platform:system.platform(),arch:system.arch(),cores:system.availableParallelism(),ramTotalMiB,ramFreeMiB,diskFreeMiB,ollama:{status:ollamaStatus,models},voice:{ready:voice.ready,files:voice.files},folders,documents:{pdfText:documents.pdf.available===true,imageOcr:documents.ocr.available===true,pdfOcr:documents.ocr.pdfAvailable===true},advisories:[...(ramFreeMiB<2048?["RAM livre inferior a 2 GiB; teste modelos pequenos e feche outros programas."]:[]),...(diskFreeMiB!==null&&diskFreeMiB<2048?["Menos de 2 GiB livres na unidade do Plan-B; confira espaço antes de baixar modelos."]:[]),...(system.platform()!=="win32"?["A execução de voz deste pacote destina-se ao Windows."]:[])]};
+}
+
+// Advisory preparation plan. Only filesystem presence and a local catalog response
+// are observed; neither signature validation nor inference is implied.
+export function summarizeReadiness(report,{engine,components}){
+ const group=(items,field="state")=>!items.length?"unknown":items.some(x=>x[field]==="blocked")?"blocked":items.some(x=>x[field]==="missing")?"missing":items.every(x=>["ready","present"].includes(x[field]))?"detected":"unknown";
+ const assets=components.assets??[];
+ const data=ids=>{
+  const selected=ids.map(id=>assets.find(a=>a.id===id)??{state:"unknown"});
+  if(selected.some(x=>x.state==="blocked"))return "blocked";
+  if(selected.some(x=>x.state==="present"&&x.sizeMatches===false))return "different";
+  return group(selected);
+ };
+ const voiceBinaries=report.voice.files.filter(f=>f.name==="whisper-cli.exe"||f.name==="ffmpeg.exe");
+ const catalog=report.ollama.status;
+ const service=catalog!=="unavailable"?"detected":engine.starting?"starting":engine.installed?"unavailable":engine.result==="port-in-use"?"unavailable":"missing";
+ return [
+  {id:"folders",state:group(report.folders??[]),next:"prepare-folders"},
+  {id:"ollama",state:service,next:service==="missing"?"install-ollama":"start-ollama"},
+  {id:"models",state:catalog==="models-found"?"detected":catalog==="no-local-models"?"missing":"unknown",next:"prepare-model"},
+  {id:"voice-engines",state:voiceBinaries.length===2&&voiceBinaries.every(f=>f.found)?"detected":"missing",next:"install-voice"},
+  {id:"voice-data",state:data(["whisper-base"]),next:"prepare-data"},
+  {id:"pdf-text",state:report.documents.pdfText?"detected":"missing",next:"install-documents"},
+  {id:"image-ocr",state:report.documents.imageOcr?"detected":"missing",next:"install-documents"},
+  {id:"pdf-ocr",state:report.documents.pdfOcr?"detected":"missing",next:"install-documents"},
+  {id:"ocr-data",state:data(["ocr-por","ocr-eng"]),next:"prepare-data"}
+ ];
 }
 // Fixture-free inference test uses a fixed, non-private prompt; terminal only.
 export async function testLocalModel(ollama,model,signal){

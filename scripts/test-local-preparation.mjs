@@ -25,6 +25,11 @@ try{
  const section=page.locator("summary").filter({hasText:"Preparação local · IA, voz e documentos"}).locator("..");
  await section.locator("summary").click();
  await section.getByText("Pastas da instalação",{exact:true}).waitFor();
+ const readiness=section.getByRole("region",{name:"Prontidão do ambiente local"});
+ await readiness.getByText("A abertura não solicitou verificação automática neste ambiente.",{exact:true}).waitFor();
+ await readiness.getByText("Pastas locais",{exact:true}).waitFor();
+ assert.ok(await readiness.getByText("Pendente de preparação",{exact:true}).count()>0);
+
  await page.waitForFunction(()=>document.querySelectorAll("#nucleo-desktop-settings [role=status]").length>=3);
  assert.equal(await section.getByText("Ausente",{exact:true}).count(),3);
  await section.getByRole("button",{name:"Preparar pastas locais"}).click();
@@ -96,6 +101,24 @@ try{
  await web.waitForFunction(()=>document.querySelector('[data-testid="device-install-status"]')?.textContent.includes("Instalação confirmada pelo navegador."));
  assert.equal(await web.getByRole("button",{name:"Baixar atalho web (.zip)"}).isVisible(),false);
  await cloud.close();
+ // Restart in the real-startup mode; report shows the historical observation
+ // while the live diagnostic reflects changes made after the server opened.
+ await run.close();run=await startDesktop({distDir:join(pkg,"dist"),dataDir,port:0,mobilePort:0,prepareFoldersOnStartup:true,autoStartDefault:false,ollama:{models:async()=>[],chatModels:async()=>[]}});
+ await page.goto(run.url+"/#/nucleo");
+ await page.getByRole("button",{name:"Configurações do Núcleo"}).click();
+ const opened=page.locator("summary").filter({hasText:"Preparação local · IA, voz e documentos"}).locator("..");
+ await opened.locator("summary").click();
+ const startup=opened.getByRole("region",{name:"Prontidão do ambiente local"});
+ await startup.getByText(/Verificação automática na abertura:/).waitFor();
+ assert.ok((await startup.textContent()).includes("Início automático do Ollama: desabilitado"));
+ await writeFile(join(dataDir,"Voz","ggml-base.bin"),"fixture divergent size");
+ await opened.getByRole("button",{name:"Atualizar diagnóstico"}).click();
+ await startup.getByText("Tamanho divergente",{exact:true}).waitFor();
+ await startup.getByText(/ele não será substituído automaticamente/).waitFor();
+ assert.equal(await startup.getByText(/Verificação automática na abertura:/).count(),1);
+ assert.equal((await (await fetch(run.url+"/api/ai-setup")).json()).readiness.startup.steps.find(x=>x.id==="voice-data").state,"missing");
+ console.log("PASS: Alpha 143 — verificação automática na abertura, estado atual independente do registro inicial e divergência de tamanho sem download");
+
  console.log("PASS: painel universal local e web, tela de 390px e ciclo de instalação simulado");
  console.log("PASS: abertura automática do painel, pastas, atualização de motores e nenhuma inferência real");
 }finally{await browser?.close();await run?.close();await rm(temp,{recursive:true,force:true,maxRetries:3});}

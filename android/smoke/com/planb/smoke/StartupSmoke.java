@@ -246,6 +246,101 @@ public final class StartupSmoke extends Instrumentation {
             must("true".equals(js(panel,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"SQLite unchanged by browser restore");
         }finally{exported.delete();incoming.delete();}
     }
+    private Activity openPairing(Activity panel)throws Exception{
+        Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".DevicePairingActivity",null,false);
+        click(panel,"Dispositivos");Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);
+        must(a!=null,"separate device pairing activity");waitFor(()->has(a,"Impressão digital deste aparelho"),"Android Keystore identity");return a;
+    }
+    private Object pairing()throws Exception{
+        Class<?> c=Class.forName(PKG+".DevicePairing");java.lang.reflect.Constructor<?> ctor=c.getDeclaredConstructor(android.content.Context.class);ctor.setAccessible(true);return ctor.newInstance(getTargetContext());
+    }
+    private Object pairingCall(Object p,String method,Class<?>[] types,Object... args)throws Exception{
+        java.lang.reflect.Method m=p.getClass().getDeclaredMethod(method,types);m.setAccessible(true);return m.invoke(p,args);
+    }
+    private static String b64(byte[] bytes){return java.util.Base64.getEncoder().encodeToString(bytes);}
+    private static String sign(java.security.PrivateKey key,String payload)throws Exception{
+        java.security.Signature s=java.security.Signature.getInstance("SHA256withECDSA");s.initSign(key);s.update(payload.getBytes(StandardCharsets.UTF_8));return b64(s.sign());
+    }
+    private static String fingerprint(java.security.PublicKey key)throws Exception{
+        StringBuilder s=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(key.getEncoded()))s.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return s.toString();
+    }
+    private JSONObject signedResponse(JSONObject invite,java.security.KeyPair key,String name)throws Exception{
+        String hub=invite.getString("hub"),nonce=invite.getString("nonce"),pub=b64(key.getPublic().getEncoded());long expires=invite.getLong("expires");
+        String data="plan-b-pair-response-v1\n"+hub+"\n"+nonce+"\n"+expires+"\n"+pub+"\n"+b64(name.getBytes(StandardCharsets.UTF_8));
+        return new JSONObject().put("format","plan-b-pair-response-v1").put("hub",hub).put("nonce",nonce).put("expires",expires).put("key",pub).put("name",name).put("signature",sign(key.getPrivate(),data));
+    }
+    private void pairingResult(Activity a,int code,File file)throws Exception{
+        java.lang.reflect.Method m=a.getClass().getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);
+        ui(()->{m.invoke(a,code,Activity.RESULT_OK,new Intent().setData(android.net.Uri.fromFile(file)));return null;});
+    }
+    private void mustReject(Object p,String method,Class<?>[] types,Object... args)throws Exception{
+        try{pairingCall(p,method,types,args);throw new AssertionError("accepted invalid pairing: "+method);}
+        catch(java.lang.reflect.InvocationTargetException expected){}
+    }
+    private void checkPairing(Activity panel,boolean reopen)throws Exception{
+        Activity a=openPairing(panel);Object p=pairing();Class<?>[] none=new Class<?>[0],json={JSONObject.class};
+        JSONObject initial=(JSONObject)pairingCall(p,"status",none);
+        SharedPreferences fixture=getTargetContext().getSharedPreferences("pb154-smoke",0);
+        if(reopen){
+            must(initial.getString("hub").equals(fixture.getString("hub","")),"identity persists after restart");
+            JSONArray peers=initial.getJSONArray("peers");must(peers.length()==1&&peers.getJSONObject(0).getString("id").equals(fixture.getString("peer","")),"authorized client persists");
+            must(has(a,"PB154 client"),"authorized client visible");
+            pairingCall(p,"revoke",new Class<?>[]{String.class},fixture.getString("peer",""));
+            must(((JSONObject)pairingCall(p,"status",none)).getJSONArray("peers").length()==0,"revocation removes trust");
+            close(a);return;
+        }
+        must(initial.getJSONArray("peers").length()==0,"fresh device list");
+        File inviteFile=new File(getTargetContext().getCacheDir(),"pb154-invite.json"),responseFile=new File(getTargetContext().getCacheDir(),"pb154-response.json");
+        try{
+            pairingResult(a,201,inviteFile);waitFor(()->has(a,"Convite exportado"),"signed invitation exported");
+            JSONObject invite=new JSONObject(new String(Files.readAllBytes(inviteFile.toPath()),StandardCharsets.UTF_8));
+            must(invite.getString("hub").equals(initial.getString("hub")),"invitation bound to identity");
+            java.security.PublicKey hubKey=java.security.KeyFactory.getInstance("EC").generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(invite.getString("key"))));
+            must(fingerprint(hubKey).equals(invite.getString("hub")),"hub fingerprint");
+            java.security.Signature verifier=java.security.Signature.getInstance("SHA256withECDSA");verifier.initVerify(hubKey);
+            verifier.update(("plan-b-pair-invite-v1\n"+invite.getString("hub")+"\n"+invite.getString("key")+"\n"+invite.getString("nonce")+"\n"+invite.getLong("expires")).getBytes(StandardCharsets.UTF_8));
+            must(verifier.verify(java.util.Base64.getDecoder().decode(invite.getString("signature"))),"Android Keystore invitation signature valid");
+            mustReject(p,"respond",new Class<?>[]{JSONObject.class,String.class},invite,"Self");
+            java.security.KeyPairGenerator gen=java.security.KeyPairGenerator.getInstance("EC");gen.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            java.security.KeyPair otherHub=gen.generateKeyPair();
+            String otherId=fingerprint(otherHub.getPublic()),otherKey=b64(otherHub.getPublic().getEncoded());
+            byte[] otherNonce=new byte[32];new java.security.SecureRandom().nextBytes(otherNonce);
+            String otherChallenge=b64(otherNonce);long otherExpiry=System.currentTimeMillis()+300000L;
+            String invitePayload="plan-b-pair-invite-v1\n"+otherId+"\n"+otherKey+"\n"+otherChallenge+"\n"+otherExpiry;
+            JSONObject otherInvite=new JSONObject().put("format","plan-b-pair-invite-v1").put("hub",otherId).put("key",otherKey).put("nonce",otherChallenge).put("expires",otherExpiry).put("signature",sign(otherHub.getPrivate(),invitePayload));
+            JSONObject ownResponse=(JSONObject)pairingCall(p,"respond",new Class<?>[]{JSONObject.class,String.class},otherInvite,"Other Android");
+            must(ownResponse.getString("hub").equals(otherId)&&ownResponse.getString("key").equals(invite.getString("key")),"client uses persistent Android identity");
+            verifier.initVerify(hubKey);
+            verifier.update(("plan-b-pair-response-v1\n"+otherId+"\n"+otherChallenge+"\n"+otherExpiry+"\n"+ownResponse.getString("key")+"\n"+b64("Other Android".getBytes(StandardCharsets.UTF_8))).getBytes(StandardCharsets.UTF_8));
+            must(verifier.verify(java.util.Base64.getDecoder().decode(ownResponse.getString("signature"))),"Android client response signed");
+            must(((JSONObject)pairingCall(p,"status",none)).getJSONArray("peers").length()==0,"responding never grants local trust");
+            java.security.KeyPair client=gen.generateKeyPair();
+            JSONObject response=signedResponse(invite,client,"PB154 client"),tampered=new JSONObject(response.toString()).put("name","Tampered");
+            mustReject(p,"preview",json,tampered);
+            JSONObject wrongHub=new JSONObject(response.toString()).put("hub",fingerprint(client.getPublic()));mustReject(p,"preview",json,wrongHub);
+            JSONObject expired=new JSONObject(invite.toString()).put("expires",System.currentTimeMillis()-1);
+            mustReject(p,"verifyInvite",json,expired);
+            JSONObject old=(JSONObject)pairingCall(p,"preview",json,response);must(old.getString("id").equals(fingerprint(client.getPublic())),"valid response preview");
+            must(((JSONObject)pairingCall(p,"status",none)).getJSONArray("peers").length()==0,"preview grants no trust");
+            pairingCall(p,"cancel",none);mustReject(p,"approve",new Class<?>[]{JSONObject.class,String.class},response,old.getString("id"));
+            // New invitation invalidates the old one. Use actual UI result and confirmation on the new response.
+            JSONObject current=(JSONObject)pairingCall(p,"issue",none);mustReject(p,"preview",json,response);
+            JSONObject finalResponse=signedResponse(current,client,"PB154 client");
+            Files.write(responseFile.toPath(),finalResponse.toString().getBytes(StandardCharsets.UTF_8));pairingResult(a,202,responseFile);
+            waitFor(()->ui(()->{AlertDialog d=dialog(a,"review");return d!=null&&d.isShowing();}),"pair review");
+            ui(()->{must(dialog(a,"review").getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"cancel authorization");return null;});
+            must(((JSONObject)pairingCall(p,"status",none)).getJSONArray("peers").length()==0,"cancel leaves no trust");
+            pairingResult(a,202,responseFile);
+            waitFor(()->ui(()->{AlertDialog d=dialog(a,"review");return d!=null&&d.isShowing();}),"pair review again");
+            ui(()->{must(dialog(a,"review").getButton(DialogInterface.BUTTON_POSITIVE).performClick(),"confirm fingerprint");return null;});
+            waitFor(()->has(a,"Aparelho autorizado"),"approval persisted");
+            JSONObject approved=(JSONObject)pairingCall(p,"status",none);
+            must(approved.getJSONArray("peers").length()==1&&!approved.getBoolean("pending"),"trust registered and invite consumed");
+            mustReject(p,"preview",json,finalResponse);
+            must(fixture.edit().putString("hub",approved.getString("hub")).putString("peer",fingerprint(client.getPublic())).commit(),"persist CI fixture");
+        }finally{inviteFile.delete();responseFile.delete();}
+        close(a);must("true".equals(js(panel,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"pairing does not alter local records");
+    }
     private void checkCorruptCore()throws Exception{
         File file=getTargetContext().getDatabasePath("plan-b-core.sqlite");must(file.isFile(),"core file exists");
         byte[] original=Files.readAllBytes(file.toPath()),invalid="PB150 synthetic not a sqlite file".getBytes(StandardCharsets.UTF_8);
@@ -273,10 +368,10 @@ public final class StartupSmoke extends Instrumentation {
             try{imp.invoke(store,backup);throw new AssertionError("overwriting modified DB allowed");}catch(java.lang.reflect.InvocationTargetException expected){}
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
             must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
-            checkBrowser(a);checkFavoriteBackup(a);
+            checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
         }else{
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
-            Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);
+            Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
         }
         close(a);
     }
@@ -300,7 +395,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -320,7 +415,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

@@ -570,3 +570,17 @@ Verificar todos os dados presentes funciona sem rede e preserva
 arquivos diferentes. Caminhos bloqueados ficam de fora. Os motores
 executáveis continuam sendo instalados à parte; nenhum é baixado
 ou executado pelo lote.
+
+
+ALPHA 143 - PRONTIDAO DO AMBIENTE NA ABERTURA
+O Windows prepara as pastas fixas e, se a preferência permitir, tenta
+iniciar o Ollama instalado como antes. Depois verifica a prontidão
+local, sem baixar arquivos, executar os motores de voz/OCR nem fazer
+inferência. Núcleo > Configurações do Núcleo > Preparação local:
+o painel mostra nove etapas, a observação histórica desta abertura
+e o estado atual quando Atualizar diagnóstico for usado. Dados
+portáteis com tamanho diferente do catálogo são sinalizados, não
+substituídos. Detecção não comprova SHA-256, autenticidade, idiomas
+do OCR do sistema, capacidade conversacional ou funcionamento.
+As verificações funcionais e de integridade continuam disponíveis
+nas respectivas seções e a aquisição exige confirmação.

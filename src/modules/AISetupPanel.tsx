@@ -2,7 +2,10 @@ import {useEffect,useRef,useState} from "react";
 import {Cpu} from "lucide-react";
 import {api} from "../api";
 type Folder={id:string;path:string;state:"ready"|"missing"|"blocked"};
-type Report={platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
+type ReadinessStep={id:string;state:string;next:string};
+type StartupReadiness={state:string;checkedAt:string|null;steps:ReadinessStep[];autoStart:boolean;engineResult:string|null};
+type Readiness={checkedAt:string;steps:ReadinessStep[];startup:StartupReadiness};
+type Report={readiness?:Readiness;platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
 const folderLabels={ready:"Disponível",missing:"Ausente",blocked:"Bloqueada ou redirecionada"};
 export default function AISetupPanel(){
  const [open,setOpen]=useState(false);
@@ -26,6 +29,7 @@ export default function AISetupPanel(){
     <button className="btn" disabled={busy} onClick={()=>void check(true)}>Preparar pastas locais</button>
    </div>
    {error&&<p role="alert">{error}</p>}
+   {r?.readiness&&<ReadinessPanel readiness={r.readiness}/>}
    {open&&<ModelPreparationPanel onReady={()=>void check()}/>}
    {r&&<>
     <div className="panel" style={{display:"grid",padding:10,gap:5}}>
@@ -59,6 +63,21 @@ export default function AISetupPanel(){
  </details>;
 }
 
+const readinessNames:Record<string,string>={folders:"Pastas locais",ollama:"Serviço Ollama",models:"Catálogo GGUF", "voice-engines":"Motores de voz","voice-data":"Modelo de voz","pdf-text":"Leitura de PDF","image-ocr":"OCR de imagem","pdf-ocr":"OCR de PDF","ocr-data":"Idiomas OCR portáteis"};
+const readinessLabels:Record<string,string>={detected:"Detectado",missing:"Pendente de preparação",blocked:"Destino bloqueado",different:"Tamanho divergente",starting:"Inicializando",unavailable:"Serviço sem resposta",unknown:"Não confirmado"};
+const readinessActions:Record<string,string>={"prepare-folders":"Preparar pastas locais (acima).","install-ollama":"Usar instalação assistida oficial do Ollama.","start-ollama":"Usar Preparar motor local e atualizar o diagnóstico.","prepare-model":"Preparar um modelo local confirmado.","install-voice":"Instalar Whisper e FFmpeg confiáveis.","prepare-data":"Usar Dados de voz e idiomas OCR.","install-documents":"Instalar os motores de documentos confiáveis."};
+function ReadinessPanel({readiness}:{readiness:Readiness}){
+ const startup=readiness.startup,detected=readiness.steps.filter(s=>s.state==="detected").length;
+ return <section className="panel" aria-label="Prontidão do ambiente local" style={{padding:10,display:"grid",gap:7}}>
+  <strong>Prontidão do ambiente local</strong>
+  <span className="small" role="status">{detected} de {readiness.steps.length} etapas detectadas · {new Date(readiness.checkedAt).toLocaleString()}</span>
+  <progress aria-label="Etapas detectadas" value={detected} max={readiness.steps.length} style={{width:"100%"}}/>
+  {startup.state==="completed"?<span className="small">Verificação automática na abertura: {startup.steps.filter(s=>s.state==="detected").length} de {startup.steps.length} etapas detectadas às {new Date(startup.checkedAt!).toLocaleTimeString()}. Início automático do Ollama: {startup.autoStart?"habilitado":"desabilitado"}.</span>:<span className="small">{startup.state==="checking"?"Verificação de abertura em andamento.":startup.state==="skipped"?"A abertura não solicitou verificação automática neste ambiente.":startup.state==="cancelled"?"Verificação de abertura interrompida.":"Verificação de abertura não concluída; atualize o diagnóstico."}</span>}
+  {readiness.steps.map(s=><div key={s.id} style={{display:"grid",gap:2}}><div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><span>{readinessNames[s.id]??s.id}</span><span className="small" style={{color:s.state==="blocked"?"var(--danger, #c55)":undefined}}>{readinessLabels[s.state]??"Não confirmado"}</span></div>{s.state!=="detected"&&<span className="small muted">{s.state==="blocked"?"Revise o destino bloqueado no Windows; não será substituído.":s.state==="different"?"Confira a integridade do arquivo existente; ele não será substituído automaticamente.":readinessActions[s.next]}</span>}</div>)}
+  <span className="small muted">Detecção não é teste funcional, verificação de hash ou confirmação de modelo conversacional. Nenhum download ou execução dos motores de voz/OCR é iniciado pelo diagnóstico.</span>
+ </section>;
+}
+
 type Starter={name:string;label:string;estimatedBytes:number;recommendedFreeGiB:number};
 type Storage={state:"unknown"|"measured";freeMiB:number|null;reason:string|null};
 type Job={id:string;model:string;state:string;phase:string;layer:string|null;completedBytes:number|null;totalBytes:number|null;error:string|null;storage:Storage|null};
@@ -72,7 +91,7 @@ type Preparation={engineCheck?:EngineCheckStatus;components:ComponentStatus;inst
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
  const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
- const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),ready=useRef(onReady);
+ const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),lastEngineStarting=useRef(false),ready=useRef(onReady);
  ready.current=onReady;
  const path="/api/ai-setup/model-download";
  useEffect(()=>{
@@ -101,6 +120,11 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  },[data]);
  const selected=data?.models.find(m=>m.name===chosen),job=data?.job;
  const engine=data?.engine,installer=data?.installer,ij=installer?.job;
+ useEffect(()=>{
+  if(!engine)return;
+  if(lastEngineStarting.current&&!engine.starting)ready.current();
+  lastEngineStarting.current=engine.starting;
+ },[engine?.starting]);
  const installBlocked=!!installer?.active||["opening","opened","launch-uncertain"].includes(ij?.state??"");
  const engineLabels:Record<string,string>={idle:"Motor não verificado nesta sessão","installation-pending":"Conclua a instalação assistida antes de iniciar o motor",external:"Ollama externo responde",running:"Ollama iniciado pelo Plan-B",checking:"Verificando motor…",starting:"Iniciando motor…","not-installed":"Instalação do Ollama não encontrada","port-in-use":"Porta do motor ocupada",unresponsive:"Motor sem resposta",exited:"Motor encerrado",failed:"Não foi possível preparar o motor"};
  useEffect(()=>{setStorage(null);setAllowUnknownStorage(false);},[engine?.result,engine?.managed,chosen]);

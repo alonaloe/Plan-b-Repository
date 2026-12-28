@@ -24,6 +24,7 @@ import Apps from "./modules/Apps";
 import Sistema from "./modules/Sistema";
 import Autopilot,{DesktopModeBadge} from "./modules/Autopilot";
 import QuickCapture from "./modules/QuickCapture";
+import AndroidCapture from "./modules/AndroidCapture";
 
 const remoteWorkspace = document.querySelector('meta[name="planb-workspace"]') !== null;
 
@@ -311,8 +312,8 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
     switch (nav.module) {
       case "nucleo": return null;
       case "mapas": return <Mapas />;
-      case "captura": return isAndroid ? <section className="panel"><h2>Captura rápida</h2><p>Use a captura nativa protegida, que também funciona offline.</p><button className="btn btn-accent" onClick={()=>androidBridge()?.openCapture()}>Abrir captura nativa</button></section> : isDesktop ? <QuickCapture /> : <Central />;
-      case "autopilot": return isDesktop ? <Autopilot /> : <Central />;
+      case "captura": return isAndroid ? <AndroidCapture /> : isDesktop ? <QuickCapture /> : <Central />;
+      case "autopilot": return isAndroid ? <><section className="panel" style={{padding:15}}><h2>Autopilot · revisão local</h2><p className="small muted">Pendências e registros do telefone. A execução automática e o agendamento em segundo plano ainda não foram migrados.</p></section><Central /></> : isDesktop ? <Autopilot /> : <Central />;
       case "mamon": return isDesktop ? <Mamon /> : <Central />;
       case "veiculos": return isDesktop ? <Veiculos /> : <Central />;
       case "geografia": return isDesktop ? <Geografia /> : <Central />;

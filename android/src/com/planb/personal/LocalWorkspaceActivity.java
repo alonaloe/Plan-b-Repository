@@ -18,7 +18,7 @@ import org.json.*;
 
 public final class LocalWorkspaceActivity extends Activity {
     static final String ORIGIN="https://planb.local";
-    private static final int IMPORT=120,EXPORT=121;
+    private static final int IMPORT=120,EXPORT=121,BROWSER=122;
     private volatile LocalStore store;
     private WebView web;
     private TextView status;
@@ -30,7 +30,7 @@ public final class LocalWorkspaceActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
         HorizontalScrollView sc=new HorizontalScrollView(this);sc.setHorizontalScrollBarEnabled(false);
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);sc.addView(bar);
-        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",this::openCapture);addButton(bar,"Dados",this::dataMenu);root.addView(sc);
+        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);root.addView(sc);
         status=new TextView(this);status.setTextColor(0xffe6ae62);status.setPadding(12,7,12,7);status.setText("Preparando Plan-B no telefone…");root.addView(status);
         web=new WebView(this);web.setBackgroundColor(0xff151310);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         worker.execute(()->{
@@ -64,7 +64,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url)))status.setText("Plan-B Alpha 150 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 150 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }
@@ -76,7 +76,7 @@ public final class LocalWorkspaceActivity extends Activity {
         @JavascriptInterface public void openCapture(){runOnUiThread(()->LocalWorkspaceActivity.this.openCapture());}
     }
     private void openCapture(){if(!dead)startActivity(new Intent(this,MainActivity.class).setAction("com.planb.OPEN_CAPTURE"));}
-    private void openBrowser(){if(dead)return;String url=Policy.CHATGPT;try{String s=new Vault(this).load().optString("thread");if(Policy.thread(s)!=null)url=Policy.thread(s);}catch(Exception ignored){}startActivity(new Intent(this,InternalBrowserActivity.class).putExtra("url",url));}
+    private void openBrowser(){if(dead)return;String url=Policy.CHATGPT;try{String s=new Vault(this).load().optString("thread");if(Policy.thread(s)!=null)url=Policy.thread(s);}catch(Exception ignored){}startActivityForResult(new Intent(this,InternalBrowserActivity.class).putExtra("url",url),BROWSER);}
     private void dataMenu(){
         new AlertDialog.Builder(this).setTitle("Dados do telefone").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel"},(d,w)->{
             if(store==null){status.setText("Banco local indisponível");return;}
@@ -86,7 +86,13 @@ public final class LocalWorkspaceActivity extends Activity {
         }).show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null||store==null)return;Uri uri=data.getData();
+        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||store==null)return;
+        if(request==BROWSER){
+            String url=data.getStringExtra("captureUrl"),title=data.getStringExtra("captureTitle");
+            worker.execute(()->{try{JSONObject captured=store.capturePage(url,title);message(captured.optBoolean("duplicate")?"Página já registrada; nenhuma duplicata criada.":"Página guardada no banco do telefone.",true);}catch(Exception e){message("Não foi possível guardar a página.",false);}});
+            return;
+        }
+        if(data.getData()==null)return;Uri uri=data.getData();
         if(request==IMPORT)worker.execute(()->{
             try{JSONObject b=new JSONObject(LocalStore.read(getContentResolver().openInputStream(uri),LocalStore.MAX_BACKUP));int count=store.preview(b);
                 runOnUiThread(()->{if(dead)return;new AlertDialog.Builder(this).setTitle("Migrar "+count+" registros?").setMessage("A importação substitui apenas os mapas iniciais (banco ainda sem alterações). Anexos, vínculos de memória especializados e credenciais não são importados nesta versão. O arquivo original não será alterado.").setNegativeButton("Cancelar",null).setPositiveButton("Importar",(d,w)->worker.execute(()->{try{message(store.importData(b)+" registros importados no SQLite do telefone.",true);}catch(Exception e){message("Importação cancelada; nenhum registro foi sobrescrito.",false);}})).show();});

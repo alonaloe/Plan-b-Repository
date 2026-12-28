@@ -3,6 +3,7 @@ package com.planb.personal;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.content.ContentValues;
 import android.net.Uri;
 import org.json.*;
@@ -30,7 +31,11 @@ final class LocalStore implements AutoCloseable {
     LocalStore(Context context)throws Exception{
         JSONObject shared=new JSONObject(read(context.getAssets().open("record-schema.json"),256*1024));
         schema=shared.getJSONObject("schema");defaults=shared.getJSONObject("defaults");
-        db=context.openOrCreateDatabase("plan-b-core.sqlite",Context.MODE_PRIVATE,null);
+        // The default Android corruption handler can delete the corrupted file.
+        // Keep the original bytes and fail closed instead.
+        db=context.openOrCreateDatabase("plan-b-core.sqlite",Context.MODE_PRIVATE,null,
+            broken->{throw new SQLiteDatabaseCorruptException("Banco Plan-B indisponível; arquivo preservado");});
+        try {
         db.execSQL("CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, data TEXT NOT NULL)");
         db.execSQL("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)");
         db.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -38,6 +43,7 @@ final class LocalStore implements AutoCloseable {
         db.beginTransaction();
         try{
             if(meta("instance")==null){
+                try(Cursor existing=db.rawQuery("SELECT COUNT(*) FROM records",null)){check(existing.moveToFirst()&&existing.getLong(0)==0,409,"Banco sem identificação; registros preservados");}
                 add("spaces",obj("name","Pessoal","kind","pessoal","color","#e0a458"));
                 add("spaces",obj("name","Trabalho","kind","empresa","color","#6fb3a8"));
                 add("spaces",obj("name","Comunidades","kind","comunidade","color","#c98bb9"));
@@ -45,6 +51,7 @@ final class LocalStore implements AutoCloseable {
             }
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
+        }catch(Exception e){db.close();throw e;}
     }
     @Override public synchronized void close(){db.close();}
     private static JSONObject obj(Object... parts)throws JSONException{JSONObject o=new JSONObject();for(int i=0;i<parts.length;i+=2)o.put((String)parts[i],parts[i+1]);return o;}
@@ -245,6 +252,22 @@ final class LocalStore implements AutoCloseable {
             for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next();JSONArray a=list(k);for(int i=0;i<a.length();i++)validate(k,a.getJSONObject(i));}
             JSONArray settings=b.optJSONArray("settings");if(settings!=null){JSONObject s=copy(defaults);for(int i=0;i<settings.length();i++){JSONObject item=settings.getJSONObject(i);String k=item.optString("key");Object v=item.opt("value"),d=defaults.opt(k);if(d!=null&&v!=null&&(d instanceof Number?v instanceof Number:d.getClass().isInstance(v)))s.put(k,v);}setMeta("settings",s.put("webSearch",false).put("autoEvolve",false).toString());}
             setMeta("dirty","true");db.setTransactionSuccessful();return count;
+        }finally{db.endTransaction();}
+    }
+    synchronized JSONObject capturePage(String raw,String title)throws Exception{
+        String url=InternalBrowserActivity.captureUrl(raw);
+        check(url!=null,400,"Endereço HTTPS inválido");
+        String name=title==null?"":title.trim();
+        if(name.isEmpty())name=url;
+        if(name.length()>160)name=name.substring(0,160);
+        db.beginTransaction();
+        try{
+            JSONArray all=list("cards");
+            for(int i=0;i<all.length();i++){JSONObject card=all.getJSONObject(i),data=card.optJSONObject("data"),page=data==null?null:data.optJSONObject("browserCapture");
+                if(page!=null&&url.equals(page.optString("url"))){db.setTransactionSuccessful();return obj("id",card.getLong("id"),"duplicate",true);}
+            }
+            JSONObject card=add("cards",obj("type","nota","title",name,"body",url,"data",obj("browserCapture",obj("url",url,"source","Navegador interno","at",now()))));
+            setMeta("dirty","true");db.setTransactionSuccessful();return obj("id",card.getLong("id"),"duplicate",false);
         }finally{db.endTransaction();}
     }
     synchronized int copyNotes(JSONArray notes)throws Exception{

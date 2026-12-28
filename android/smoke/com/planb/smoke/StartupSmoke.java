@@ -13,6 +13,11 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.webkit.WebView;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
+import java.io.File;
+import java.util.Arrays;
 import org.json.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -76,6 +81,37 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{WebView w=findWeb(root(a));must(w!=null,"local webview");w.evaluateJavascript(script,value->{result.set(value);latch.countDown();});return null;});
         must(latch.await(8,TimeUnit.SECONDS),"JS result");return result.get();
     }
+    private void confirmDialog(String label)throws Exception{
+        waitFor(()->{
+            AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();if(root==null)return false;
+            for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(label))if(n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+            return false;
+        },"confirmation "+label);
+    }
+    private void checkBrowser(Activity panel)throws Exception{
+        Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".InternalBrowserActivity",null,false);
+        click(panel,"Navegador");
+        Activity b=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(b!=null,"browser is a Plan-B activity");
+        String url="https://fixture.example/article?secret=synthetic-token#fragment";
+        ui(()->{WebView w=findWeb(root(b));must(w!=null,"internal browser webview");w.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser</body></html>","text/html","UTF-8",url);return null;});
+        waitFor(()->"true".equals(js(b,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))")),"browser fixture");
+        must("\"undefined\"".equals(js(b,"typeof PlanBLocal")),"browser has no local DB bridge");
+        click(b,"Guardar página");confirmDialog("Guardar e voltar");
+        waitFor(()->"true".equals(js(panel,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.body==='https://fixture.example/article'))")),"confirmed page in central DB");
+        must("true".equals(js(panel,"!JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data).includes('synthetic-token')")),"query secret not stored");
+    }
+    private void checkCorruptCore()throws Exception{
+        File file=getTargetContext().getDatabasePath("plan-b-core.sqlite");must(file.isFile(),"core file exists");
+        byte[] original=Files.readAllBytes(file.toPath()),invalid="PB150 synthetic not a sqlite file".getBytes(StandardCharsets.UTF_8);
+        try{
+            Files.write(file.toPath(),invalid);
+            Activity a=openPanel();waitFor(()->has(a,"Banco local indisponível"),"corrupt SQLite degraded mode");
+            must(Arrays.equals(invalid,Files.readAllBytes(file.toPath())),"corrupt SQLite bytes preserved");
+            close(a);
+        }finally{Files.write(file.toPath(),original);}
+        Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core'))")),"restored SQLite opens");
+        close(a);
+    }
     private void checkPanel(boolean reopen)throws Exception{
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
         if(!reopen){
@@ -90,6 +126,8 @@ public final class StartupSmoke extends Instrumentation {
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'consulta',data:{title:'blocked'}}))).status===403")),"assistant permission");
             try{imp.invoke(store,backup);throw new AssertionError("overwriting modified DB allowed");}catch(java.lang.reflect.InvocationTargetException expected){}
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
+            must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
+            checkBrowser(a);
         }else must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
         close(a);
     }
@@ -98,6 +136,7 @@ public final class StartupSmoke extends Instrumentation {
         try{
             if("reopen".equals(phase)){
                 checkPanel(true);
+                checkCorruptCore();
                 Activity a=open();waitFor(()->ready(a),"reopen storage");
                 must(has(a,NOTE)&&has(a,SECOND),"both notes persisted after process restart");
                 String original=prefs().getString("data",null);
@@ -112,7 +151,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: SQLite core persists, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -132,7 +171,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: bundled React, actual SQLite import and local card creation, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

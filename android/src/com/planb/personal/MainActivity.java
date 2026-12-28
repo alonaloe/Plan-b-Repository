@@ -62,7 +62,7 @@ public final class MainActivity extends Activity {
                 render();
                 tell(storageBroken?"Armazenamento protegido indisponível. Seus dados não foram apagados. Tente novamente.":"Plan-B pronto. Funciona sem computador e sem internet.");
                 if(!storageBroken&&pendingShare!=null){String share=pendingShare;pendingShare=null;autoWorkspace=false;reviewShared(share);}
-                else if(autoWorkspace&&!storageBroken&&state.optBoolean("workspaceAllowed")&&Policy.token(state.optString("token"))){autoWorkspace=false;openWorkspace();}
+                
                 autoWorkspace=false;
             });
         });
@@ -102,10 +102,11 @@ public final class MainActivity extends Activity {
             }else scroll.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
             return insets;
         });
-        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 149 · Android",13,MUTED,false));
+        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 150 · Android",13,MUTED,false));
         LinearLayout dashboard=panel(root,"Painel compartilhado");
-        dashboard.addView(label("A mesma interface e os mesmos registros do Windows. Requer o PC ligado, Tailscale e autorização do painel no link de pareamento.",14,MUTED,false));
-        button(dashboard,"Abrir Plan-B completo",true,this::openWorkspace);
+        dashboard.addView(label("O painel central agora funciona no próprio telefone, sem PC. O painel legado do Windows continua opcional.",14,MUTED,false));
+        button(dashboard,"Abrir Plan-B completo",true,()->startActivity(new Intent(this,LocalWorkspaceActivity.class)));
+        button(dashboard,"Abrir painel legado do PC",false,this::openWorkspace);
         LinearLayout capture=panel(root,"Captura rápida");capture.addView(label("Guarde suas ideias mesmo sem computador ou internet.",14,MUTED,false));
         note=input(capture,"Escreva ou cole um trecho do ChatGPT…",8000,true);
         category=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,CATEGORIES);category.setAdapter(adapter);
@@ -114,7 +115,7 @@ public final class MainActivity extends Activity {
         retry=button(capture,"Tentar novamente",false,this::loadVault);retry.setVisibility(View.GONE);
         LinearLayout chatPanel=panel(root,"ChatGPT · sua conversa");
         linkStatus=label("",14,MUTED,false);chatPanel.addView(linkStatus);
-        chat=button(chatPanel,"Abrir ChatGPT",true,()->{if(!busy)showBrowser(storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT));});
+        chat=button(chatPanel,"Abrir ChatGPT",true,()->{if(!busy)startActivity(new Intent(this,InternalBrowserActivity.class).putExtra("url",storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT)));});
         button(chatPanel,"Abrir no Opera",false,()->{if(!busy)showBrowser(storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT));});
         button(chatPanel,"Abrir no Chrome (alternativa)",false,()->{if(!busy&&!Browser.open(this,storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT),true))tell("Chrome indisponível.");});
         thread=input(chatPanel,"Cole o endereço privado da conversa",2048,false);
@@ -220,7 +221,7 @@ public final class MainActivity extends Activity {
         if(busy||storageBroken){tell("Aguarde a preparação do armazenamento.");return;}
         String origin=state.optString("origin"),token=state.optString("token");
         if(!Policy.origin(origin)||!Policy.token(token)||!state.optBoolean("workspaceAllowed")){
-            new AlertDialog.Builder(this).setTitle("Vincular o painel completo").setMessage("No Windows: Sistema → Ponte móvel, inicie a ponte HTTPS verificada, marque Permitir painel compartilhado e gere um novo link. Cole-o na seção Computador deste aplicativo.").setPositiveButton("Entendi",null).show();return;
+            new AlertDialog.Builder(this).setTitle("Vincular o painel completo").setMessage("No Windows: Captura rápida → Ponte celular, inicie a ponte HTTPS verificada, marque Permitir painel compartilhado e gere um novo link. Cole-o na seção Computador deste aplicativo.").setPositiveButton("Entendi",null).show();return;
         }
         startActivity(new Intent(this,WorkspaceActivity.class).putExtra("origin",origin).putExtra("token",token));
     }

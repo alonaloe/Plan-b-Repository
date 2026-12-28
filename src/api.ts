@@ -5,7 +5,7 @@ export class ApiError extends Error {
 }
 
 import { cacheGet, cachePut, enqueue } from "./offline";
-import { isDesktop, isOnline, markOffline, markOnline } from "./net";
+import { isAndroid, isDesktop, isOnline, markOffline, markOnline } from "./net";
 
 /** Erro de rede (sem internet / nuvem fora do ar), diferente de um erro devolvido pelo servidor. */
 export class OfflineError extends Error {}
@@ -13,7 +13,19 @@ export class OfflineError extends Error {}
 /** Rotas que podem esperar na fila quando não há internet. */
 const QUEUEABLE = /^\/api\/(cards|links|spaces|transactions|work|songs|memories|chords|panels|rows|calls|improvements|lessons|apps\/\d+\/state)(\/|$|\?)/;
 
+type AndroidBridge = {request(method:string,path:string,body:string):string; openBrowser():void; openCapture():void};
+export function androidBridge(): AndroidBridge | undefined {
+  return isAndroid ? (window as unknown as {PlanBLocal?:AndroidBridge}).PlanBLocal : undefined;
+}
 async function raw<T>(method: string, path: string, data?: unknown): Promise<T> {
+  if (isAndroid) {
+    const bridge=androidBridge();
+    if(!bridge)throw new ApiError(503,"Motor local do Android indisponível");
+    if(data instanceof Blob)throw new ApiError(501,"Anexos ainda não estão disponíveis no Android");
+    const reply=JSON.parse(bridge.request(method,path,data===undefined?"":JSON.stringify(data)));
+    if(reply.status<200||reply.status>=300)throw new ApiError(reply.status,reply.data?.error??"Operação indisponível");
+    return reply.data as T;
+  }
   let res: Response;
   try {
     res = await fetch(path, {
@@ -78,6 +90,7 @@ export const api = {
   put: <T,>(p: string, d: unknown) => request<T>("PUT", p, d),
   del: <T,>(p: string) => request<T>("DELETE", p),
   upload: async (cardId: number, file: File) => {
+    if(isAndroid)throw new ApiError(501,"Anexos ainda não estão disponíveis no Android");
     const res = await fetch(`/api/files?card=${cardId}`, {
       method: "POST",
       credentials: "same-origin",
@@ -97,6 +110,7 @@ export function reportError(source: string, err: unknown) {
   if (now - lastReport < 1500) return;
   lastReport = now;
   const e = err as Error;
+  if(isAndroid){void api.post("/api/logs",{level:"erro",source,message:e?.message??String(err),detail:""}).catch(()=>{});return;}
   fetch("/api/logs", {
     method: "POST",
     headers: { "content-type": "application/json" },

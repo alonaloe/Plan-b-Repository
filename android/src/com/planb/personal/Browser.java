@@ -15,9 +15,13 @@ final class Browser {
     private static final String[] OPERA={"com.opera.browser","com.opera.browser.beta","com.opera.mini.native","com.opera.mini.native.beta","com.opera.touch"};
     static boolean open(Activity activity,String url){return open(activity,url,false);}
     static boolean open(Activity activity,String url,boolean chrome){
+        if(url==null||!(Policy.CHATGPT.equals(url)||Policy.CLOUD.equals(url)||Policy.thread(url)!=null&&Policy.thread(url).equals(url)||url.endsWith("/")&&Policy.origin(url.substring(0,url.length()-1))))return false;
+        return openExternal(activity,url,chrome);
+    }
+    static boolean openExternal(Activity activity,String url,boolean chrome){
         if(url==null)return false;
         try{
-            if(!(Policy.CHATGPT.equals(url)||Policy.CLOUD.equals(url)||Policy.thread(url)!=null&&Policy.thread(url).equals(url)||url.endsWith("/")&&Policy.origin(url.substring(0,url.length()-1))))return false;
+            java.net.URI parsed=new java.net.URI(url);if(!"https".equals(parsed.getScheme())||parsed.getHost()==null||parsed.getUserInfo()!=null||parsed.getPort()!=-1)return false;
             Intent base=new Intent(Intent.ACTION_VIEW,Uri.parse(url));base.addCategory(Intent.CATEGORY_BROWSABLE);
             PackageManager pm=activity.getPackageManager();
             Set<String> handlers=new LinkedHashSet<>(),tabs=new LinkedHashSet<>();
@@ -37,9 +41,8 @@ final class Browser {
                 try{activity.startActivity(explicit);return true;}catch(RuntimeException unavailable){}
             }
             new AlertDialog.Builder(activity).setTitle(chrome?"Chrome indisponível":"Opera indisponível")
-                .setMessage("O navegador solicitado não está disponível. Nenhum outro será aberto sem sua escolha.")
-                .setPositiveButton("Escolher navegador",(d,w)->{try{activity.startActivity(Intent.createChooser(base,"Abrir no navegador"));}catch(RuntimeException ignored){}})
-                .setNegativeButton("Cancelar",null).show();
+                .setMessage("O navegador solicitado não está disponível. Use o navegador interno ou selecione Chrome explicitamente. Nenhum outro aplicativo será aberto.")
+                .setPositiveButton("OK",null).show();
             return true;
         }catch(Exception e){return false;}
     }

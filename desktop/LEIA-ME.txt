@@ -544,3 +544,15 @@ Verificação por tamanho e SHA-256 fixados, cancelamento antes da publicação,
 sem substituição de arquivos. Verifique os arquivos presentes mesmo Offline.
 O ZIP não contém os modelos. Ainda é necessário instalar os motores
 Whisper/FFmpeg, Tesseract e Poppler, com DLLs, nas pastas indicadas.
+
+
+ALPHA 141 - TESTE FUNCIONAL DOS MOTORES PORTATEIS
+Núcleo > Configurações do Núcleo > Preparação local > Testar motores
+portáteis. Confira as pastas fixas, instale somente binários confiáveis
+e confirme Testar motores instalados. Funciona offline, sem usar dados
+pessoais: FFmpeg converte PCM fictício, Poppler extrai texto e renderiza
+PDF fictício, Tesseract reconhece imagem fictícia em eng/por, Whisper
+responde à CLI (--help), sem carregar modelo ou transcrever áudio.
+O teste não instala motores, não certifica assinaturas e não isola
+processos de terceiros. Resultado histórico da sessão. Interrompa se
+necessário; caminhos bloqueados ou dados ausentes não são executados.

@@ -7,7 +7,7 @@ rmSync(root,{recursive:true,force:true});
 mkdirSync(join(root,"desktop"),{recursive:true});
 cpSync("dist",join(root,"dist"),{recursive:true});
 cpSync("extension/opera",join(root,"dist","opera-extension"),{recursive:true});
-for(const f of ["server.mjs","diagnostic.mjs","lock.mjs","maintenance.mjs","launcher.mjs","native-session.mjs","supervisor.mjs","autocontrol.mjs","autocontrol-cli.mjs","google-calendar.mjs","mamon-bridge.mjs","autopilot.mjs","host-health.mjs","quick-capture.mjs","mobile-gateway.mjs","mobile-capabilities.mjs","mobile-links.mjs","local-voice.mjs","voice-jobs.mjs","capture-organizer.mjs","personal-recall.mjs","memory-links.mjs","document-text.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
+for(const f of ["server.mjs","diagnostic.mjs","lock.mjs","maintenance.mjs","launcher.mjs","native-session.mjs","supervisor.mjs","autocontrol.mjs","autocontrol-cli.mjs","google-calendar.mjs","mamon-bridge.mjs","autopilot.mjs","host-health.mjs","quick-capture.mjs","mobile-gateway.mjs","mobile-capabilities.mjs","mobile-links.mjs","local-voice.mjs","voice-jobs.mjs","capture-organizer.mjs","personal-recall.mjs","memory-links.mjs","document-text.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs","engine-check.mjs"]) cpSync("desktop/"+f,join(root,"desktop",f));
 cpSync("desktop/LEIA-ME.txt",join(root,"LEIA-ME.txt"));
 // Windows CI uses the official setup-node distribution. Distribute the
 // unmodified executable with its license; Linux builds retain Node fallback.

@@ -66,7 +66,8 @@ type InstallerJob={id:string;state:string;version:string|null;size:number|null;r
 type InstallerStatus={supported:boolean;active:boolean;job:InstallerJob|null};
 type ComponentAsset={id:string;label:string;name:string;version:string;size:number;sha256:string;destination:string;state:"present"|"missing"|"blocked"};
 type ComponentStatus={supported:boolean;active:boolean;assets:ComponentAsset[];job:{id:string;asset:string;action:string;state:string;received:number;total:number;error:string|null}|null};
-type Preparation={components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
+type EngineCheckStatus={supported:boolean;active:boolean;probes:{id:string;label:string;destination:string;availability:"available"|"missing"|"blocked";reason:string|null}[];job:{id:string;state:string;startedAt:string;finishedAt:string|null;steps:{id:string;state:string;reason:string|null}[]}|null};
+type Preparation={engineCheck?:EngineCheckStatus;components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
  const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
@@ -146,6 +147,7 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
     <button className="btn" disabled={pending||data.mode==="offline"} onClick={()=>void mode("offline")}>Voltar ao modo offline</button>
    </div>
    {installer?.supported&&(!engine?.installed||ij)&&<OllamaInstallationPanel status={installer} busy={pending||data.busy||data.active||!!engine?.starting||!!engine?.managed||!!engine?.installed||engine?.result==="external"} pending={pending} online={data.mode==="online"} perform={perform}/>}
+   {data.engineCheck?.supported&&<EngineCheckPanel status={data.engineCheck} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} perform={perform}/>}
    {data.components?.supported&&<ComponentDataPanel status={data.components} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
    <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
    {selected&&<span className="small muted">Recomendação: {selected.recommendedFreeGiB} GiB livres na unidade de modelos do Ollama (pode ser diferente da unidade do Plan-B). A solicitação de download será impedida se a medição estiver abaixo da recomendação.</span>}
@@ -216,5 +218,31 @@ function ComponentDataPanel({status,busy,pending,online,perform}:{status:Compone
    </>}
   </div>)}
   {status.active&&<button className="btn" disabled={pending||j?.state==="cancelling"||j?.state==="publishing"} onClick={()=>void cancel()}>Cancelar dados de componente</button>}
+ </div>;
+}
+
+
+const engineStepLabels:Record<string,string>={pending:"Aguardando",running:"Testando…",passed:"Teste funcional aprovado", "cli-ok":"CLI respondeu · inferência não testada",failed:"Teste falhou",skipped:"Não executado",cancelled:"Interrompido"};
+const engineReasonLabels:Record<string,string>={language:"Idioma ausente ou bloqueado",missing:"Executável ou pasta ausente",blocked:"Arquivo ou pasta bloqueada", "unexpected-result":"Resposta diferente do teste esperado", "process-error":"Falha ao iniciar, tempo excedido ou saída inválida",cancelled:"Teste interrompido"};
+function EngineCheckPanel({status,busy,pending,perform}:{status:EngineCheckStatus;busy:boolean;pending:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
+ const j=status.job;
+ async function start(){
+  if(!window.confirm("Executar os motores portáteis já colocados nas pastas do Plan-B? Use somente binários de confiança. O teste usa áudio, texto e imagem fictícios, sem microfone ou arquivos pessoais. Não baixa nem instala nada. Os executáveis de terceiros não são isolados pelo Plan-B."))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/engine-check",{action:"start",confirmed:true}));
+ }
+ async function cancel(){if(j&&window.confirm("Interromper a verificação dos motores?"))await perform(()=>api.post<Preparation>("/api/ai-setup/engine-check",{action:"cancel",id:j.id,confirmed:true}));}
+ return <div className="panel" style={{padding:10,display:"grid",gap:8}}>
+  <strong>Testar motores portáteis · Windows</strong>
+  <span className="small muted">Diferencie a presença de arquivos dos testes reais. Funciona offline, apenas nos destinos fixos; o teste do Whisper confirma somente a CLI. Nenhum instalador é executado.</span>
+  {status.probes.map(p=>{const last=j?.steps.find(s=>s.id===p.id);return <div key={p.id} style={{display:"grid",gap:3,borderTop:"1px solid var(--border)",paddingTop:5}}>
+   <strong className="small">{p.label}</strong><span className="small muted">{p.destination}</span>
+   <span className="small">{p.availability==="available"?"Arquivo candidato encontrado":p.reason==="language"?"Dados de idioma ausentes ou bloqueados":p.availability==="blocked"?"Caminho ou formato bloqueado":"Arquivo ou pasta ausente"}</span>
+   {last&&<span className="small" role="status">{engineStepLabels[last.state]??"Estado desconhecido"}{last.reason&&engineReasonLabels[last.reason]?" · "+engineReasonLabels[last.reason]:""}</span>}
+  </div>;})}
+  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+   <button className="btn" disabled={busy||status.active||!status.probes.some(p=>p.availability==="available")} onClick={()=>void start()}>Testar motores instalados</button>
+   {status.active&&<button className="btn" disabled={pending||j?.state==="cancelling"} onClick={()=>void cancel()}>Interromper testes dos motores</button>}
+  </div>
+  {j&&<span className="small muted" role="status">{status.active?"Verificação em andamento":j.state==="completed"?"Última verificação concluída":j.state==="cancelled"?"Última verificação interrompida":"Verificação não concluída"} · Resultado histórico desta sessão, não certifica segurança ou funcionamento futuro.</span>}
  </div>;
 }

@@ -9,7 +9,7 @@ import {createBackup,restoreBackup,makeManifest,verifyPackage,activeVersion,inst
 const prepare=(root,label)=>{
  mkdirSync(join(root,"dist"),{recursive:true});mkdirSync(join(root,"desktop"),{recursive:true});
  writeFileSync(join(root,"dist","index.html"),"<html><head></head><body>"+label+"</body></html>");
- for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs","mobile-capabilities.mjs","mobile-links.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
+ for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs","mobile-capabilities.mjs","mobile-links.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs","engine-check.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
  return makeManifest(root);
 };
 test("backup SQLite verificável inclui anexos, bloqueia servidor ativo e restaura com cópia de segurança",async()=>{
@@ -110,7 +110,7 @@ test("manifesto Alpha 99 inclui motor documental e rejeita alteração no módul
 });
 
 test("Alpha 137: manifesto cobre os módulos importados pelo servidor, atualização os copia e rejeita omissão/adulteração",()=>{
- const root=mkdtempSync(join(tmpdir(),"pb-model-manifest-")),old=join(root,"old"),next=join(root,"next"),paths=["desktop/model-preparation.mjs","desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs","desktop/ollama-installer.mjs","desktop/component-preparation.mjs"];
+ const root=mkdtempSync(join(tmpdir(),"pb-model-manifest-")),old=join(root,"old"),next=join(root,"next"),paths=["desktop/model-preparation.mjs","desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs","desktop/ollama-installer.mjs","desktop/component-preparation.mjs","desktop/engine-check.mjs"];
  try{
   prepare(old,"old");const m=prepare(next,"next");
   for(const path of paths)assert.ok(m.files[path],path);
@@ -124,6 +124,9 @@ test("Alpha 137: manifesto cobre os módulos importados pelo servidor, atualiza�
    writeFileSync(join(next,"package-manifest.json"),JSON.stringify(m));
    const original=readFileSync(join(next,path));writeFileSync(join(next,path),"alterado");assert.throws(()=>verifyPackage(next),/Arquivo alterado/);writeFileSync(join(next,path),original);
   }
+  // Alpha 140 protects the data catalog but did not require the engine checker.
+  const alpha140={...m,version:"2.1-desktop-alpha.140",files:{...m.files}};delete alpha140.files["desktop/engine-check.mjs"];alpha140.id=createHash("sha256").update(JSON.stringify(alpha140.files)).digest("hex");
+  writeFileSync(join(next,"package-manifest.json"),JSON.stringify(alpha140));assert.equal(verifyPackage(next).id,alpha140.id);
   // Legacy manifests previously omitted the additional files; allow verifying
   // that original manifest without claiming it protects these modules.
   const legacy={...m,version:"2.1-desktop-alpha.136",files:{...m.files}};for(const path of paths)delete legacy.files[path];legacy.id=createHash("sha256").update(JSON.stringify(legacy.files)).digest("hex");

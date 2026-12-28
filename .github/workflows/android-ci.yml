@@ -28,6 +28,12 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
       - name: Compilar a versão Android e testar a política
         run: bash android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Plan-B-Android-unsigned-${{ github.sha }}
+          path: android-build/artifact/
+          if-no-files-found: error
+          retention-days: 30
       - name: Inicializar emulador Android 35 e testar abertura real
         timeout-minutes: 18
         run: |
@@ -44,21 +50,25 @@ jobs:
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
           echo no | "$manager/avdmanager" create avd -n planb-smoke -k "$img" --force
-          "$sdk/emulator/emulator" -avd planb-smoke -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/planb-emulator.log" 2>&1 &
+          emulator="$sdk/emulator/emulator"
           adb="$sdk/platform-tools/adb"
-          timeout 360 "$adb" wait-for-device
-          for i in $(seq 1 100); do
-            [[ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+          "$emulator" -version
+          "$emulator" -accel-check
+          df -h "$sdk" "$HOME"
+          "$adb" start-server
+          export ANDROID_SERIAL=emulator-5554
+          log="$RUNNER_TEMP/planb-emulator.log"
+          "$emulator" -avd planb-smoke -port 5554 -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader -accel on -cores 2 -memory 2048 -camera-back none -camera-front none > "$log" 2>&1 &
+          pid=$!
+          trap 'rc=$?; tail -n 120 "$log" || true; if [[ $rc != 0 ]]; then "$adb" devices -l || true; fi; kill "$pid" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo "Emulator terminated before boot"; exit 1; fi
+            if [[ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then ready=1; break; fi
             sleep 3
           done
-          test "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$ready" = 1
           "$adb" shell settings put global window_animation_scale 0
           "$adb" shell settings put global transition_animation_scale 0
           "$adb" shell settings put global animator_duration_scale 0
           bash android/smoke.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Plan-B-Android-unsigned-${{ github.sha }}
-          path: android-build/artifact/
-          if-no-files-found: error
-          retention-days: 30

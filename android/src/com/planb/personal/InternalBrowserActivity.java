@@ -18,7 +18,9 @@ public final class InternalBrowserActivity extends Activity {
     private WebView browser;
     private EditText address;
     private TextView notice;
-    private AlertDialog captureDialog,favoriteDialog,providerDialog;
+    private AlertDialog captureDialog,favoriteDialog,providerDialog,setupDialog;
+    private Button prepareButton;
+    private OperaSetup operaSetup;
     private FavoriteApps favorites;
     private LinearLayout favoriteList;
     private ScrollView sidebar;
@@ -36,6 +38,10 @@ public final class InternalBrowserActivity extends Activity {
         button(actions,"Opera integrado",()->openOpera(currentUrl(),true));button(actions,"Opera completo",()->openOpera(currentUrl(),false));button(actions,"Chrome",()->external(true));
         LinearLayout nav=new LinearLayout(this);address=new EditText(this);address.setSingleLine(true);address.setHint("Endereço HTTPS");address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);nav.addView(address,new LinearLayout.LayoutParams(0,-2,1));button(nav,"Ir",()->navigate(address.getText().toString().trim()));root.addView(nav);
         LinearLayout capture=new LinearLayout(this);button(capture,"Meus apps",this::toggleFavorites);button(capture,"Guardar página",this::capturePage);root.addView(capture);
+        operaSetup=new OperaSetup(this);
+        prepareButton=new Button(this);prepareButton.setText("Preparar Opera");prepareButton.setAllCaps(false);prepareButton.setOnClickListener(v->prepareOpera(currentUrl()));
+        root.addView(prepareButton,new LinearLayout.LayoutParams(-1,-2));
+        prepareButton.setVisibility(Browser.isOperaDetected(this)?View.GONE:View.VISIBLE);
         notice=new TextView(this);notice.setTextColor(0xffe6ae62);notice.setPadding(12,6,12,6);notice.setText("Navegador interno Plan-B · sessão própria, sem acesso ao banco");root.addView(notice);
         favorites=new FavoriteApps(this);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.HORIZONTAL);
@@ -72,6 +78,7 @@ public final class InternalBrowserActivity extends Activity {
         favoriteList.removeAllViews();
         TextView heading=new TextView(this);heading.setText("Meus aplicativos");heading.setTextSize(19);heading.setTextColor(0xffe6ae62);heading.setPadding(4,8,4,12);favoriteList.addView(heading);
         menuButton("Fechar aplicativos",this::hideFavorites);
+        menuButton("Preparar Opera",()->{hideFavorites();prepareOpera(currentUrl());});
         try{
             List<FavoriteApps.App> apps=favorites.load();
             menuButton("+ Adicionar aplicativo",()->editFavorite(null,false));
@@ -122,8 +129,45 @@ public final class InternalBrowserActivity extends Activity {
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(integrated?"Opera integrado indisponível":"Opera completo indisponível")
             .setMessage(integrated?"O Opera instalado não anunciou suporte compatível a abas integradas, ou não está instalado. Escolha outra opção explicitamente.":"Instale o Opera oficial ou use o navegador interno. Nenhum outro aplicativo foi aberto.")
             .setNegativeButton("Cancelar",null).setPositiveButton("Navegador interno",(d,w)->navigate(target));
-        if(integrated)b.setNeutralButton("Abrir Opera completo",(d,w)->openOpera(target,false));
+        if(!Browser.isOperaDetected(this))b.setNeutralButton("Preparar Opera",(d,w)->prepareOpera(target));
+        else if(integrated)b.setNeutralButton("Abrir Opera completo",(d,w)->openOpera(target,false));
         providerDialog=b.show();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(prepareButton!=null)prepareButton.setVisibility(Browser.isOperaDetected(this)?View.GONE:View.VISIBLE);
+    }
+    private void prepareOpera(String target){
+        if(operaSetup==null)return;
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Preparar Opera").setNegativeButton("Fechar",null);
+        if(Browser.isOperaDetected(this)){
+            setupDialog=b.setMessage("Opera detectado no Android. A integração usa a sessão do aplicativo oficial quando há suporte a Custom Tabs.")
+                .setPositiveButton("Opera integrado",(d,w)->openOpera(target,true))
+                .setNeutralButton("Opera completo",(d,w)->openOpera(target,false)).show();return;
+        }
+        OperaSetup.Progress progress=operaSetup.progress();
+        boolean direct=OperaSetup.directUrl()!=null,canEnqueue=OperaDownloadPolicy.canEnqueue(progress.state);
+        String message="Você pode obter o Opera oficial sem a Play Store. O aplicativo será separado e o Android pedirá sua confirmação. O Plan-B não instalará nada automaticamente.\n\n"+progress.description();
+        if(direct&&canEnqueue){
+            message+="\n\nBaixar APK oficial de download.opera.com. Usa internet (inclusive dados móveis), sem roaming. Após baixar, toque na notificação do Android ou abra Downloads. Não instale se o Android indicar risco.";
+            b.setPositiveButton("Baixar APK oficial",(d,w)->{notice.setText(operaSetup.enqueue());prepareOpera(target);});
+            b.setNeutralButton("Site oficial",(d,w)->officialOperaSite());
+        }else if(progress.state==OperaDownloadPolicy.State.UNKNOWN){
+            b.setPositiveButton("Site oficial",(d,w)->officialOperaSite());
+            b.setNeutralButton("Ver Downloads",(d,w)->{if(!operaSetup.openDownloads())notice.setText("Abra Downloads no gerenciador de arquivos do Android.");});
+        }else if(progress.state!=OperaDownloadPolicy.State.NONE&&progress.state!=OperaDownloadPolicy.State.FAILED){
+            b.setPositiveButton("Ver Downloads",(d,w)->{if(!operaSetup.openDownloads())notice.setText("Abra Downloads no gerenciador de arquivos do Android.");});
+            b.setNeutralButton("Atualizar estado",(d,w)->prepareOpera(target));
+            message+="\n\nVolte ao Plan-B depois da instalação e selecione Opera integrado.";
+        }else{
+            message+="\n\nO download direto validado pelo fornecedor é ARM64 e requer Android 10 ou superior neste fluxo. Para este aparelho, use o site oficial www.opera.com/download e escolha a opção sem Google Play.";
+            b.setPositiveButton("Site oficial",(d,w)->officialOperaSite());
+            b.setNeutralButton("Ver Downloads",(d,w)->{if(!operaSetup.openDownloads())notice.setText("Abra Downloads no gerenciador de arquivos do Android.");});
+        }
+        setupDialog=b.setMessage(message).show();
+    }
+    private void officialOperaSite(){
+        if(!operaSetup.openOfficialPage())notice.setText("Acesse https://www.opera.com/download em um navegador e selecione o download Android oficial.");
     }
     // Drop query and fragment: they can contain OAuth/session tokens and other sensitive parameters.
     static String captureUrl(String raw){
@@ -147,5 +191,5 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void external(boolean chrome){String url=browser.getUrl();if(!valid(url))url=Policy.CHATGPT;final String target=url;new AlertDialog.Builder(this).setTitle(chrome?"Abrir no Chrome?":"Abrir no Opera?").setMessage("A sessão do navegador externo é separada. O site pode solicitar login novamente.").setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,w)->Browser.openExternal(this,target,chrome)).show();}
     @Override public void onBackPressed(){if(sidebar!=null&&sidebar.getVisibility()==View.VISIBLE){hideFavorites();return;}if(browser!=null&&browser.canGoBack())browser.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(browser!=null){browser.stopLoading();browser.destroy();browser=null;}super.onDestroy();}
+    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}if(browser!=null){browser.stopLoading();browser.destroy();browser=null;}super.onDestroy();}
 }

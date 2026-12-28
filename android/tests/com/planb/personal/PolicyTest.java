@@ -13,6 +13,12 @@ public final class PolicyTest {
         check(Policy.receipt(true,id,id,id,id)&&!Policy.receipt(false,id,id,id,id)&&!Policy.receipt(true,"wrong",id,id,id));
         check(Policy.eligible("",id)&&Policy.eligible(id,id)&&!Policy.eligible("other",id));
         check(Policy.text("Português 😃")&&!Policy.text(" ")&&!Policy.text("a".repeat(8001))&&!Policy.text("\ud800"));
-        System.out.println("PASS: private pairing, canonical thread, receipt, instance binding, text validation");
+        check(OperaDownloadPolicy.directUrl("arm64-v8a",35).equals("https://download.opera.com/download/get/?arch=arm8&nothanks=yes&partner=www&product=Android"));
+        check(OperaDownloadPolicy.directUrl("arm64-v8a",29)!=null);
+        for(String abi:new String[]{"armeabi-v7a","x86","x86_64","arm8","https://evil.example",null})check(OperaDownloadPolicy.directUrl(abi,35)==null);
+        check(OperaDownloadPolicy.directUrl("arm64-v8a",28)==null);
+        check(OperaDownloadPolicy.canEnqueue(OperaDownloadPolicy.State.NONE)&&OperaDownloadPolicy.canEnqueue(OperaDownloadPolicy.State.FAILED));
+        for(OperaDownloadPolicy.State state:new OperaDownloadPolicy.State[]{OperaDownloadPolicy.State.WAITING,OperaDownloadPolicy.State.RUNNING,OperaDownloadPolicy.State.COMPLETE,OperaDownloadPolicy.State.UNKNOWN})check(!OperaDownloadPolicy.canEnqueue(state));
+        System.out.println("PASS: private pairing, canonical thread, receipt, instance binding, text validation, fixed official Opera URL, architecture/API compatibility, duplicate request guard");
     }
 }

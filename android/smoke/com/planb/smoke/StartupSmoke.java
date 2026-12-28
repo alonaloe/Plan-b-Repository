@@ -5,6 +5,9 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.content.ComponentName;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
@@ -121,7 +124,14 @@ public final class StartupSmoke extends Instrumentation {
         }
         // Fresh emulator does not have Opera. Explicit preference must not redirect to Chrome.
         click(browser,"ChatGPT");
-        ui(()->{AlertDialog d=dialog(browser,"providerDialog");must(d!=null&&d.isShowing(),"missing Opera has explicit fallback dialog");must(d.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"cancel without fallback");return null;});
+        ui(()->{
+            AlertDialog d=dialog(browser,"providerDialog");must(d!=null&&d.isShowing(),"missing Opera has explicit fallback dialog");
+            Button prepare=d.getButton(DialogInterface.BUTTON_NEUTRAL);
+            must(prepare!=null&&"Preparar Opera".contentEquals(prepare.getText()),"missing Opera offers preparation");
+            must(prepare.performClick(),"open preparation without download");return null;
+        });
+        checkOperaSetup(browser);
+        click(browser,"Preparar Opera");checkOperaSetup(browser);
         click(browser,"Meus apps");click(browser,"+ Adicionar aplicativo");
         ui(()->{
             AlertDialog d=dialog(browser,"favoriteDialog");must(d!=null&&d.isShowing(),"favorite editor");
@@ -137,6 +147,21 @@ public final class StartupSmoke extends Instrumentation {
         for(int i=0;i<apps.length();i++){JSONObject app=apps.getJSONObject(i);if(app.getString("name").equals("PB151 app"))match=app.getString("url").equals("https://fixture.example/app")&&app.getString("engine").equals("internal");}
         must(match&&!saved.contains("synthetic-sidebar-secret"),"sanitized favorite and chosen engine");
         click(browser,"Fechar aplicativos");
+    }
+    private void checkOperaSetup(Activity browser)throws Exception{
+        ui(()->{
+            AlertDialog setup=dialog(browser,"setupDialog");must(setup!=null&&setup.isShowing(),"Opera preparation dialog visible");
+            View content=setup.getWindow().getDecorView();
+            must(search(content,"sem a Play Store",TextView.class,true)!=null,"official download without store explained");
+            must(search(content,"não instalará nada automaticamente",TextView.class,true)!=null,"manual install explained");
+            boolean direct=Build.VERSION.SDK_INT>=29&&Build.SUPPORTED_ABIS.length>0&&"arm64-v8a".equals(Build.SUPPORTED_ABIS[0]);
+            Button action=setup.getButton(DialogInterface.BUTTON_POSITIVE);
+            must(action!=null&&(direct?"Baixar APK oficial":"Site oficial").contentEquals(action.getText()),"device-appropriate official download path");
+            must(setup.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"close without download");return null;
+        });
+        must(!getTargetContext().getSharedPreferences("opera-setup",0).contains("downloadId"),"no download before explicit approval");
+        PackageInfo info=getTargetContext().getPackageManager().getPackageInfo(PKG,PackageManager.GET_PERMISSIONS);
+        must(info.requestedPermissions==null||!Arrays.asList(info.requestedPermissions).contains("android.permission.REQUEST_INSTALL_PACKAGES"),"no privileged installer permission");
     }
     private void checkBrowser(Activity panel)throws Exception{
         Activity b=openBrowser(panel);checkFavorites(b,false);
@@ -223,7 +248,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

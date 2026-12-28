@@ -14,6 +14,12 @@ import java.util.Set;
 final class Browser {
     private static final String[] OPERA={"com.opera.browser","com.opera.browser.beta","com.opera.mini.native","com.opera.mini.native.beta","com.opera.touch"};
     private static final String[] FULL_OPERA={"com.opera.browser","com.opera.browser.beta"};
+    /** Package presence is not a certificate attestation; install from the official vendor only. */
+    static boolean isOperaDetected(Activity activity){
+        PackageManager pm=activity.getPackageManager();
+        for(String pkg:FULL_OPERA)try{if(pm.getApplicationInfo(pkg,0).enabled)return true;}catch(PackageManager.NameNotFoundException|SecurityException ignored){}
+        return false;
+    }
     /** Strict provider selection: never fall through to Chrome, ChatGPT or an unrequested app. */
     static boolean openOperaTab(Activity activity,String url){return openOpera(activity,url,true);}
     static boolean openOperaFull(Activity activity,String url){return openOpera(activity,url,false);}

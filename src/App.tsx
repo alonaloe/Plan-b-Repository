@@ -25,6 +25,8 @@ import Sistema from "./modules/Sistema";
 import Autopilot,{DesktopModeBadge} from "./modules/Autopilot";
 import QuickCapture from "./modules/QuickCapture";
 
+const remoteWorkspace = document.querySelector('meta[name="planb-workspace"]') !== null;
+
 const MODULES: Array<{ id: ModuleId; label: string; icon: typeof Network; mobile?: boolean }> = [
   { id: "central", label: "Central", icon: LayoutDashboard, mobile: true },
   { id: "nucleo", label: "Núcleo", icon: Sparkles, mobile: true },
@@ -56,7 +58,7 @@ function applyAccent(hex: string) {
 
 /** Indicador de conexão: sempre visível. */
 export function NetBadge({ compact }: { compact?: boolean }) {
-  return isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
+  return remoteWorkspace?<span className="net-badge">PC · privado</span>:isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
 }
 function CloudNetBadge({compact}:{compact?:boolean}){
   const net = useNet();
@@ -94,7 +96,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
       set(1, { state: "run" });
       await ping();
       const st = await api.get<Status>("/api/status");
-      set(1, { state: "ok", info: isDesktop ? "SQLite local" : isOnline() ? `${st.dbMs} ms` : "offline · usando cópia local" });
+      set(1, { state: "ok", info: isDesktop ? remoteWorkspace ? "SQLite do PC" : "SQLite local" : isOnline() ? `${st.dbMs} ms` : "offline · usando cópia local" });
       set(2, { state: "run" });
       const spaces = await api.get<Space[]>("/api/spaces");
       set(2, { state: "ok", info: `${spaces.length} mapas · ${st.cards} cartões` });
@@ -440,5 +442,5 @@ function DesktopOwnerGate(){
  return <><App ownerButton={<button className="chip" onClick={()=>{setManage(true);setError("");}}>{status.enabled?"Acesso protegido":"Acesso local"}</button>}/>{manage&&<div role="dialog" aria-modal="true" aria-label="Acesso local" style={{position:"fixed",inset:0,zIndex:9999,display:"grid",placeItems:"center",background:"rgba(0,0,0,.65)",padding:12}}>{panel(false)}</div>}</>;
 }
 export function Root() {
-  return <ToastProvider>{isDesktop?<DesktopOwnerGate/>:<App/>}</ToastProvider>;
+  return <ToastProvider>{isDesktop&&!remoteWorkspace?<DesktopOwnerGate/>:<App ownerButton={remoteWorkspace?<span className="chip">Android · banco do PC</span>:undefined}/>}</ToastProvider>;
 }

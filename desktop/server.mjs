@@ -1198,7 +1198,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
   const modeStatus=()=>({mode:networkMode,storage:"local",google:google.status().connected,alpaca:alpaca.status().connected});
   const requireOnline=()=>{if(networkMode!=="online")fail(409,"Modo offline: ative serviços online no Autopilot ou no indicador Desktop.");};
   const localVoice=voiceEngine??createLocalVoice({dataDir:resolve(dataDir)});
-  const mobile=createMobileGateway({store:s,distDir:root,linkRegistry:createMobileLinkRegistry({dataDir,instance:s.meta("instance")}),port:mobilePort,privateProbe,privateSetup,verifyIntervalMs:bridgeVerifyIntervalMs,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
+  const mobile=createMobileGateway({store:s,distDir:root,workspaceOrigin:()=>origin,workspaceAuthorized:cookie=>ownerAccess.hasSession({headers:{cookie}}),linkRegistry:createMobileLinkRegistry({dataDir,instance:s.meta("instance")}),port:mobilePort,privateProbe,privateSetup,verifyIntervalMs:bridgeVerifyIntervalMs,alerts:input=>autopilot.alerts(input),transcribe:async(input,signal)=>{
     if(aiRunning||voice.isRunning())fail(409,"Já existe uma consulta ou transcrição local em andamento");
     if(!localVoice.status().ready)fail(409,"Motor de voz local não instalado no PC");
     aiRunning=true;
@@ -1422,7 +1422,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
           return res.end();
         }
         if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Rota de vínculo inválida");
-        // This route is local-owner only, not available to the mobile gateway.
+        // Mutation is local-owner only; verified workspace permits reading the private link.
         if(method==="GET")return json(res,continuityState(s));
         const b=await jsonBody(req);
         if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
@@ -1818,8 +1818,8 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         }
         if(action==="stop")return json(res,{...await mobile.stop(),networkMode});
         if(action==="pair"){
-          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed","alertsAllowed","remember"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
-          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false,b.alertsAllowed??false,b.remember??false));
+          if(Object.keys(b).some(k=>!["confirmed","chatModel","memoryAllowed","voiceAllowed","archiveReadAllowed","alertsAllowed","remember","workspaceAllowed"].includes(k))||b.chatModel!=null&&!modelName(b.chatModel))fail(400,"Modelo local inválido");
+          return json(res,mobile.issue(b.chatModel??null,b.memoryAllowed??false,b.voiceAllowed??false,b.archiveReadAllowed??false,b.alertsAllowed??false,b.remember??false,b.workspaceAllowed??false,b.workspaceAllowed?(String(req.headers.cookie??"").split(";").map(x=>x.trim()).find(x=>/^pb_owner=[a-f0-9]{64}$/.test(x))??""):""));
         }
         if(action==="revoke")return json(res,{...mobile.revoke(b.id),networkMode});
         fail(404,"Operação inválida");

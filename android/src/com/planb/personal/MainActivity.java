@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
     private EditText note,thread,pairLink;
     private Spinner category;
     private Button save,chat,saveThread,clearThread,pair,sync,forget,portal,export,retry;
-    private boolean busy=true,storageBroken=false,dead=false;
+    private boolean busy=true,storageBroken=false,dead=false,autoWorkspace=true;
     private String pendingShare=null;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -61,7 +61,9 @@ public final class MainActivity extends Activity {
                 if(!storageBroken)state=next;
                 render();
                 tell(storageBroken?"Armazenamento protegido indisponível. Seus dados não foram apagados. Tente novamente.":"Plan-B pronto. Funciona sem computador e sem internet.");
-                if(!storageBroken&&pendingShare!=null){String share=pendingShare;pendingShare=null;reviewShared(share);}
+                if(!storageBroken&&pendingShare!=null){String share=pendingShare;pendingShare=null;autoWorkspace=false;reviewShared(share);}
+                else if(autoWorkspace&&!storageBroken&&state.optBoolean("workspaceAllowed")&&Policy.token(state.optString("token"))){autoWorkspace=false;openWorkspace();}
+                autoWorkspace=false;
             });
         });
     }
@@ -100,7 +102,10 @@ public final class MainActivity extends Activity {
             }else scroll.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
             return insets;
         });
-        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 148 · Android",13,MUTED,false));
+        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 149 · Android",13,MUTED,false));
+        LinearLayout dashboard=panel(root,"Painel compartilhado");
+        dashboard.addView(label("A mesma interface e os mesmos registros do Windows. Requer o PC ligado, Tailscale e autorização do painel no link de pareamento.",14,MUTED,false));
+        button(dashboard,"Abrir Plan-B completo",true,this::openWorkspace);
         LinearLayout capture=panel(root,"Captura rápida");capture.addView(label("Guarde suas ideias mesmo sem computador ou internet.",14,MUTED,false));
         note=input(capture,"Escreva ou cole um trecho do ChatGPT…",8000,true);
         category=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,CATEGORIES);category.setAdapter(adapter);
@@ -110,10 +115,12 @@ public final class MainActivity extends Activity {
         LinearLayout chatPanel=panel(root,"ChatGPT · sua conversa");
         linkStatus=label("",14,MUTED,false);chatPanel.addView(linkStatus);
         chat=button(chatPanel,"Abrir ChatGPT",true,()->{if(!busy)showBrowser(storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT));});
+        button(chatPanel,"Abrir no Opera",false,()->{if(!busy)showBrowser(storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT));});
+        button(chatPanel,"Abrir no Chrome (alternativa)",false,()->{if(!busy&&!Browser.open(this,storageBroken?Policy.CHATGPT:state.optString("thread",Policy.CHATGPT),true))tell("Chrome indisponível.");});
         thread=input(chatPanel,"Cole o endereço privado da conversa",2048,false);
         saveThread=button(chatPanel,"Vincular conversa",false,this::pinThread);
         clearThread=button(chatPanel,"Remover vínculo local",false,()->confirm("Remover somente o atalho? A conversa no ChatGPT não será apagada.",()->change(s->s.remove("thread"))));
-        chatPanel.addView(label("A sessão é do navegador (Opera, Chrome ou outro). Volte ao Plan-B e cole a resposta, ou use Compartilhar → Plan-B. Sem copiar cookies ou histórico automaticamente.",13,MUTED,false));
+        chatPanel.addView(label("Opera é a primeira opção, inclusive sem Custom Tabs. O Chrome continua como alternativa explícita. A sessão é do navegador. Volte ao Plan-B e cole a resposta, ou use Compartilhar → Plan-B. Sem copiar cookies ou histórico automaticamente.",13,MUTED,false));
         LinearLayout pc=panel(root,"Computador · banco central");
         pcStatus=label("",14,MUTED,false);pc.addView(pcStatus);
         pairLink=input(pc,"Link de pareamento https://…ts.net/#pair=…",300,false);
@@ -209,6 +216,14 @@ public final class MainActivity extends Activity {
         if(url==null){tell("Use o endereço privado chatgpt.com/c/… ou chatgpt.com/g/…/c/…, não o link público de compartilhar.");return;}
         if(change(s->s.put("thread",url))){thread.setText("");tell("Conversa vinculada. Entre na mesma conta do ChatGPT ao abri-la.");}
     }
+    private void openWorkspace(){
+        if(busy||storageBroken){tell("Aguarde a preparação do armazenamento.");return;}
+        String origin=state.optString("origin"),token=state.optString("token");
+        if(!Policy.origin(origin)||!Policy.token(token)||!state.optBoolean("workspaceAllowed")){
+            new AlertDialog.Builder(this).setTitle("Vincular o painel completo").setMessage("No Windows: Sistema → Ponte móvel, inicie a ponte HTTPS verificada, marque Permitir painel compartilhado e gere um novo link. Cole-o na seção Computador deste aplicativo.").setPositiveButton("Entendi",null).show();return;
+        }
+        startActivity(new Intent(this,WorkspaceActivity.class).putExtra("origin",origin).putExtra("token",token));
+    }
     private void showBrowser(String url){if(!Browser.open(this,url))tell("Não foi possível abrir o navegador. Confira a instalação do Opera ou Chrome.");}
     private interface Job{String run(JSONObject working)throws Exception;}
     private void runJob(Job task,boolean revokeOn401){
@@ -232,8 +247,8 @@ public final class MainActivity extends Activity {
             runJob(s->{JSONObject r=Bridge.post(p.origin,"/pair",new JSONObject().put("name","Plan-B Android").put("code",p.code),null);
                 String token=r.optString("token"),instance=r.optString("instance");
                 if(!Policy.token(token)||!Policy.instance(instance))throw new IllegalStateException("Resposta de vínculo inválida");
-                s.put("origin",p.origin).put("instance",instance).put("token",token);vault.save(s);
-                return "Vínculo salvo. Revise e envie as notas quando quiser.";},false);
+                s.put("origin",p.origin).put("instance",instance).put("token",token).put("workspaceAllowed",r.optBoolean("workspaceAllowed"));vault.save(s);
+                return r.optBoolean("workspaceAllowed")?"Vínculo salvo. Abra Plan-B completo.":"Vínculo salvo. Para o painel completo, autorize essa opção no PC.";},false);
         });
     }
     private void confirmSync(){

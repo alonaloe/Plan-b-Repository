@@ -1,4 +1,5 @@
-// Dedicated capture bridge with optional isolated local consultation. Never proxy Desktop APIs or user records.
+// Capture bridge; workspace access requires a separate, explicit permission and exact route allowlist.
+import {workspaceRoute,workspaceAsset,serveWorkspace,proxyWorkspace} from "./mobile-workspace.mjs";
 import {createServer} from "node:http";
 import {randomBytes,createHash,randomUUID,timingSafeEqual} from "node:crypto";
 import {readFileSync,existsSync} from "node:fs";
@@ -89,7 +90,7 @@ async function body(req,max){
  try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch{fail(400,"JSON inválido");}
 }
 function json(res,v,status=200){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(v));}
-export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),privateSetup=createTailscaleSetup(),verifyIntervalMs=10000,linkRegistry}){
+export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat,searchMemory,transcribe,alerts,privateProbe=createTailscaleProbe(),privateSetup=createTailscaleSetup(),verifyIntervalMs=10000,linkRegistry,workspaceOrigin,workspaceAuthorized=()=>true}){
  let verification=null,verifyTimer=null,verifyFailure=null,verifyEpoch=0,setupTask=null;
  let server=null,starting=null,localOrigin=null,externalOrigin=null,pair=null,devices=new Map(),failures=[],inflight=0;
  let saved=[],registryError=false;
@@ -102,13 +103,14 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
  const savedView=r=>({id:r.id,name:r.name,createdAt:new Date(r.createdAt).toISOString(),lastSeen:null,lastContact:null,chatModel:null,memoryAllowed:false,voiceAllowed:false,archiveReadAllowed:false,alertsAllowed:false,persistent:true,expiresAt:new Date(r.expiresAt).toISOString(),active:false});
  const status=()=>({enabled:!!localOrigin,localUrl:localOrigin,phoneUrl:externalOrigin??localOrigin,privateNetwork:!!externalOrigin,verification:verification?"verified":externalOrigin?"manual":null,verifyFailure,pairExpiresAt:pair&&pair.until>clock()?new Date(pair.until).toISOString():null,
    persistence:linkRegistry?(registryError?"unavailable":"available"):"unavailable",
-   devices:[...[...devices.values()].filter(d=>!d.persistent||d.expiresAt>clock()).map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,persistent,expiresAt})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,persistent:!!persistent,expiresAt:persistent?new Date(expiresAt).toISOString():null,active:!persistent||!registryError})),...liveSaved().filter(r=>!devices.has(r.id)).map(savedView)]});
+   devices:[...[...devices.values()].filter(d=>!d.persistent||d.expiresAt>clock()).map(({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,workspaceAllowed,persistent,expiresAt})=>({id,name,createdAt,lastSeen,lastContact,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,...(workspaceAllowed?{workspaceAllowed:true}:{}),persistent:!!persistent,expiresAt:persistent?new Date(expiresAt).toISOString():null,active:!persistent||!registryError})),...liveSaved().filter(r=>!devices.has(r.id)).map(savedView)]});
  function liveDevice(r){
   return {...r,createdAt:new Date(r.createdAt).toISOString(),lastSeen:null,lastContact:null,requests:[],chatModel:null,memoryAllowed:false,voiceAllowed:false,archiveReadAllowed:false,alertsAllowed:false,chatRequests:[],chatController:null,archiveRefs:new Map(),archiveUntil:0,persistent:true};
  }
  function pruneDevices(){for(const [id,d] of devices)if(d.persistent&&d.expiresAt<=clock()){devices.delete(id);d.chatController?.abort();}}
  function onVerifiedOrigin(req){return !!verification&&verification.origin===externalOrigin&&req.headers.origin===externalOrigin&&req.headers.host===new URL(externalOrigin).host;}
- function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false,archiveReadAllowed=false,alertsAllowed=false,remember=false){
+ function issue(chatModel=null,memoryAllowed=false,voiceAllowed=false,archiveReadAllowed=false,alertsAllowed=false,remember=false,workspaceAllowed=false,workspaceOwnerCookie=""){
+  if(typeof workspaceAllowed!=="boolean"||workspaceAllowed&&(!verification||!workspaceOrigin||remember))fail(400,"Painel compartilhado exige ponte HTTPS verificada e vínculo temporário explícito");
   if(typeof remember!=="boolean")fail(400,"Confirme a continuidade do vínculo");
   if(remember&&(!verification||!linkRegistry||registryError||chatModel||memoryAllowed||voiceAllowed||archiveReadAllowed||alertsAllowed))fail(400,"Vínculo de sete dias exige ponte verificada e somente captura/documentos");
   if(typeof alertsAllowed!=="boolean"||alertsAllowed&&!alerts)fail(400,"Permissão de alertas inválida");
@@ -118,10 +120,10 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
   if(chatModel!==null&&(typeof chatModel!=="string"||!chat||!chatModel.length||chatModel.length>128))fail(400,"Modelo local inválido");
   if(!localOrigin)fail(409,"Inicie a ponte primeiro");
   pruneDevices();if(new Set([...devices.keys(),...liveSaved().map(r=>r.id)]).size>=8)fail(409,"Revogue um dispositivo antes de parear outro");
-  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember};failures=[];
+  const code=randomBytes(16).toString("base64url");pair={hash:hash(code),until:clock()+600000,chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember,workspaceAllowed,workspaceOwnerCookie};failures=[];
   // Fragment is not transmitted in HTTP requests, and the code stays single-use.
   const pairingUrl=new URL(externalOrigin??localOrigin);pairingUrl.hash="pair="+code;
-  return {code,pairingUrl:pairingUrl.href,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember};
+  return {code,pairingUrl:pairingUrl.href,expiresAt:new Date(pair.until).toISOString(),chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember,...(workspaceAllowed?{workspaceAllowed:true}:{})};
  }
  function revoke(id){
   const d=devices.get(id),stored=saved.some(r=>r.id===id);
@@ -142,8 +144,40 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
    res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
    res.setHeader("Permissions-Policy","microphone=(self), camera=(), geolocation=()");
    if(!localOrigin||![new URL(localOrigin).host,externalOrigin&&new URL(externalOrigin).host].includes(req.headers.host))fail(403,"Host não autorizado");
-   const u=new URL(req.url,localOrigin);if(u.search||u.origin!==localOrigin)fail(404,"Rota inválida");
+   const u=new URL(req.url,localOrigin);if(u.origin!==localOrigin)fail(404,"Rota inválida");
    if(req.headers["sec-fetch-site"]==="cross-site")fail(403,"Origem não autorizada");
+   // Only a verified, private route may carry an authenticated full workspace.
+   const verifiedHost=()=>!!verification&&verification.origin===externalOrigin&&req.headers.host===new URL(externalOrigin).host;
+   const sessionId=(req.headers.cookie??"").split(";").map(x=>x.trim()).find(x=>x.startsWith("__Host-pbworkspace="))?.slice(19);
+   const sessionDevice=()=>verifiedHost()&&sessionId&&/^[A-Za-z0-9_-]{43}$/.test(sessionId)?[...devices.values()].find(d=>d.workspaceAllowed&&workspaceAuthorized(d.workspaceOwnerCookie)&&d.workspaceUntil>clock()&&d.workspaceHash&&equalHash(sessionId,d.workspaceHash)):null;
+   if(req.method==="GET"&&u.pathname==="/workspace"&&!u.search){
+    if(!verifiedHost())fail(403,"Use a ponte HTTPS privada verificada");
+    let d=sessionDevice();
+    if(req.headers.authorization){
+     d=auth(req);if(!d.workspaceAllowed||!workspaceAuthorized(d.workspaceOwnerCookie))fail(403,"Autorize o painel compartilhado no PC e pareie novamente");
+     const secret=token();d.workspaceHash=hash(secret);d.workspaceUntil=clock()+8*3600000;
+     res.setHeader("Set-Cookie","__Host-pbworkspace="+secret+"; Path=/; Secure; HttpOnly; SameSite=Strict");
+    }
+    if(!d)fail(401,"Abra o painel pelo aplicativo Android vinculado");
+    return serveWorkspace(distDir,res,u.pathname);
+   }
+   if(req.method==="GET"&&u.pathname==="/workspace-thread"&&!u.search){
+    if(!verifiedHost())fail(403,"Use a ponte HTTPS privada verificada");
+    const d=auth(req);
+    if(!d.workspaceAllowed||!workspaceAuthorized(d.workspaceOwnerCookie))fail(403,"Vínculo de painel indisponível");
+    return await proxyWorkspace(workspaceOrigin(),req,res,new URL("/api/chatgpt-continuity",localOrigin),()=>verifiedHost()&&devices.get(d.id)===d&&workspaceAuthorized(d.workspaceOwnerCookie),d.workspaceOwnerCookie);
+   }
+   if(req.method==="GET"&&workspaceAsset(u.pathname)&&!u.search){
+    if(!sessionDevice())fail(404,"Rota inválida");
+    return serveWorkspace(distDir,res,u.pathname);
+   }
+   if(u.pathname.startsWith("/api/")&&sessionDevice()){
+    const d=sessionDevice();
+    if(req.headers.origin&&req.headers.origin!==externalOrigin||!["GET","HEAD"].includes(req.method)&&req.headers.origin!==externalOrigin)fail(403,"Origem não autorizada");
+    if(!workspaceRoute(req.method,u))fail(403,"Recurso reservado ao PC nesta versão");
+    return await proxyWorkspace(workspaceOrigin(),req,res,u,()=>sessionDevice()===d,d.workspaceOwnerCookie);
+   }
+   if(u.search)fail(404,"Rota inválida");
    if(req.method==="GET"&&Object.hasOwn(files,u.pathname)){
     const [path,type]=files[u.pathname];const bytes=readFileSync(join(distDir,path));
     res.writeHead(200,{"content-type":mime[type],"cache-control":"no-cache"});return res.end(bytes);
@@ -158,14 +192,14 @@ export function createMobileGateway({store,distDir,port=4190,clock=Date.now,chat
      // Code consumption is synchronous; concurrent requests cannot reuse it.
      if(!pair||pair.until<=clock()||typeof b?.code!=="string"||!(/^[A-Za-z0-9_-]{22}$/).test(b.code)||!equalHash(b.code,pair.hash)){failures.push(clock());fail(401,"Código inválido ou vencido");}
      pruneDevices();if(typeof b.name!=="string"||!b.name.trim()||b.name.length>60||new Set([...devices.keys(),...liveSaved().map(r=>r.id)]).size>=8)fail(400,"Nome do dispositivo inválido ou limite atingido");
-     const {chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember}=pair;
-     if(remember&&!onVerifiedOrigin(req))fail(403,"Use o endereço HTTPS privado verificado para vincular por sete dias");
+     const {chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,remember,workspaceAllowed,workspaceOwnerCookie}=pair;
+     if((remember||workspaceAllowed)&&!onVerifiedOrigin(req))fail(403,"Use o endereço HTTPS privado verificado para vincular por sete dias");
      pair=null;failures=[];const key=token(),id=randomUUID(),created=clock(),createdAt=new Date(created).toISOString();
      if(remember){
       const record={id,name:b.name.trim(),hash:hash(key),createdAt:created,expiresAt:created+LINK_LIFETIME_MS,origin:externalOrigin,port};
       commitSaved([...liveSaved(),record]);devices.set(id,liveDevice(record));
-     }else devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,chatRequests:[],chatController:null,archiveRefs:new Map(),archiveUntil:0});
-     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{ }),...(memoryAllowed?{memoryAllowed:true}:{}),...(voiceAllowed?{voiceAllowed:true}:{}),...(archiveReadAllowed?{archiveReadAllowed:true}:{}),...(alertsAllowed?{alertsAllowed:true}:{}),...(remember?{persistent:true,expiresAt:new Date(created+LINK_LIFETIME_MS).toISOString()}: {})},201);
+     }else devices.set(id,{id,name:b.name.trim(),hash:hash(key),createdAt,lastSeen:null,lastContact:null,requests:[],chatModel,memoryAllowed,voiceAllowed,archiveReadAllowed,alertsAllowed,workspaceAllowed,workspaceOwnerCookie,chatRequests:[],chatController:null,archiveRefs:new Map(),archiveUntil:0});
+     return json(res,{token:key,instance:store.meta("instance"),deviceId:id,...(chatModel?{chatModel}:{ }),...(memoryAllowed?{memoryAllowed:true}:{}),...(voiceAllowed?{voiceAllowed:true}:{}),...(archiveReadAllowed?{archiveReadAllowed:true}:{}),...(alertsAllowed?{alertsAllowed:true}:{}),...(workspaceAllowed?{workspaceAllowed:true}:{}),...(remember?{persistent:true,expiresAt:new Date(created+LINK_LIFETIME_MS).toISOString()}: {})},201);
     }finally{inflight--;}
    }
    const device=auth(req),now=clock();device.requests=device.requests.filter(t=>t>now-60000);

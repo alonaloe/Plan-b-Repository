@@ -13,6 +13,19 @@ final class Bridge {
         final int status;
         Failure(int status,String message){super(message);this.status=status;}
     }
+    static String workspaceThread(String origin,String token)throws Exception{
+        if(!Policy.origin(origin)||!Policy.token(token))throw new Failure(401,"Vínculo inválido");
+        HttpsURLConnection c=(HttpsURLConnection)new URL(origin+"/workspace-thread").openConnection();
+        try{
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(10000);c.setRequestProperty("Authorization","Bearer "+token);
+            if(c.getResponseCode()!=200)throw new Failure(c.getResponseCode(),"Conversa do PC indisponível");
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] b=new byte[1024];int n;while((n=in.read(b))!=-1){if(out.size()+n>8192)throw new Failure(0,"Resposta inválida");out.write(b,0,n);}
+                JSONObject j=new JSONObject(out.toString("UTF-8"));if(j.isNull("url"))return Policy.CHATGPT;
+                String url=Policy.thread(j.optString("url"));if(url==null)throw new Failure(0,"Endereço inválido");return url;
+            }
+        }finally{c.disconnect();}
+    }
     static JSONObject post(String origin,String path,JSONObject payload,String token)throws Exception{
         if(!Policy.origin(origin)||!(path.equals("/pair")||path.equals("/check")||path.equals("/capture")))throw new Failure(0,"Destino não permitido.");
         if(!path.equals("/pair")&&!Policy.token(token))throw new Failure(401,"Vincule novamente.");

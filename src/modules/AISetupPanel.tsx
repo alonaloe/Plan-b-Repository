@@ -267,7 +267,7 @@ function FFmpegPreparationPanel({status,busy,pending,online,perform}:{status:Whi
   <span className="small">Versão {p.version} · CPU · {mb(p.downloadBytes)} de download · {mb(p.installedBytes)} instalados · LGPL-3.0</span>
   <span className="small" role="status">{states[p.state]??"Estado desconhecido"}</span>
   <code className="small">{p.destination}</code>
-  <a href="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-27-12-42" target="_blank" rel="noreferrer">Build LGPL fixado</a>
+  <a href="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45" target="_blank" rel="noreferrer">Build mensal LGPL fixado</a>
   <span className="small muted">Sem atualização automática ou substituição. A instalação manual em Dados/Voz tem precedência. Inclui somente FFmpeg, sete DLLs e licença LGPL-3.0. Depois de preparar, use o teste funcional de conversão abaixo. A transcrição ainda requer Whisper e o modelo.</span>
   <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
    {p.state==="missing"&&<button className="btn" disabled={busy||status.active||!online} onClick={()=>void act("download")}>Preparar motor FFmpeg</button>}

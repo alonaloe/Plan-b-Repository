@@ -1,5 +1,6 @@
 // Audited BtbN/FFmpeg-Builds LGPL shared package. No arbitrary ZIP extraction,
 // unapproved URL, PATH changes or execution. All offsets/digests are fixed.
+// Prefer a month-end build preserved by the upstream two-year retention policy.
 import {createHash} from "node:crypto";
 import {lstatSync,realpathSync,readdirSync,mkdirSync} from "node:fs";
 import {open,mkdtemp,link,unlink,rmdir} from "node:fs/promises";
@@ -11,18 +12,18 @@ import {downloadComponent} from "./component-preparation.mjs";
 import {createStorageProbe} from "./model-preparation.mjs";
 import {createWhisperPreparation} from "./whisper-preparation.mjs";
 
-export const FFMPEG_FOLDER="FFmpeg-8.1.4-49";
-export const FFMPEG_ARCHIVE=Object.freeze({version:"n8.1.4-49-gaa9f7a5289",release:"autobuild-2026-12-27-12-42",url:"https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-27-12-42/ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-shared-8.1.zip",size:83278276,sha256:"aa0866a71d5569ad691dd35e5cbd1bf593ac4426309e103c37f980ecb066818c",hosts:Object.freeze(["github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"])});
+export const FFMPEG_FOLDER="FFmpeg-8.1.3-1018";
+export const FFMPEG_ARCHIVE=Object.freeze({version:"n8.1.3-1018-g945159fc5b",release:"autobuild-2026-11-30-12-45",url:"https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",size:81589449,sha256:"ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e",hosts:Object.freeze(["github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"])});
 export const FFMPEG_FILES=Object.freeze([
- {"name":"LICENSE.txt","offset":229,"compressed":2616,"size":7651,"sha256":"da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"},
- {"name":"avcodec-62.dll","offset":35619664,"compressed":39569380,"size":95339008,"sha256":"ae3000f7c5e740c81e4852eecdd3d8f46875e93fe66db856d31e035d6c916ff2"},
- {"name":"avdevice-62.dll","offset":75189172,"compressed":3351644,"size":8058368,"sha256":"f1a69d839e1508d93cd04c7e4ab962eaa0b37888a03b6c51eec90fa839f2b82e"},
- {"name":"avfilter-11.dll","offset":2757131,"compressed":13268870,"size":31881216,"sha256":"a510c3ccb75921b91a573d375bff9af47f9f5de5bd81f293dc52e614e60d8ebb"},
- {"name":"avformat-62.dll","offset":24916959,"compressed":9199127,"size":20125696,"sha256":"9995a7a9d9257d66b521aa9564df8b6bd7e9790f8f5b0ca0409742940503fbc2"},
- {"name":"avutil-60.dll","offset":34456550,"compressed":1162987,"size":3032064,"sha256":"199c3c509fadb8a71fe60d454f7902ad596fcb36a7b6db55229817d8e2941dc1"},
- {"name":"ffmpeg.exe","offset":24643993,"compressed":272838,"size":561152,"sha256":"d64aa550c35dab59530399b383992fdd9df6af7964748222b054e90f5d4cfca5"},
- {"name":"swresample-6.dll","offset":34116215,"compressed":340209,"size":749056,"sha256":"85670c65b83c2ad85ac5099e3ef64550b1ed477228eda93ee6b3b8c308bef0be"},
- {"name":"swscale-9.dll","offset":78540942,"compressed":4702657,"size":12526592,"sha256":"040ea88d0ae7b54c455aeea4f76890ca6c49f5279db4d5538ec43b9b34c6ffb7"}
+ {"name":"LICENSE.txt","offset":233,"compressed":2616,"size":7651,"sha256":"da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"},
+ {"name":"avcodec-62.dll","offset":12112896,"compressed":39087462,"size":93880832,"sha256":"20c9273f71fd94bb9b55b6f57493101c1bf211a02a4b987e77e4707d9eef0da0"},
+ {"name":"avdevice-62.dll","offset":8972105,"compressed":1862270,"size":4950016,"sha256":"8cf5d055fd305a9a201246463c7659a3619813b0faa2619d5e536a4cef1e3051"},
+ {"name":"avfilter-11.dll","offset":51200488,"compressed":13344193,"size":32129536,"sha256":"a9af0928a3b91d8d53f1ec230e3772bc2ba76a742da70af6d5ea2df974c99339"},
+ {"name":"avformat-62.dll","offset":64814028,"compressed":9118052,"size":19947520,"sha256":"b8cd8fb5ed6cd12825b1c4bd2b5f62f04120a8214ee6a969b861f0f40cd56c04"},
+ {"name":"avutil-60.dll","offset":10954102,"compressed":1158665,"size":3026432,"sha256":"0b1870622b21d574c1a3a47e4d3f8cd60a01f699c2eefb8ed6a1798e641e107d"},
+ {"name":"ffmpeg.exe","offset":64544806,"compressed":269092,"size":554496,"sha256":"fba2d2584579a961c879d58491d572fc805ceb60c67c959c4c0d8405d1a65cb9"},
+ {"name":"swresample-6.dll","offset":8631710,"compressed":340265,"size":749568,"sha256":"a2678653b0111da64b1514a995265ce0f7b055c7b71aade6d293d1c8fd38fa16"},
+ {"name":"swscale-9.dll","offset":73932208,"compressed":4867600,"size":12972032,"sha256":"97587940fa9003e2b245b8b5fea040c57c0dd1561cfa05b0cd0e93b29a4aad28"}
 ].map(Object.freeze));
 const expandedBytes=FFMPEG_FILES.reduce((n,f)=>n+f.size,0);
 export const FFMPEG_REQUIRED_MIB=Math.ceil((FFMPEG_ARCHIVE.size+expandedBytes)/1048576)+256;

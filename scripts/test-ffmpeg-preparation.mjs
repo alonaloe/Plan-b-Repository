@@ -49,7 +49,7 @@ try{
   await section.getByText("Modo Desktop: Online",{exact:true}).waitFor();
   page.once("dialog",d=>d.dismiss());await start.click();assert.equal((await status()).job,null);
   let consent;page.once("dialog",d=>{consent=d.message();return d.accept();});await start.click();
-  assert.ok(consent.includes("n8.1.4-49")&&consent.includes("SHA-256")&&consent.includes("não executa"));
+  assert.ok(consent.includes("n8.1.3-1018")&&consent.includes("SHA-256")&&consent.includes("não executa"));
   const job=await wait(async()=>{const s=await status();if(!s.active&&s.job)return s.job;return null;});
   console.log("Resultado da preparação FFmpeg:",JSON.stringify(job));
   assert.equal(job.state,"installed",JSON.stringify(job));

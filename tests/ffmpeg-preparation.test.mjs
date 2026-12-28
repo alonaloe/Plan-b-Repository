@@ -12,13 +12,13 @@ const fixture=async fn=>{const root=await mkdtemp(join(tmpdir(),"pb-ffmpeg-unit-
 const eventually=async p=>{for(let i=0;i<300;i++){if(await p())return;await new Promise(r=>setTimeout(r,10));}assert.fail("Condição não atingida");};
 test("Alpha 145: catálogo imutável LGPL x64, 8 binários e licença, espaço requerido",()=>fixture(async root=>{
  assert.equal(FFMPEG_FILES.length,9);assert.equal(FFMPEG_FILES.filter(f=>f.name.endsWith(".dll")).length,7);
- assert.equal(FFMPEG_FILES.reduce((n,f)=>n+f.size,0),172280803);assert.equal(FFMPEG_REQUIRED_MIB,500);assert.ok(FFMPEG_FILES.every(f=>f.offset+f.compressed<=FFMPEG_ARCHIVE.size));
+ assert.equal(FFMPEG_FILES.reduce((n,f)=>n+f.size,0),168218083);assert.equal(FFMPEG_REQUIRED_MIB,495);assert.ok(FFMPEG_FILES.every(f=>f.offset+f.compressed<=FFMPEG_ARCHIVE.size));
  assert.ok(Object.isFrozen(FFMPEG_ARCHIVE)&&FFMPEG_FILES.every(Object.isFrozen));
  const c=createFFmpegClient({dataDir:root,platform:"win32",arch:"arm64",storage:free});assert.equal(c.supported,false);await assert.rejects(c.acquire(sig()),/Windows x64/);
 }));
 test("Alpha 145: falta de espaço, caminho redirecionado e pasta existente impedem transferência",()=>fixture(async root=>{
  let calls=0;const blocked=storage=>createFFmpegClient({dataDir:root,platform:"win32",arch:"x64",storage,fetchImpl:async()=>{calls++;throw Error("transferência indevida");}});
- await assert.rejects(blocked(async()=>({state:"measured",freeMiB:499})).acquire(sig()),/Espaço/);
+ await assert.rejects(blocked(async()=>({state:"measured",freeMiB:494})).acquire(sig()),/Espaço/);
  const job=createFFmpegPreparation({client:blocked(async()=>({state:"unknown",reason:"redirected"}))});job.start("download");await eventually(()=>!job.status().active);assert.match(job.status().job.error,/Pasta de dados redirecionada/);await job.close();
  assert.deepEqual(await readdir(root),[]);await mkdir(join(root,"Voz"));await mkdir(join(root,"Voz",FFMPEG_FOLDER));await writeFile(join(root,"Voz",FFMPEG_FOLDER,"owner.txt"),"owner");
  const c=blocked(free);assert.equal(c.status().state,"different");await assert.rejects(c.acquire(sig()),/Destino/);assert.equal(await readFile(join(root,"Voz",FFMPEG_FOLDER,"owner.txt"),"utf8"),"owner");assert.equal(calls,0);assert.equal(await verifyManagedFFmpeg(root,sig()),false);

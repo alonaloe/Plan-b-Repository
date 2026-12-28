@@ -13,7 +13,8 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.webkit.WebView;
-import android.view.accessibility.AccessibilityNodeInfo;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.io.File;
@@ -81,22 +82,27 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{WebView w=findWeb(root(a));must(w!=null,"local webview");w.evaluateJavascript(script,value->{result.set(value);latch.countDown();});return null;});
         must(latch.await(8,TimeUnit.SECONDS),"JS result");return result.get();
     }
-    private void confirmDialog(String label)throws Exception{
-        waitFor(()->{
-            AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();if(root==null)return false;
-            for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(label))if(n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
-            return false;
-        },"confirmation "+label);
+    private void confirmDialog(Activity a,String label)throws Exception{
+        java.lang.reflect.Field f=a.getClass().getDeclaredField("captureDialog");f.setAccessible(true);
+        ui(()->{
+            AlertDialog dialog=(AlertDialog)f.get(a);
+            must(dialog!=null&&dialog.isShowing(),"capture confirmation visible; current URL "+findWeb(root(a)).getUrl());
+            Button button=dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            must(button!=null&&label.contentEquals(button.getText()),"matching confirmation button");
+            must(button.performClick(),"confirm capture through actual dialog");
+            return null;
+        });
     }
     private void checkBrowser(Activity panel)throws Exception{
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".InternalBrowserActivity",null,false);
         click(panel,"Navegador");
         Activity b=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(b!=null,"browser is a Plan-B activity");
         String url="https://fixture.example/article?secret=synthetic-token#fragment";
-        ui(()->{WebView w=findWeb(root(b));must(w!=null,"internal browser webview");w.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser</body></html>","text/html","UTF-8",url);return null;});
+        ui(()->{WebView w=findWeb(root(b));must(w!=null,"internal browser webview");w.stopLoading();w.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser</body></html>","text/html","UTF-8",url);return null;});
         waitFor(()->"true".equals(js(b,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))")),"browser fixture");
         must("\"undefined\"".equals(js(b,"typeof PlanBLocal")),"browser has no local DB bridge");
-        click(b,"Guardar página");confirmDialog("Guardar e voltar");
+        must(ui(()->url.equals(findWeb(root(b)).getUrl())),"fixture URL: "+ui(()->findWeb(root(b)).getUrl()));
+        click(b,"Guardar página");confirmDialog(b,"Guardar e voltar");
         waitFor(()->"true".equals(js(panel,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.body==='https://fixture.example/article'))")),"confirmed page in central DB");
         must("true".equals(js(panel,"!JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data).includes('synthetic-token')")),"query secret not stored");
     }

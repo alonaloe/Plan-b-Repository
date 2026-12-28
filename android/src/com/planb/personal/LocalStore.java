@@ -33,6 +33,13 @@ final class LocalStore implements AutoCloseable {
         schema=shared.getJSONObject("schema");defaults=shared.getJSONObject("defaults");
         // The default Android corruption handler can delete the corrupted file.
         // Keep the original bytes and fail closed instead.
+        File database=context.getDatabasePath("plan-b-core.sqlite");
+        if(database.isFile()&&database.length()>0){
+            byte[] header=new byte[16];int count;
+            try(InputStream in=new FileInputStream(database)){count=in.read(header);}
+            if(count!=16||!Arrays.equals(header,"SQLite format 3\0".getBytes(StandardCharsets.UTF_8)))
+                throw new SQLiteDatabaseCorruptException("Cabeçalho SQLite inválido; arquivo preservado");
+        }
         db=context.openOrCreateDatabase("plan-b-core.sqlite",Context.MODE_PRIVATE,null,
             broken->{throw new SQLiteDatabaseCorruptException("Banco Plan-B indisponível; arquivo preservado");});
         try {

@@ -556,3 +556,17 @@ responde à CLI (--help), sem carregar modelo ou transcrever áudio.
 O teste não instala motores, não certifica assinaturas e não isola
 processos de terceiros. Resultado histórico da sessão. Interrompa se
 necessário; caminhos bloqueados ou dados ausentes não são executados.
+
+
+ALPHA 142 - PREPARACAO DE DADOS EM LOTE
+Núcleo > Configurações do Núcleo > Preparação local > Dados de voz e
+idiomas OCR. Ative a rede e confirme Preparar todos os dados ausentes.
+O Plan-B mostra o total, mede espaço para o lote, baixa em sequência,
+valida tamanho e SHA-256 e publica sem substituir arquivos. A falha,
+interrupção ou retorno ao modo offline mantém os arquivos concluídos
+e impede o próximo item. Uma publicação atômica já iniciada pode
+terminar; confirme novo lote apenas dos ausentes para retomar.
+Verificar todos os dados presentes funciona sem rede e preserva
+arquivos diferentes. Caminhos bloqueados ficam de fora. Os motores
+executáveis continuam sendo instalados à parte; nenhum é baixado
+ou executado pelo lote.

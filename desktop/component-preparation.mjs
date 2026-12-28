@@ -37,6 +37,9 @@ function destination(root,asset,prepare=false){
  catch(e){return {folder,file,state:e.code==="ENOENT"?"missing":"blocked"};}
 }
 function getAsset(id,catalog=COMPONENT_DATA){const a=catalog.find(x=>x.id===id);if(!a)fail(400,"Componente fora do catálogo");return a;}
+export function validComponentBatch(ids){
+ return Array.isArray(ids)&&ids.length>0&&ids.length<=COMPONENT_DATA.length&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&COMPONENT_DATA.some(a=>a.id===id));
+}
 const publicAsset=(asset,state)=>({id:asset.id,label:asset.label,name:asset.name,version:asset.version,size:asset.size,sha256:asset.sha256,destination:["Dados",...asset.folder,asset.name].join("/"),state});
 // Used by fixed catalog and protocol tests, never with paths/URLs from HTTP.
 export async function downloadComponent(asset,handle,{signal,onProgress=()=>{},fetchImpl=fetch,idleMs=45000,deadlineMs=30*60000}={}){
@@ -99,6 +102,20 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
    return sha===asset.sha256?"verified":"different";
   }finally{await handle.close();}
  }
+ // Aggregate preflight is conservative: every distinct destination must have
+ // room for the complete batch plus the same reserve used by individual pulls.
+ // No directory creation, transfer, or reservation occurs during preflight.
+ async function preflightBatch(ids,signal){
+  if(!supported)fail(405,"Preparação assistida disponível no Windows");
+  if(!validComponentBatch(ids))fail(400,"Lote fora do catálogo fixo");
+  const items=ids.map(id=>getAsset(id,catalog)),requiredMiB=Math.ceil(items.reduce((sum,a)=>sum+a.size,0)/MiB)+256;
+  const check=()=>{abort(signal);for(const a of items)if(destination(root,a).state!=="missing")fail(409,"Destino existente, bloqueado ou alterado");};
+  check();
+  for(const target of new Set(items.map(a=>join(root,...a.folder)))){
+   const space=await storage(target);check();
+   if(space?.state!=="measured"||!Number.isSafeInteger(space.freeMiB)||space.freeMiB<requiredMiB)fail(507,"Espaço total insuficiente ou não confirmado");
+  }
+ }
  async function acquire(id,signal,onProgress=()=>{},onPhase=()=>{}){
   if(!supported)fail(405,"Preparação assistida disponível no Windows");
   const asset=getAsset(id,catalog);abort(signal);
@@ -145,17 +162,21 @@ export function createComponentClient({dataDir,platform=process.platform,fetchIm
    }
   }
  }
- return {supported,status,verify,acquire};
+ return {supported,status,verify,acquire,preflightBatch};
 }
-export function createComponentPreparation({client,onFinished=()=>{}}){
- let job=null,task=null,controller=null,closed=false;
- const status=()=>({supported:client.supported,active:!!task,assets:client.status(),job:job?{...job}:null});
- function start(action,id){
+const componentError=e=>e?.status===507?"Espaço insuficiente ou não confirmado.":e?.status===409?"Destino existente, bloqueado ou alterado.":e?.status===429?"Computador sob pressão de recursos; retome mais tarde.":"Não foi possível validar ou preparar o componente.";
+export function createComponentPreparation({client,onFinished=()=>{},beforeBatchItem=()=>{}}){
+ let job=null,batch=null,task=null,controller=null,closed=false;
+ const status=()=>({supported:client.supported,active:!!task,assets:client.status(),job:job?{...job}:null,batch:batch?structuredClone(batch):null});
+ function ready(){
   if(closed||!client.supported)fail(405,"Preparação assistida indisponível");
   if(task)fail(409,"Preparação em andamento");
-  const asset=getAsset(id),state=client.status().find(a=>a.id===id)?.state;
+ }
+ function finish(){task=null;controller=null;onFinished();}
+ function start(action,id){
+  ready();getAsset(id);const asset=client.status().find(a=>a.id===id),state=asset?.state;
   if(action==="download"?state!=="missing":action!=="verify"||state!=="present")fail(409,"Estado do componente não permite esta operação");
-  controller=new AbortController();const signal=controller.signal;
+  controller=new AbortController();const signal=controller.signal;batch=null;
   job={id:randomUUID(),asset:id,action,state:action==="verify"?"verifying":"preparing",received:0,total:asset.size,error:null};
   task=Promise.resolve().then(async()=>{
    const progress=n=>{if(!signal.aborted)job={...job,received:n};};
@@ -164,16 +185,64 @@ export function createComponentPreparation({client,onFinished=()=>{}}){
    const state=action==="download"?await client.acquire(id,signal,progress,phase):await client.verify(id,signal,progress);
    if(state==="installed")job={...job,state,received:asset.size};
    else {abort(signal);job={...job,state,received:state==="verified"?asset.size:job.received};}
-  }).catch(e=>{job={...job,state:signal.aborted?"cancelled":"failed",error:signal.aborted?null:e?.status===507?"Espaço insuficiente ou não confirmado.":e?.status===409?"Destino existente, bloqueado ou alterado.":"Não foi possível validar ou preparar o componente."};})
-   .finally(()=>{task=null;controller=null;onFinished();});
+  }).catch(e=>{job={...job,state:signal.aborted?"cancelled":"failed",error:signal.aborted?null:componentError(e)};}).finally(finish);
+  return status();
+ }
+ function startBatch(action,ids){
+  ready();
+  if(!["download","verify"].includes(action)||!validComponentBatch(ids))fail(400,"Selecione componentes únicos do catálogo fixo");
+  const expected=action==="download"?"missing":"present",available=client.status();
+  // Snapshot the exact approved IDs in catalog order. No auto-additions after consent.
+  const approved=available.filter(a=>ids.includes(a.id));
+  if(approved.length!==ids.length||approved.some(a=>a.state!==expected))fail(409,"A lista mudou; atualize a preparação e confirme novamente");
+  controller=new AbortController();const signal=controller.signal;job=null;
+  batch={id:randomUUID(),action,state:"preparing",current:null,received:0,total:approved.reduce((n,a)=>n+a.size,0),error:null,items:approved.map(a=>({asset:a.id,state:"pending",received:0,total:a.size,error:null}))};
+  const account=()=>{batch.received=batch.items.reduce((n,item)=>n+item.received,0);};
+  task=Promise.resolve().then(async()=>{
+   abort(signal);
+   if(action==="download")await client.preflightBatch(approved.map(a=>a.id),signal);
+   for(const item of batch.items){
+    abort(signal);beforeBatchItem(action);abort(signal);
+    batch.current=item.asset;
+    item.state=batch.state=action==="download"?"preparing":"verifying";
+    try{
+     // Recheck just before each transfer/read; the client independently rechecks
+     // destination and disk again, and never overwrites an existing file.
+     if(client.status().find(a=>a.id===item.asset)?.state!==expected)fail(409,"Destino alterado");
+     const progress=n=>{if(!signal.aborted&&Number.isSafeInteger(n)&&n>=item.received&&n<=item.total){item.received=n;account();}};
+     const phase=p=>{if(!signal.aborted)item.state=batch.state=p;};
+     const result=action==="download"?await client.acquire(item.asset,signal,progress,phase):await client.verify(item.asset,signal,progress);
+     if(action==="download"&&result==="installed"){
+      // Link publication may finish after a cancellation request. Report the
+      // committed file, never delete it, and do not begin any later item.
+      item.state="installed";item.received=item.total;account();
+     }else{
+      abort(signal);
+      if(action!=="verify"||!["verified","different"].includes(result))fail(503,"Resultado de componente inválido");
+      item.state=result;if(result==="verified")item.received=item.total;account();
+     }
+    }catch(e){item.state=signal.aborted?"cancelled":"failed";item.error=signal.aborted?null:componentError(e);throw e;}
+    abort(signal);
+   }
+   batch.state="completed";
+  }).catch(e=>{
+   batch.state=signal.aborted?"cancelled":"failed";
+   batch.error=signal.aborted?null:componentError(e);
+   for(const item of batch.items)if(item.state==="pending")item.state="not-run";
+  }).finally(()=>{batch.current=null;finish();});
   return status();
  }
  function cancel(id){
-  if(!task||job.id!==id)fail(409,"Nenhuma preparação correspondente");
-  if(job.state==="publishing")fail(409,"Publicação local já iniciada; aguarde conclusão");
-  controller.abort();job={...job,state:"cancelling"};return status();
+  const current=batch??job;
+  if(!task||current?.id!==id)fail(409,"Nenhuma preparação correspondente");
+  if(!batch&&job.state==="publishing")fail(409,"Publicação local já iniciada; aguarde conclusão");
+  // For a batch, cancellation during publication means stop AFTER the atomic
+  // no-clobber link. The currently committed component remains on disk.
+  controller.abort();current.state="cancelling";return status();
  }
- function cancelActive(){if(task&&job.state!=="publishing"&&job.state!=="cancelling")cancel(job.id);}
+ function cancelActive(){
+  if(task&&!controller.signal.aborted&&(batch||job.state!=="publishing"))cancel((batch??job).id);
+ }
  async function close(){closed=true;cancelActive();await task;}
- return {status,start,cancel,cancelActive,close};
+ return {status,start,startBatch,cancel,cancelActive,close};
 }

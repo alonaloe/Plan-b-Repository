@@ -183,3 +183,8 @@ Em Núcleo > Configurações do Núcleo > Preparação local, o catálogo Window
 ### Diagnóstico funcional dos motores locais (Alpha 141)
 
 No Núcleo > Configurações do Núcleo > Preparação local, o painel **Testar motores portáteis** verifica o funcionamento dos executáveis instalados nos destinos fixos do Plan-B. Após confirmação do proprietário, executa testes offline sequenciais de conversão FFmpeg, extração e renderização PDF Poppler, OCR Tesseract em inglês/português e resposta da CLI Whisper (sem inferência). Usa somente áudio, texto e imagem fictícios; não baixa, instala ou executa motores automaticamente. Arquivos ausentes, caminhos bloqueados, idiomas ausentes, execução interrompida e falhas são distintos de um teste aprovado. Os binários devem vir de fontes confiáveis: o teste não é autenticação de editor, sandbox nem garantia de funcionamento futuro.
+
+
+### Preparação de dados em lote (Alpha 142)
+
+Em **Núcleo > Configurações do Núcleo > Preparação local > Dados de voz e idiomas OCR**, use **Preparar todos os dados ausentes** no modo online. Confirme uma vez a lista e o total de bytes: o Plan-B valida o espaço agregado, prepara os arquivos fixados em sequência e verifica cada SHA-256 antes de publicar sem sobrescrita. Uma falha ou interrupção preserva os arquivos já publicados e não inicia os restantes; retome com nova confirmação dos ausentes. Uma publicação atômica já iniciada pode terminar antes da interrupção. **Verificar todos os dados presentes** funciona offline, sem alterar arquivos; divergências são informadas e preservadas. Destinos bloqueados não entram no lote. Não instala executáveis ou DLLs nem inicia downloads automaticamente.

@@ -65,7 +65,8 @@ type Job={id:string;model:string;state:string;phase:string;layer:string|null;com
 type InstallerJob={id:string;state:string;version:string|null;size:number|null;received:number;error:string|null};
 type InstallerStatus={supported:boolean;active:boolean;job:InstallerJob|null};
 type ComponentAsset={id:string;label:string;name:string;version:string;size:number;sha256:string;destination:string;state:"present"|"missing"|"blocked"};
-type ComponentStatus={supported:boolean;active:boolean;assets:ComponentAsset[];job:{id:string;asset:string;action:string;state:string;received:number;total:number;error:string|null}|null};
+type ComponentBatch={id:string;action:"download"|"verify";state:string;current:string|null;received:number;total:number;error:string|null;items:{asset:string;state:string;received:number;total:number;error:string|null}[]};
+type ComponentStatus={batch?:ComponentBatch|null;supported:boolean;active:boolean;assets:ComponentAsset[];job:{id:string;asset:string;action:string;state:string;received:number;total:number;error:string|null}|null};
 type EngineCheckStatus={supported:boolean;active:boolean;probes:{id:string;label:string;destination:string;availability:"available"|"missing"|"blocked";reason:string|null}[];job:{id:string;state:string;startedAt:string;finishedAt:string|null;steps:{id:string;state:string;reason:string|null}[]}|null};
 type Preparation={engineCheck?:EngineCheckStatus;components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
@@ -95,6 +96,8 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   }
   const c=data?.components?.job;
   if(c?.state==="installed"&&componentAck.current!==c.id){componentAck.current=c.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
+  const batch=data?.components?.batch;
+  if(batch&&!data?.components.active&&batch.items.some(i=>i.state==="installed")&&componentAck.current!==batch.id){componentAck.current=batch.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
  },[data]);
  const selected=data?.models.find(m=>m.name===chosen),job=data?.job;
  const engine=data?.engine,installer=data?.installer,ij=installer?.job;
@@ -195,16 +198,40 @@ function OllamaInstallationPanel({status,busy,pending,online,perform}:{status:In
 
 const componentLabels:Record<string,string>={preparing:"Verificando espaço e pasta de destino…",downloading:"Baixando arquivo…",verifying:"Verificando SHA-256…",publishing:"Publicando arquivo verificado…",installed:"Arquivo instalado e verificado nesta tentativa",verified:"Arquivo correspondia à versão fixada na verificação",different:"Arquivo difere da versão fixada; preservado",cancelling:"Cancelando…",cancelled:"Preparação cancelada",failed:"Preparação não concluída"};
 function ComponentDataPanel({status,busy,pending,online,perform}:{status:ComponentStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
- const j=status.job;
+ const j=status.job,b=status.batch;
+ const missing=status.assets.filter(a=>a.state==="missing"),present=status.assets.filter(a=>a.state==="present");
+ const mb=(n:number)=>(n/1e6).toFixed(1)+" MB";
  async function act(asset:ComponentAsset,action:"download"|"verify"){
   if(!window.confirm(action==="download"?`Baixar ${asset.name} (${(asset.size/1e6).toFixed(1)} MB) da fonte oficial e instalar em ${asset.destination}? Tamanho e SHA-256 fixados serão validados. Nenhum executável será baixado ou arquivo substituído.`:`Verificar localmente ${asset.name} contra a versão fixada no Plan-B? Nenhum arquivo será alterado.`))return;
   await perform(()=>api.post<Preparation>("/api/ai-setup/component-data",{action,asset:asset.id,confirmed:true}));
  }
- async function cancel(){if(!j||!window.confirm("Interromper a preparação do arquivo?"))return;await perform(()=>api.post<Preparation>("/api/ai-setup/component-data",{action:"cancel",id:j.id,confirmed:true}));}
+ async function actBatch(action:"download"|"verify"){
+  const selected=action==="download"?missing:present;
+  if(!selected.length||busy||status.active||(action==="download"&&!online))return;
+  const size=selected.reduce((n,a)=>n+a.size,0),names=selected.map(a=>a.name).join(", ");
+  if(!window.confirm(action==="download"?`Preparar ${selected.length} arquivos ausentes em sequência? ${names}. Transferência total: ${mb(size)}. O espaço total e o SHA-256 de cada arquivo serão conferidos. Nenhum executável será baixado ou arquivo existente substituído. Arquivos já concluídos permanecerão se você cancelar.`:`Verificar ${selected.length} arquivos presentes em sequência? ${names}. Tamanho esperado total: ${mb(size)}. A operação é local, não baixa, não altera nem substitui arquivos.`))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/component-data",{action:action==="download"?"download-batch":"verify-batch",assets:selected.map(a=>a.id),confirmed:true}));
+ }
+ async function cancel(){const current=b??j;if(!current||!window.confirm(b?"Interromper o lote? Arquivos já instalados serão preservados. Se uma publicação estiver em andamento, ela poderá terminar antes da interrupção.":"Interromper a preparação do arquivo?"))return;await perform(()=>api.post<Preparation>("/api/ai-setup/component-data",{action:"cancel",id:current.id,confirmed:true}));}
+ const itemLabels:Record<string,string>={pending:"Aguardando","not-run":"Não iniciado",...componentLabels};
+ const batchLabels:Record<string,string>={...componentLabels,completed:"Lote concluído",cancelled:"Lote interrompido",failed:"Lote não concluído",preparing:"Verificando espaço e destino…"};
  const states={missing:"Ausente",present:"Presente (integridade não verificada nesta leitura)",blocked:"Destino bloqueado"};
  return <div className="panel" style={{display:"grid",gap:8,padding:10}}>
   <strong>Dados de voz e idiomas OCR · Windows</strong>
   <span className="small muted">Prepare os arquivos de dados com versões fixadas. O reconhecimento ainda requer os motores Whisper/FFmpeg e Tesseract portáteis instalados. Não altera instaladores, executáveis ou idiomas de instalações externas.</span>
+  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+   <button className="btn" disabled={busy||status.active||!online||!missing.length} onClick={()=>void actBatch("download")}>Preparar todos os dados ausentes</button>
+   <button className="btn" disabled={busy||status.active||!present.length} onClick={()=>void actBatch("verify")}>Verificar todos os dados presentes</button>
+  </div>
+  <span className="small muted">{missing.length?missing.length+" arquivo(s) ausente(s) · "+mb(missing.reduce((n,a)=>n+a.size,0)):"Nenhum dado ausente disponível para baixar."}{status.assets.some(a=>a.state==="blocked")?" Destinos bloqueados não entram no lote.":""}</span>
+  {b&&<div className="panel" style={{display:"grid",gap:5,padding:8}} aria-label="Lote de dados">
+   <strong className="small">{b.action==="download"?"Preparação em lote":"Verificação em lote"}</strong>
+   <span role="status">{batchLabels[b.state]??"Estado desconhecido"} · {b.items.filter(i=>["installed","verified","different"].includes(i.state)).length} de {b.items.length} arquivo(s) processado(s)</span>
+   <progress aria-label="Progresso total do lote" value={b.received} max={b.total} style={{width:"100%"}}/>
+   <span className="small muted">{mb(b.received)} de {mb(b.total)} · {b.action==="download"?"bytes transferidos":"bytes lidos"}. O progresso de bytes não confirma a integridade; divergência de tamanho pode encerrar a verificação sem ler o arquivo.</span>
+   {b.error&&<span role="alert">{b.error}</span>}
+   {!status.active&&b.action==="download"&&["cancelled","failed"].includes(b.state)&&<span className="small">Arquivos concluídos permanecem. Para continuar, confirme um novo lote dos ausentes.</span>}
+  </div>}
   {status.assets.map(a=><div key={a.id} style={{display:"grid",gap:4,borderTop:"1px solid var(--border)",paddingTop:6}}>
    <strong className="small">{a.label}</strong><span className="small">{states[a.state]} · {(a.size/1e6).toFixed(1)} MB</span>
    <div className="small muted">{a.destination}</div>
@@ -212,12 +239,16 @@ function ComponentDataPanel({status,busy,pending,online,perform}:{status:Compone
     {a.state==="missing"&&<button className="btn" disabled={busy||status.active||!online} onClick={()=>void act(a,"download")}>Baixar {a.name}</button>}
     {a.state==="present"&&<button className="btn" disabled={busy||status.active} onClick={()=>void act(a,"verify")}>Verificar {a.name}</button>}
    </div>
+   {b?.items.filter(i=>i.asset===a.id).map(i=><div key={i.asset} style={{display:"grid",gap:3}}><span className="small" role="status">{itemLabels[i.state]??"Estado desconhecido"}</span>
+    {status.active&&b.current===a.id&&["downloading","verifying"].includes(i.state)&&<progress aria-label={"Lote: "+a.name} value={i.received} max={i.total} style={{width:"100%"}}/>}
+    {i.error&&<span role="alert">{i.error}</span>}
+   </div>)}
    {j?.asset===a.id&&<><span role="status">{componentLabels[j.state]??"Estado desconhecido"}</span>
     {status.active&&["downloading","verifying"].includes(j.state)&&<progress aria-label={`Progresso de ${a.name}`} value={j.received} max={j.total} style={{width:"100%"}}/>}
     {j.error&&<span role="alert">{j.error}</span>}
    </>}
   </div>)}
-  {status.active&&<button className="btn" disabled={pending||j?.state==="cancelling"||j?.state==="publishing"} onClick={()=>void cancel()}>Cancelar dados de componente</button>}
+  {status.active&&<button className="btn" disabled={pending||b?.state==="cancelling"||j?.state==="cancelling"||(!b&&j?.state==="publishing")} onClick={()=>void cancel()}>Cancelar dados de componente</button>}
  </div>;
 }
 

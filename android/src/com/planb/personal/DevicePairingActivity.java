@@ -27,7 +27,7 @@ public final class DevicePairingActivity extends Activity {
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(16,12,16,12);root.setBackgroundColor(0xff151310);
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left+16,s.top+12,s.right+16,s.bottom+12);}else v.setPadding(16,i.getSystemWindowInsetTop()+12,16,i.getSystemWindowInsetBottom()+12);return i;});
         ScrollView scroll=new ScrollView(this);scroll.addView(root);setContentView(scroll);
-        label(root,"Dispositivos",24);label(root,"Pareamento local por arquivo. O Android ainda não compartilha dados, não abre portas e não inicia servidor.",15);
+        label(root,"Dispositivos",24);label(root,"Pareamento local por arquivo. O teste de conexão é opcional e temporário; não compartilha registros pessoais.",15);
         identity=label(root,"Preparando identidade…",14);identity.setTextIsSelectable(true);
         status=label(root,"",15);
         button(root,"Gerar convite (10 minutos)",()->new AlertDialog.Builder(this).setTitle("Gerar convite?").setMessage("O novo convite invalida o anterior. Compartilhe o arquivo apenas com o outro aparelho que você quer autorizar e compare as impressões digitais completas. Nenhum dado pessoal será exportado.").setNegativeButton("Cancelar",null).setPositiveButton("Gerar",(d,w)->saveFile(INVITE_OUT,"plan-b-convite.json")).show());
@@ -35,6 +35,7 @@ public final class DevicePairingActivity extends Activity {
         button(root,"Cancelar convite ativo",()->new AlertDialog.Builder(this).setTitle("Cancelar convite?").setMessage("As respostas pendentes serão recusadas. Aparelhos já autorizados não são removidos.").setNegativeButton("Voltar",null).setPositiveButton("Cancelar convite",(d,w)->run(()->{pairing.cancel();refresh("Convite cancelado.");})).show());
         button(root,"Responder a convite de outro aparelho",()->openFile(INVITE_IN));
         label(root,"Aparelhos autorizados neste telefone",18);peers=new LinearLayout(this);peers.setOrientation(LinearLayout.VERTICAL);root.addView(peers);
+        button(root,"Teste de conexão (TLS)",()->startActivity(new Intent(this,ConnectionTestActivity.class)));
         button(root,"Voltar ao Plan-B",this::finish);
         run(()->refresh(""));
     }

@@ -277,6 +277,61 @@ public final class StartupSmoke extends Instrumentation {
         try{pairingCall(p,method,types,args);throw new AssertionError("accepted invalid pairing: "+method);}
         catch(java.lang.reflect.InvocationTargetException expected){}
     }
+    private java.security.KeyPair probeKey(String alias,boolean create)throws Exception{
+        java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        if(create){if(ks.containsAlias(alias))ks.deleteEntry(alias);
+            java.security.KeyPairGenerator g=java.security.KeyPairGenerator.getInstance("EC","AndroidKeyStore");
+            g.initialize(new android.security.keystore.KeyGenParameterSpec.Builder(alias,android.security.keystore.KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(new java.security.spec.ECGenParameterSpec("secp256r1")).setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256).build());
+            return g.generateKeyPair();}
+        return new java.security.KeyPair(ks.getCertificate(alias).getPublicKey(),(java.security.PrivateKey)ks.getKey(alias,null));
+    }
+    private Object probeMaterial(String alias)throws Exception{
+        java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        Class<?> type=Class.forName(PKG+".AuthenticatedLink$Material");
+        java.lang.reflect.Constructor<?> c=type.getDeclaredConstructor(java.security.PrivateKey.class,java.security.cert.X509Certificate.class);c.setAccessible(true);
+        return c.newInstance(ks.getKey(alias,null),ks.getCertificate(alias));
+    }
+    private void probe(Object material,java.net.InetAddress addr,int port,String pin,boolean accepted)throws Exception{
+        Class<?> type=Class.forName(PKG+".AuthenticatedLink$Probe");
+        java.lang.reflect.Constructor<?> c=type.getDeclaredConstructor(material.getClass(),java.net.InetAddress.class,int.class,String.class);c.setAccessible(true);
+        Object probe=c.newInstance(material,addr,port,pin);
+        try{pairingCall(probe,"run",new Class<?>[0]);must(accepted,"unexpectedly accepted TLS probe");}
+        catch(java.lang.reflect.InvocationTargetException e){if(accepted)throw new Exception("authorized TLS probe failed",e.getCause());}
+        finally{((java.io.Closeable)probe).close();}
+    }
+    private void checkAuthLink(Activity pairingScreen,Object p,String hub,boolean revoke,String peer)throws Exception{
+        Class<?> auth=Class.forName(PKG+".AuthenticatedLink");
+        java.lang.reflect.Method parse=auth.getDeclaredMethod("parseAddress",String.class);parse.setAccessible(true);
+        for(String bad:new String[]{"0.0.0.0","8.8.8.8","example.org","192.168.001.2","::1","100.64.1.2"}){
+            try{parse.invoke(null,bad);throw new AssertionError("accepted invalid bind address");}catch(java.lang.reflect.InvocationTargetException expected){}
+        }
+        java.net.InetAddress loop=(java.net.InetAddress)parse.invoke(null,"127.0.0.1");
+        Object hubMaterial=pairingCall(p,"tlsMaterial",new Class<?>[0]),client=probeMaterial("pb155-ci-client");
+        Class<?> serverClass=Class.forName(PKG+".AuthenticatedLink$Server");
+        java.lang.reflect.Constructor<?> c=serverClass.getDeclaredConstructor(hubMaterial.getClass(),p.getClass(),java.net.InetAddress.class);c.setAccessible(true);
+        Object server=c.newInstance(hubMaterial,p,loop);
+        int port=(Integer)pairingCall(server,"port",new Class<?>[0]);
+        try{
+            probe(client,loop,port,hub,true);
+            if(revoke){
+                pairingCall(p,"revoke",new Class<?>[]{String.class},peer);probe(client,loop,port,hub,false);
+                must(((JSONObject)pairingCall(p,"status",new Class<?>[0])).getJSONArray("peers").length()==0,"revocation removes trust");
+            }else{
+                String wrong=(hub.startsWith("0")?"1":"0")+hub.substring(1);probe(client,loop,port,wrong,false);
+                probeKey("pb155-ci-untrusted",true);probe(probeMaterial("pb155-ci-untrusted"),loop,port,hub,false);
+            }
+            must((Integer)pairingCall(server,"successes",new Class<?>[0])==1,"only authenticated probe succeeds");
+        }finally{((java.io.Closeable)server).close();}
+        must(!(Boolean)pairingCall(server,"running",new Class<?>[0]),"listener stopped");
+        probe(client,loop,port,hub,false);
+        if(!revoke){
+            Instrumentation.ActivityMonitor m=addMonitor(PKG+".ConnectionTestActivity",null,false);
+            click(pairingScreen,"Teste de conexão (TLS)");Activity a=waitForMonitorWithTimeout(m,15000);removeMonitor(m);
+            must(a!=null&&has(a,"Nenhuma conexão iniciada."),"connection screen idle by default");close(a);
+        }
+        android.util.Log.i("PlanBSmoke","PASS: mutual TLS probe, "+(revoke?"revoked peer refused":"unapproved peer and wrong pin refused")+", listener closed");
+    }
     private void checkPairing(Activity panel,boolean reopen)throws Exception{
         Activity a=openPairing(panel);Object p=pairing();Class<?>[] none=new Class<?>[0],json={JSONObject.class};
         JSONObject initial=(JSONObject)pairingCall(p,"status",none);
@@ -285,8 +340,7 @@ public final class StartupSmoke extends Instrumentation {
             must(initial.getString("hub").equals(fixture.getString("hub","")),"identity persists after restart");
             JSONArray peers=initial.getJSONArray("peers");must(peers.length()==1&&peers.getJSONObject(0).getString("id").equals(fixture.getString("peer","")),"authorized client persists");
             must(has(a,"PB154 client"),"authorized client visible");
-            pairingCall(p,"revoke",new Class<?>[]{String.class},fixture.getString("peer",""));
-            must(((JSONObject)pairingCall(p,"status",none)).getJSONArray("peers").length()==0,"revocation removes trust");
+            checkAuthLink(a,p,initial.getString("hub"),true,fixture.getString("peer",""));
             close(a);return;
         }
         must(initial.getJSONArray("peers").length()==0,"fresh device list");
@@ -314,7 +368,7 @@ public final class StartupSmoke extends Instrumentation {
             verifier.update(("plan-b-pair-response-v1\n"+otherId+"\n"+otherChallenge+"\n"+otherExpiry+"\n"+ownResponse.getString("key")+"\n"+b64("Other Android".getBytes(StandardCharsets.UTF_8))).getBytes(StandardCharsets.UTF_8));
             must(verifier.verify(java.util.Base64.getDecoder().decode(ownResponse.getString("signature"))),"Android client response signed");
             must(((JSONObject)pairingCall(p,"status",none)).getJSONArray("peers").length()==0,"responding never grants local trust");
-            java.security.KeyPair client=gen.generateKeyPair();
+            java.security.KeyPair client=probeKey("pb155-ci-client",true);
             JSONObject response=signedResponse(invite,client,"PB154 client"),tampered=new JSONObject(response.toString()).put("name","Tampered");
             mustReject(p,"preview",json,tampered);
             JSONObject wrongHub=new JSONObject(response.toString()).put("hub",fingerprint(client.getPublic()));mustReject(p,"preview",json,wrongHub);
@@ -338,6 +392,7 @@ public final class StartupSmoke extends Instrumentation {
             must(approved.getJSONArray("peers").length()==1&&!approved.getBoolean("pending"),"trust registered and invite consumed");
             mustReject(p,"preview",json,finalResponse);
             must(fixture.edit().putString("hub",approved.getString("hub")).putString("peer",fingerprint(client.getPublic())).commit(),"persist CI fixture");
+            checkAuthLink(a,p,approved.getString("hub"),false,"");
         }finally{inviteFile.delete();responseFile.delete();}
         close(a);must("true".equals(js(panel,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"pairing does not alter local records");
     }

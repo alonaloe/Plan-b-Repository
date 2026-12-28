@@ -85,6 +85,17 @@ final class DevicePairing {
         return s;
     }
     private void write(JSONObject s)throws Exception{require(prefs.edit().putString("state",s.toString()).commit(),"Não foi possível guardar estado");}
+    AuthenticatedLink.Material tlsMaterial()throws Exception{synchronized(LOCK){
+        Identity i=identity();state(i);KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        java.security.cert.X509Certificate cert=(java.security.cert.X509Certificate)ks.getCertificate(ALIAS);
+        require(i.id.equals(fingerprint(cert.getPublicKey())),"Identidade TLS incompatível");
+        return new AuthenticatedLink.Material(i.key,cert);
+    }}
+    boolean authorized(PublicKey key)throws Exception{synchronized(LOCK){
+        Identity i=identity();JSONArray peers=state(i).getJSONArray("peers");String id=fingerprint(key),encoded=b64(key.getEncoded());
+        for(int n=0;n<peers.length();n++){JSONObject peer=peers.getJSONObject(n);if(id.equals(field(peer,"id"))&&encoded.equals(field(peer,"key")))return true;}
+        return false;
+    }}
     JSONObject status()throws Exception{synchronized(LOCK){Identity i=identity();JSONObject s=state(i);return new JSONObject().put("hub",i.id).put("peers",s.getJSONArray("peers")).put("pending",s.optJSONObject("pending")!=null&&number(s.getJSONObject("pending"),"expires")>System.currentTimeMillis());}}
     JSONObject issue()throws Exception{synchronized(LOCK){
         Identity i=identity();JSONObject s=state(i);byte[] raw=new byte[32];new SecureRandom().nextBytes(raw);String nonce=b64(raw);long expires=System.currentTimeMillis()+TTL;

@@ -1,6 +1,7 @@
 package com.planb.personal;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.net.Uri;
@@ -36,6 +37,29 @@ public final class WorkspaceActivity extends Activity {
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        // React uses confirmation dialogs for destructive edits. Keep those real
+        // confirmations available; never grant microphone/camera or popups implicitly.
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onJsAlert(WebView v,String url,String message,JsResult result){
+                if(!allowed(Uri.parse(url))){result.cancel();return true;}
+                new AlertDialog.Builder(WorkspaceActivity.this).setTitle("Plan-B").setMessage(message)
+                    .setPositiveButton("OK",(d,w)->result.confirm()).setOnCancelListener(d->result.cancel()).show();return true;
+            }
+            @Override public boolean onJsConfirm(WebView v,String url,String message,JsResult result){
+                if(!allowed(Uri.parse(url))){result.cancel();return true;}
+                new AlertDialog.Builder(WorkspaceActivity.this).setTitle("Confirmar no Plan-B").setMessage(message)
+                    .setPositiveButton("Confirmar",(d,w)->result.confirm()).setNegativeButton("Cancelar",(d,w)->result.cancel())
+                    .setOnCancelListener(d->result.cancel()).show();return true;
+            }
+            @Override public boolean onJsPrompt(WebView v,String url,String message,String defaultValue,JsPromptResult result){
+                if(!allowed(Uri.parse(url))){result.cancel();return true;}
+                EditText editor=new EditText(WorkspaceActivity.this);editor.setText(defaultValue);
+                new AlertDialog.Builder(WorkspaceActivity.this).setTitle("Plan-B").setMessage(message).setView(editor)
+                    .setPositiveButton("Confirmar",(d,w)->result.confirm(editor.getText().toString())).setNegativeButton("Cancelar",(d,w)->result.cancel())
+                    .setOnCancelListener(d->result.cancel()).show();return true;
+            }
+            @Override public void onPermissionRequest(PermissionRequest request){request.deny();}
+        });
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(r.isForMainFrame()&&allowed(r.getUrl())&&"/chatgpt-workspace.html".equals(r.getUrl().getPath())){openChat();return true;}return !allowed(r.getUrl())||r.isForMainFrame()&&!"/workspace".equals(r.getUrl().getPath());}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){

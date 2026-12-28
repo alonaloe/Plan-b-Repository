@@ -21,6 +21,9 @@ test("Alpha 144: pacote fixo, rejeição de ZIP não correspondente e seleção 
 test("Alpha 144: pré-verificação do espaço, pasta bloqueada/existente e nenhum download",()=>fixture(async root=>{
  let calls=0;const c=createWhisperClient({dataDir:root,platform:"win32",arch:"x64",storage:async()=>({state:"measured",freeMiB:250}),fetchImpl:async()=>{calls++;throw Error("não autorizado");}});
  await assert.rejects(c.acquire(signal()),/Espaço/);assert.deepEqual(await readdir(root),[]);
+ const redirected=createWhisperPreparation({client:createWhisperClient({dataDir:root,platform:"win32",arch:"x64",storage:async()=>({state:"unknown",freeMiB:null,reason:"redirected"}),fetchImpl:async()=>{calls++;throw Error("não autorizado");}})});
+ redirected.start("download");await eventually(()=>!redirected.status().active);
+ assert.equal(redirected.status().job.state,"failed");assert.equal(redirected.status().job.errorCode,"507");assert.match(redirected.status().job.error,/Pasta de dados redirecionada/);assert.deepEqual(await readdir(root),[]);await redirected.close();
  await mkdir(join(root,"Voz"));await mkdir(join(root,"Voz",WHISPER_FOLDER));await writeFile(join(root,"Voz",WHISPER_FOLDER,"owner.txt"),"owner");
  assert.equal(c.status().state,"different");await assert.rejects(c.acquire(signal()),/Destino/);assert.equal(await readFile(join(root,"Voz",WHISPER_FOLDER,"owner.txt"),"utf8"),"owner");assert.equal(calls,0);
  assert.equal(await verifyManagedWhisper(root,signal()),false);assert.equal(voicePaths(root).source,"missing");

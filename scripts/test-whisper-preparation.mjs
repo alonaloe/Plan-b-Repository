@@ -2,13 +2,17 @@
 // client and executes the installed CLI help; local fixture mode never runs
 // the Windows executable. No model, real user audio or data is used.
 import assert from "node:assert/strict";
-import {mkdtemp,readFile,writeFile,readdir,rm,unlink} from "node:fs/promises";
+import {mkdtemp,readFile,writeFile,readdir,rm,unlink,realpath} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {createRequire} from "node:module";
 const pkg=resolve(process.env.PLANB_MOBILE_PACKAGE??"desktop-release/Plan-B");
-const temp=await mkdtemp(join(tmpdir(),"pb-whisper-real-")),dataDir=join(temp,"data");
+// Use the actual physical runner workspace rather than a possibly
+// redirected or short-name Windows TEMP alias. The production storage
+// probe remains real and retains its redirected-directory refusal.
+const testRoot=await realpath(process.env.RUNNER_TEMP??tmpdir());
+const temp=await mkdtemp(join(testRoot,"pb-whisper-real-")),dataDir=join(temp,"data");
 const {startDesktop}=await import(pathToFileURL(join(pkg,"desktop/server.mjs")).href);
 const {createWhisperClient,WHISPER_ARCHIVE,WHISPER_FOLDER,WHISPER_FILES,verifyManagedWhisper}=await import(pathToFileURL(join(pkg,"desktop/whisper-preparation.mjs")).href);
 const {createStorageProbe}=await import(pathToFileURL(join(pkg,"desktop/model-preparation.mjs")).href);
@@ -28,7 +32,7 @@ try{
  const req=async(path,body,status=200)=>{const r=await fetch(run.url+path,{method:body===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
  const status=async()=> (await req(p)).whisper;
  assert.equal((await status()).package.state,"missing");
- if(!fixture)console.log("Medição inicial de armazenamento Windows:",JSON.stringify(await createStorageProbe()(join(dataDir,"Voz"))));
+ if(!fixture){const measurement=await createStorageProbe()(join(dataDir,"Voz"));console.log("Medição inicial de armazenamento Windows:",JSON.stringify(measurement));assert.equal(measurement.state,"measured",JSON.stringify(measurement));}
  if(!process.argv.includes("--api-only")){
   const prefix=process.env.PLANB_PLAYWRIGHT;
   const {chromium}=prefix?await import(pathToFileURL(join(prefix,"node_modules/playwright/index.mjs")).href):createRequire(import.meta.url)("playwright");

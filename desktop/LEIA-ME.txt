@@ -605,3 +605,8 @@ ou serviços. Uma interrupção antes da publicação limpa os arquivos
 temporários identificados; durante a publicação aguarde a conclusão.
 O modelo Whisper multilíngue e FFmpeg continuam sendo preparados
 separadamente; a prova de CLI não equivale a uma transcrição.
+
+Se a preparação do Whisper recusar um caminho redirecionado, preserve seu
+backup e use uma pasta de instalação local física (não um atalho,
+junction, compartilhamento ou caminho temporário redirecionado). Não
+desative a proteção de caminho ou a verificação de espaço.

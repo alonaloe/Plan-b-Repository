@@ -129,6 +129,7 @@ export function createWhisperClient({dataDir,platform=process.platform,arch=proc
   if(!supported)fail(405,"Whisper portátil disponível no Windows x64");
   abort(signal);if(status().state!=="missing")fail(409,"Destino existente ou bloqueado");
   const {folder:voice}=voiceFolder(dataDir),free=await storage(voice);abort(signal);
+  if(free?.reason==="redirected")fail(507,"Pasta de dados redirecionada");
   if(free?.state!=="measured"||!Number.isSafeInteger(free.freeMiB)||free.freeMiB<Math.ceil((WHISPER_ARCHIVE.size+expandedBytes)/1048576)+256)fail(507,"Espaço insuficiente ou desconhecido");
   if(voiceFolder(dataDir,true).state!=="ready"||status().state!=="missing")fail(409,"Destino alterado");
   const voiceId=stat(voice),dest=join(voice,WHISPER_FOLDER),work=await mkdtemp(join(voice,".planb-whisper-"));
@@ -166,7 +167,7 @@ export function createWhisperClient({dataDir,platform=process.platform,arch=proc
  return {supported,status,acquire,verify};
 }
 const safeErrors=new Set(["Fonte oficial indisponível","Tamanho ou codificação divergente","Transferência excedeu tamanho fixado","Integridade do componente divergente","Destino de transferência não autorizado","Redirecionamento não autorizado","Redirecionamento inválido","Arquivo oficial divergente","Binário oficial divergente","Aviso de licença divergente","Arquivo preparado divergente","Publicação não verificada","Arquivo bloqueado ou divergente","Arquivo alterado","Arquivo truncado"]);
-const errText=e=>e?.status===507?"Espaço insuficiente ou desconhecido.":safeErrors.has(e?.message)?e.message+".":e?.status===409?"Destino existente, bloqueado ou alterado.":"Não foi possível validar ou preparar o Whisper.";
+const errText=e=>e?.message==="Pasta de dados redirecionada"&&e?.status===507?"Pasta de dados redirecionada; use uma instalação em pasta local física.":e?.status===507?"Espaço insuficiente ou desconhecido.":safeErrors.has(e?.message)?e.message+".":e?.status===409?"Destino existente, bloqueado ou alterado.":"Não foi possível validar ou preparar o Whisper.";
 export function createWhisperPreparation({client,onFinished=()=>{}}){
  let job=null,task=null,controller=null,closed=false;
  const status=()=>({supported:client.supported,active:!!task,package:client.status(),job:job?{...job}:null});

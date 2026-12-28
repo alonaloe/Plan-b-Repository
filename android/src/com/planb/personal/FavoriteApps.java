@@ -39,7 +39,7 @@ final class FavoriteApps {
         return "Navegador interno";
     }
     private static App validate(String id,String name,String url,String engine)throws Exception{
-        if(id==null||id.isEmpty()||id.length()>64)throw new IllegalArgumentException("Identificador inválido");
+        if(id==null||!id.matches("[A-Za-z0-9._-]{1,64}"))throw new IllegalArgumentException("Identificador inválido");
         name=name==null?"":name.trim();
         if(name.isEmpty()||name.length()>60||name.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("Informe um nome de até 60 caracteres");
         String sanitized=InternalBrowserActivity.captureUrl(url==null?null:url.trim());

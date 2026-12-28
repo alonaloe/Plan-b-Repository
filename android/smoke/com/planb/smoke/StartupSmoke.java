@@ -224,6 +224,18 @@ public final class StartupSmoke extends Instrumentation {
             stale.getJSONObject(stale.length()-1).put("url","https://race.example/?secret=fixture");
             Files.write(incoming.toPath(),backup.toString().getBytes(StandardCharsets.UTF_8));favoriteResult(panel,123,incoming);
             waitFor(()->has(panel,"Backup de favoritos inválido"),"unsafe backup denied");must(merged.equals(fp.getString("apps",null)),"invalid backup no writes");
+            // Duplicate IDs/URLs and over-capacity sets must be rejected before any write.
+            Class<?> favoritesClass=Class.forName(PKG+".FavoriteApps");
+            java.lang.reflect.Constructor<?> constructor=favoritesClass.getDeclaredConstructor(android.content.Context.class);constructor.setAccessible(true);
+            Object favorites=constructor.newInstance(getTargetContext());
+            java.lang.reflect.Method preview=favoritesClass.getDeclaredMethod("previewBackup",JSONObject.class);preview.setAccessible(true);
+            JSONArray duplicate=new JSONArray(merged);duplicate.put(duplicate.getJSONObject(0));
+            try{preview.invoke(favorites,new JSONObject().put("formato","plan-b-favoritos-v1").put("apps",duplicate));throw new AssertionError("duplicate backup accepted");}
+            catch(java.lang.reflect.InvocationTargetException expected){}
+            JSONArray tooMany=new JSONArray();for(int i=0;i<32;i++)tooMany.put(fixtureFavorite("pb153-limit-"+i,"Limit "+i,"https://limit.example/"+i,"opera"));
+            try{preview.invoke(favorites,new JSONObject().put("formato","plan-b-favoritos-v1").put("apps",tooMany));throw new AssertionError("over-limit merge accepted");}
+            catch(java.lang.reflect.InvocationTargetException expected){}
+            must(merged.equals(fp.getString("apps",null)),"duplicate and overflow leave data unchanged");
             // Simulate a new phone without personalized favorites; exact restoration of the backed-up list.
             must(fp.edit().remove("apps").commit(),"pristine CI fixture");
             JSONObject exact=new JSONObject().put("formato","plan-b-favoritos-v1").put("apps",new JSONArray(merged));
@@ -308,7 +320,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

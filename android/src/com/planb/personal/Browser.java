@@ -13,6 +13,32 @@ import java.util.Set;
 /** Explicit browser selection. Opera gets priority even without Custom Tabs. */
 final class Browser {
     private static final String[] OPERA={"com.opera.browser","com.opera.browser.beta","com.opera.mini.native","com.opera.mini.native.beta","com.opera.touch"};
+    private static final String[] FULL_OPERA={"com.opera.browser","com.opera.browser.beta"};
+    /** Strict provider selection: never fall through to Chrome, ChatGPT or an unrequested app. */
+    static boolean openOperaTab(Activity activity,String url){return openOpera(activity,url,true);}
+    static boolean openOperaFull(Activity activity,String url){return openOpera(activity,url,false);}
+    private static boolean openOpera(Activity activity,String url,boolean customTab){
+        if(InternalBrowserActivity.captureUrl(url)==null)return false;
+        try{
+            Intent base=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+            PackageManager pm=activity.getPackageManager();
+            Set<String> handlers=new LinkedHashSet<>(),tabs=new LinkedHashSet<>();
+            for(ResolveInfo r:pm.queryIntentActivities(base,0))if(r.activityInfo!=null)handlers.add(r.activityInfo.packageName);
+            for(ResolveInfo r:pm.queryIntentServices(new Intent("android.support.customtabs.action.CustomTabsService"),0))
+                if(r.serviceInfo!=null)tabs.add(r.serviceInfo.packageName);
+            for(String pkg:FULL_OPERA){
+                if(!handlers.contains(pkg)||customTab&&!tabs.contains(pkg))continue;
+                Intent launch=new Intent(base).setPackage(pkg);
+                if(customTab){
+                    Bundle extras=new Bundle();extras.putBinder("android.support.customtabs.extra.SESSION",null);launch.putExtras(extras);
+                    launch.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR",0xff211c16);
+                    launch.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY",1);
+                }
+                try{activity.startActivity(launch);return true;}catch(RuntimeException unavailable){}
+            }
+        }catch(Exception ignored){}
+        return false;
+    }
     static boolean open(Activity activity,String url){return open(activity,url,false);}
     static boolean open(Activity activity,String url,boolean chrome){
         if(url==null||!(Policy.CHATGPT.equals(url)||Policy.CLOUD.equals(url)||Policy.thread(url)!=null&&Policy.thread(url).equals(url)||url.endsWith("/")&&Policy.origin(url.substring(0,url.length()-1))))return false;

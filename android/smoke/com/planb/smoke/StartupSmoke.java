@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.webkit.WebView;
 import android.app.AlertDialog;
@@ -93,10 +94,52 @@ public final class StartupSmoke extends Instrumentation {
             return null;
         });
     }
-    private void checkBrowser(Activity panel)throws Exception{
+    private Activity openBrowser(Activity panel)throws Exception{
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".InternalBrowserActivity",null,false);
         click(panel,"Navegador");
-        Activity b=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(b!=null,"browser is a Plan-B activity");
+        Activity b=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(b!=null,"browser is a Plan-B activity");return b;
+    }
+    private static View hinted(View v,String hint){
+        if(v instanceof EditText&&hint.contentEquals(((EditText)v).getHint()))return v;
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){View field=hinted(g.getChildAt(i),hint);if(field!=null)return field;}}
+        return null;
+    }
+    private static Spinner spinner(View v){
+        if(v instanceof Spinner)return (Spinner)v;
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){Spinner result=spinner(g.getChildAt(i));if(result!=null)return result;}}
+        return null;
+    }
+    private AlertDialog dialog(Activity a,String field)throws Exception{
+        java.lang.reflect.Field f=a.getClass().getDeclaredField(field);f.setAccessible(true);
+        return (AlertDialog)f.get(a);
+    }
+    private void checkFavorites(Activity browser,boolean reopen)throws Exception{
+        click(browser,"Meus apps");must(has(browser,"Meus aplicativos"),"favorites visible");must(has(browser,"ChatGPT"),"ChatGPT default favorite");
+        if(reopen){
+            must(has(browser,"PB151 app"),"custom favorite survives process restart");
+            click(browser,"Fechar aplicativos");return;
+        }
+        // Fresh emulator does not have Opera. Explicit preference must not redirect to Chrome.
+        click(browser,"ChatGPT");
+        ui(()->{AlertDialog d=dialog(browser,"providerDialog");must(d!=null&&d.isShowing(),"missing Opera has explicit fallback dialog");must(d.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"cancel without fallback");return null;});
+        click(browser,"Meus apps");click(browser,"+ Adicionar aplicativo");
+        ui(()->{
+            AlertDialog d=dialog(browser,"favoriteDialog");must(d!=null&&d.isShowing(),"favorite editor");
+            View content=d.getWindow().getDecorView();
+            EditText name=(EditText)hinted(content,"Nome do aplicativo"),url=(EditText)hinted(content,"Endereço HTTPS");
+            must(name!=null&&url!=null&&spinner(content)!=null,"favorite editor fields");
+            name.setText("PB151 app");url.setText("https://fixture.example/app?token=synthetic-sidebar-secret#fragment");spinner(content).setSelection(1);
+            must(d.getButton(DialogInterface.BUTTON_POSITIVE).performClick(),"confirm favorite save");return null;
+        });
+        waitFor(()->has(browser,"PB151 app"),"custom favorite appears");
+        String saved=getTargetContext().getSharedPreferences("browser-favorite-apps",0).getString("apps","");
+        JSONArray apps=new JSONArray(saved);boolean match=false;
+        for(int i=0;i<apps.length();i++){JSONObject app=apps.getJSONObject(i);if(app.getString("name").equals("PB151 app"))match=app.getString("url").equals("https://fixture.example/app")&&app.getString("engine").equals("internal");}
+        must(match&&!saved.contains("synthetic-sidebar-secret"),"sanitized favorite and chosen engine");
+        click(browser,"Fechar aplicativos");
+    }
+    private void checkBrowser(Activity panel)throws Exception{
+        Activity b=openBrowser(panel);checkFavorites(b,false);
         String url="https://fixture.example/article?secret=synthetic-token#fragment";
         ui(()->{WebView w=findWeb(root(b));must(w!=null,"internal browser webview");w.stopLoading();w.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser</body></html>","text/html","UTF-8",url);return null;});
         waitFor(()->"true".equals(js(b,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))")),"browser fixture");
@@ -134,7 +177,10 @@ public final class StartupSmoke extends Instrumentation {
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
             must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
             checkBrowser(a);
-        }else must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
+        }else{
+            must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
+            Activity b=openBrowser(a);checkFavorites(b,true);close(b);
+        }
         close(a);
     }
     @Override public void onStart(){
@@ -157,7 +203,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: favorite app persists, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -177,7 +223,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

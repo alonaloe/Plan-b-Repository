@@ -5,7 +5,7 @@ type Folder={id:string;path:string;state:"ready"|"missing"|"blocked"};
 type ReadinessStep={id:string;state:string;next:string};
 type StartupReadiness={state:string;checkedAt:string|null;steps:ReadinessStep[];autoStart:boolean;engineResult:string|null};
 type Readiness={checkedAt:string;steps:ReadinessStep[];startup:StartupReadiness};
-type Report={readiness?:Readiness;platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;source?:string;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
+type Report={readiness?:Readiness;platform:string;arch:string;cores:number;ramTotalMiB:number;ramFreeMiB:number;diskFreeMiB:number|null;ollama:{status:string;models:{name:string;size:number}[]};voice:{ready:boolean;source?:string;ffmpegSource?:string;files:{name:string;found:boolean}[]};folders?:Folder[];documents?:{pdfText:boolean;imageOcr:boolean;pdfOcr:boolean};advisories:string[]};
 const folderLabels={ready:"Disponível",missing:"Ausente",blocked:"Bloqueada ou redirecionada"};
 export default function AISetupPanel(){
  const [open,setOpen]=useState(false);
@@ -49,8 +49,9 @@ export default function AISetupPanel(){
     <div className="panel" style={{padding:10,display:"grid",gap:5}}>
      <strong>Voz local · {r.voice.ready?"arquivos encontrados":"preparação pendente"}</strong>
      {r.voice.files.map(f=><span key={f.name}>{f.name} — {f.found?"Encontrado":"Ausente ou inválido"}</span>)}
+     {r.voice.ffmpegSource==="managed"&&<span className="small">FFmpeg preparado pelo Plan-B · série 8.1 (Windows x64)</span>}
      {r.voice.source==="managed"&&<span className="small">Whisper preparado pelo Plan-B · b5907 (CPU x64)</span>}
-     <p className="small muted">Prepare o Whisper portátil pelo painel acima ou instale os executáveis oficiais e DLLs em Dados/Voz. O modelo multilíngue pode ser preparado pelo catálogo acima.</p>
+     <p className="small muted">Prepare Whisper e FFmpeg portáteis pelo painel acima ou instale os executáveis oficiais e DLLs em Dados/Voz. O modelo multilíngue pode ser preparado pelo catálogo acima.</p>
      <a href="https://github.com/ggml-org/whisper.cpp/releases" target="_blank" rel="noreferrer">Whisper.cpp</a><a href="https://ffmpeg.org/download.html" target="_blank" rel="noreferrer">FFmpeg</a><a href="https://huggingface.co/ggerganov/whisper.cpp/tree/main" target="_blank" rel="noreferrer">Modelo ggml-base.bin multilíngue</a>
     </div>
     {r.documents&&<div className="panel" style={{padding:10,display:"grid",gap:6}}>
@@ -66,7 +67,7 @@ export default function AISetupPanel(){
 
 const readinessNames:Record<string,string>={folders:"Pastas locais",ollama:"Serviço Ollama",models:"Catálogo GGUF", "voice-engines":"Motores de voz","voice-data":"Modelo de voz","pdf-text":"Leitura de PDF","image-ocr":"OCR de imagem","pdf-ocr":"OCR de PDF","ocr-data":"Idiomas OCR portáteis"};
 const readinessLabels:Record<string,string>={detected:"Detectado",missing:"Pendente de preparação",blocked:"Destino bloqueado",different:"Tamanho divergente",starting:"Inicializando",unavailable:"Serviço sem resposta",unknown:"Não confirmado"};
-const readinessActions:Record<string,string>={"prepare-folders":"Preparar pastas locais (acima).","install-ollama":"Usar instalação assistida oficial do Ollama.","start-ollama":"Usar Preparar motor local e atualizar o diagnóstico.","prepare-model":"Preparar um modelo local confirmado.","install-voice":"Instalar Whisper e FFmpeg confiáveis.","prepare-data":"Usar Dados de voz e idiomas OCR.","install-documents":"Instalar os motores de documentos confiáveis."};
+const readinessActions:Record<string,string>={"prepare-folders":"Preparar pastas locais (acima).","install-ollama":"Usar instalação assistida oficial do Ollama.","start-ollama":"Usar Preparar motor local e atualizar o diagnóstico.","prepare-model":"Preparar um modelo local confirmado.","install-voice":"Preparar Whisper e FFmpeg pelo catálogo acima.","prepare-data":"Usar Dados de voz e idiomas OCR.","install-documents":"Instalar os motores de documentos confiáveis."};
 function ReadinessPanel({readiness}:{readiness:Readiness}){
  const startup=readiness.startup,detected=readiness.steps.filter(s=>s.state==="detected").length;
  return <section className="panel" aria-label="Prontidão do ambiente local" style={{padding:10,display:"grid",gap:7}}>
@@ -89,11 +90,11 @@ type ComponentBatch={id:string;action:"download"|"verify";state:string;current:s
 type ComponentStatus={batch?:ComponentBatch|null;supported:boolean;active:boolean;assets:ComponentAsset[];job:{id:string;asset:string;action:string;state:string;received:number;total:number;error:string|null}|null};
 type EngineCheckStatus={supported:boolean;active:boolean;probes:{id:string;label:string;destination:string;availability:"available"|"missing"|"blocked";reason:string|null}[];job:{id:string;state:string;startedAt:string;finishedAt:string|null;steps:{id:string;state:string;reason:string|null}[]}|null};
 type WhisperStatus={supported:boolean;active:boolean;package:{state:string;version:string;downloadBytes:number;installedBytes:number;destination:string;sha256:string;license:string;source:string};job:{id:string;action:"download"|"verify";state:string;received:number;total:number;error:string|null}|null};
-type Preparation={whisper?:WhisperStatus;engineCheck?:EngineCheckStatus;components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
+type Preparation={ffmpeg?:WhisperStatus;whisper?:WhisperStatus;engineCheck?:EngineCheckStatus;components:ComponentStatus;installer:InstallerStatus;models:Starter[];active:boolean;job:Job|null;mode:"online"|"offline";busy:boolean;engine:{installed:boolean;starting:boolean;managed:boolean;result:string}};
 function ModelPreparationPanel({onReady}:{onReady:()=>void}){
  const [data,setData]=useState<Preparation|null>(null),[chosen,setChosen]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState("");
  const [storage,setStorage]=useState<Storage|null>(null),[allowUnknownStorage,setAllowUnknownStorage]=useState(false);
- const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),whisperAck=useRef(""),lastEngineStarting=useRef(false),ready=useRef(onReady);
+ const action=useRef(false),revision=useRef(0),acknowledged=useRef(""),componentAck=useRef(""),whisperAck=useRef(""),ffmpegAck=useRef(""),lastEngineStarting=useRef(false),ready=useRef(onReady);
  ready.current=onReady;
  const path="/api/ai-setup/model-download";
  useEffect(()=>{
@@ -119,6 +120,8 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
   if(c?.state==="installed"&&componentAck.current!==c.id){componentAck.current=c.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
   const w=data?.whisper?.job;
   if(w?.state==="installed"&&whisperAck.current!==w.id){whisperAck.current=w.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
+  const f=data?.ffmpeg?.job;
+  if(f?.state==="installed"&&ffmpegAck.current!==f.id){ffmpegAck.current=f.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
   const batch=data?.components?.batch;
   if(batch&&!data?.components.active&&batch.items.some(i=>i.state==="installed")&&componentAck.current!==batch.id){componentAck.current=batch.id;ready.current();window.dispatchEvent(new Event("pb:model-prepared"));}
  },[data]);
@@ -179,6 +182,7 @@ function ModelPreparationPanel({onReady}:{onReady:()=>void}){
    </div>
    {installer?.supported&&(!engine?.installed||ij)&&<OllamaInstallationPanel status={installer} busy={pending||data.busy||data.active||!!engine?.starting||!!engine?.managed||!!engine?.installed||engine?.result==="external"} pending={pending} online={data.mode==="online"} perform={perform}/>}
    {data.whisper?.supported&&<WhisperPreparationPanel status={data.whisper} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
+   {data.ffmpeg?.supported&&<FFmpegPreparationPanel status={data.ffmpeg} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
    {data.engineCheck?.supported&&<EngineCheckPanel status={data.engineCheck} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} perform={perform}/>}
    {data.components?.supported&&<ComponentDataPanel status={data.components} busy={pending||data.busy||data.active||installBlocked||!!engine?.starting} pending={pending} online={data.mode==="online"} perform={perform}/>}
    <label className="small">Modelo inicial <select aria-label="Modelo inicial" value={chosen} disabled={pending||data.active} onChange={e=>setChosen(e.target.value)}>{data.models.map(m=><option key={m.name} value={m.name}>{m.label} — aprox. {(m.estimatedBytes/1e9).toFixed(2)} GB</option>)}</select></label>
@@ -249,6 +253,30 @@ function WhisperPreparationPanel({status,busy,pending,online,perform}:{status:Wh
   {j&&<><span role="status">{labels[j.state]??"Estado desconhecido"}</span><progress aria-label="Progresso do Whisper" value={j.received} max={j.total} style={{width:"100%"}}/><span className="small">{mb(j.received)} de {mb(j.total)} · {j.action==="download"?"transferidos":"lidos"}</span>{j.error&&<span role="alert">{j.error}</span>}</>}
  </section>;
 }
+function FFmpegPreparationPanel({status,busy,pending,online,perform}:{status:WhisperStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
+ const p=status.package,j=status.job, mb=(n:number)=>(n/1e6).toFixed(2)+" MB";
+ const states:Record<string,string>={missing:"Motor portátil ausente",present:"Arquivos encontrados (integridade não verificada nesta consulta)",different:"Pasta existente divergente ou incompleta; preservada",blocked:"Destino bloqueado"};
+ const labels:Record<string,string>={preparing:"Verificando espaço e destino…",downloading:"Baixando pacote fixado…",verifying:"Verificando SHA-256 e arquivos…",publishing:"Publicando motor portátil…",installed:"Motor instalado e verificado nesta tentativa",verified:"Todos os arquivos correspondem ao catálogo",different:"Integridade divergente; arquivos preservados",cancelling:"Interrompendo…",cancelled:"Preparação interrompida",failed:"Preparação não concluída"};
+ async function act(action:"download"|"verify"|"cancel"){
+  const message=action==="download"?`Baixar FFmpeg ${p.version}, CPU Windows x64 (${mb(p.downloadBytes)}), do build fixado do distribuidor BtbN indicado pelo projeto FFmpeg? SHA-256 do ZIP, dos 8 binários e da licença serão conferidos; serão instalados em ${p.destination}, sem substituir nada. Os binários não têm assinatura Authenticode confirmada. Esta etapa não executa os arquivos. O Whisper e o modelo de voz continuam necessários para transcrever.`:action==="verify"?"Conferir SHA-256 dos arquivos do FFmpeg preparado, sem executar ou alterar os binários?":"Interromper preparação antes da publicação?";
+  if(!window.confirm(message))return;
+  await perform(()=>api.post<Preparation>("/api/ai-setup/ffmpeg-portable",{action,confirmed:true,...(action==="cancel"?{id:j?.id}:{})}));
+ }
+ return <section className="panel" aria-label="FFmpeg portátil" style={{display:"grid",gap:7,padding:10}}>
+  <strong>Preparar FFmpeg portátil · Windows x64</strong>
+  <span className="small">Versão {p.version} · CPU · {mb(p.downloadBytes)} de download · {mb(p.installedBytes)} instalados · LGPL-3.0</span>
+  <span className="small" role="status">{states[p.state]??"Estado desconhecido"}</span>
+  <code className="small">{p.destination}</code>
+  <a href="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-27-12-42" target="_blank" rel="noreferrer">Build LGPL fixado</a>
+  <span className="small muted">Sem atualização automática ou substituição. A instalação manual em Dados/Voz tem precedência. Inclui somente FFmpeg, sete DLLs e licença LGPL-3.0. Depois de preparar, use o teste funcional de conversão abaixo. A transcrição ainda requer Whisper e o modelo.</span>
+  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+   {p.state==="missing"&&<button className="btn" disabled={busy||status.active||!online} onClick={()=>void act("download")}>Preparar motor FFmpeg</button>}
+   {p.state==="present"&&<button className="btn" disabled={busy||status.active} onClick={()=>void act("verify")}>Verificar integridade do FFmpeg</button>}
+   {status.active&&<button className="btn" disabled={pending||j?.state==="cancelling"||j?.state==="publishing"} onClick={()=>void act("cancel")}>Cancelar preparação do FFmpeg</button>}
+  </div>
+  {j&&<><span role="status">{labels[j.state]??"Estado desconhecido"}</span><progress aria-label="Progresso do FFmpeg" value={j.received} max={j.total} style={{width:"100%"}}/><span className="small">{mb(j.received)} de {mb(j.total)} · {j.action==="download"?"transferidos":"lidos"}</span>{j.error&&<span role="alert">{j.error}</span>}</>}
+ </section>;
+}
 const componentLabels:Record<string,string>={preparing:"Verificando espaço e pasta de destino…",downloading:"Baixando arquivo…",verifying:"Verificando SHA-256…",publishing:"Publicando arquivo verificado…",installed:"Arquivo instalado e verificado nesta tentativa",verified:"Arquivo correspondia à versão fixada na verificação",different:"Arquivo difere da versão fixada; preservado",cancelling:"Cancelando…",cancelled:"Preparação cancelada",failed:"Preparação não concluída"};
 function ComponentDataPanel({status,busy,pending,online,perform}:{status:ComponentStatus;busy:boolean;pending:boolean;online:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
  const j=status.job,b=status.batch;
@@ -307,7 +335,7 @@ function ComponentDataPanel({status,busy,pending,online,perform}:{status:Compone
 
 
 const engineStepLabels:Record<string,string>={pending:"Aguardando",running:"Testando…",passed:"Teste funcional aprovado", "cli-ok":"CLI respondeu · inferência não testada",failed:"Teste falhou",skipped:"Não executado",cancelled:"Interrompido"};
-const engineReasonLabels:Record<string,string>={language:"Idioma ausente ou bloqueado",missing:"Executável ou pasta ausente",blocked:"Arquivo ou pasta bloqueada", integrity:"Whisper preparado divergente do catálogo", "unexpected-result":"Resposta diferente do teste esperado", "process-error":"Falha ao iniciar, tempo excedido ou saída inválida",cancelled:"Teste interrompido"};
+const engineReasonLabels:Record<string,string>={language:"Idioma ausente ou bloqueado",missing:"Executável ou pasta ausente",blocked:"Arquivo ou pasta bloqueada", integrity:"Motor preparado divergente do catálogo", "unexpected-result":"Resposta diferente do teste esperado", "process-error":"Falha ao iniciar, tempo excedido ou saída inválida",cancelled:"Teste interrompido"};
 function EngineCheckPanel({status,busy,pending,perform}:{status:EngineCheckStatus;busy:boolean;pending:boolean;perform:(fn:()=>Promise<Preparation>)=>Promise<void>}){
  const j=status.job;
  async function start(){

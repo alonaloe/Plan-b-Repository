@@ -7,6 +7,7 @@ import {tmpdir} from "node:os";
 import {spawn} from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {inspectManagedWhisper,verifyManagedWhisper,WHISPER_FOLDER} from "./whisper-preparation.mjs";
+import {inspectManagedFFmpeg,verifyManagedFFmpeg,FFMPEG_FOLDER} from "./ffmpeg-preparation.mjs";
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const abort=signal=>{if(signal?.aborted)fail(409,"Teste interrompido");};
 const voice=["Voz"],pdf=["Documentos","Poppler","bin"],ocr=["Documentos","Tesseract"];
@@ -43,7 +44,12 @@ function locate(root,spec){
  let file=join(folder,spec.exe);state=pathState(file,"file");
  if(spec.id==="whisper"&&state==="missing"){
   const managed=inspectManagedWhisper(root);
-  if(managed.state==="present"&&portablePE(managed.exe))return {state:"available",file:managed.exe,managed:true};
+  if(managed.state==="present"&&portablePE(managed.exe))return {state:"available",file:managed.exe,managed:"whisper"};
+  if(managed.state!=="missing")return {state:"blocked",reason:"integrity"};
+ }
+ if(spec.id==="ffmpeg"&&state==="missing"){
+  const managed=inspectManagedFFmpeg(root);
+  if(managed.state==="present"&&portablePE(managed.exe))return {state:"available",file:managed.exe,managed:"ffmpeg"};
   if(managed.state!=="missing")return {state:"blocked",reason:"integrity"};
  }
  if(state!=="available")return {state};
@@ -118,12 +124,12 @@ export async function executeProbe(spec,loc,signal,run=runEngineProbe){
 }
 export function createEngineCheckClient({dataDir,platform=process.platform,run=runEngineProbe}={}){
  const root=resolve(dataDir),supported=platform==="win32";
- function inspect(){return specs.map(s=>{const {state,reason,managed}=locate(root,s);return {id:s.id,label:s.label,destination:["Dados",...s.folder,...(managed?[WHISPER_FOLDER]:[]),s.exe].join("/"),availability:state,reason:reason??null};});}
+ function inspect(){return specs.map(s=>{const {state,reason,managed}=locate(root,s);return {id:s.id,label:s.label,destination:["Dados",...s.folder,...(managed==="whisper"?[WHISPER_FOLDER]:managed==="ffmpeg"?[FFMPEG_FOLDER]:[]),s.exe].join("/"),availability:state,reason:reason??null};});}
  async function probe(id,signal){
   if(!supported)fail(405,"Testes portáteis disponíveis no Windows");
   const spec=specs.find(s=>s.id===id);if(!spec)fail(400,"Teste fora do catálogo");abort(signal);
   const loc=locate(root,spec);if(loc.state!=="available")return {state:"skipped",reason:loc.reason??loc.state};
-  try{if(loc.managed&&(!await verifyManagedWhisper(root,signal)||inspectManagedWhisper(root).exe!==loc.file))return {state:"skipped",reason:"integrity"};const state=await executeProbe(spec,loc,signal,run);return {state,reason:state==="failed"?"unexpected-result":null};}
+  try{if(loc.managed==="whisper"&&(!await verifyManagedWhisper(root,signal)||inspectManagedWhisper(root).exe!==loc.file))return {state:"skipped",reason:"integrity"};if(loc.managed==="ffmpeg"&&(!await verifyManagedFFmpeg(root,signal)||inspectManagedFFmpeg(root).exe!==loc.file))return {state:"skipped",reason:"integrity"};const state=await executeProbe(spec,loc,signal,run);return {state,reason:state==="failed"?"unexpected-result":null};}
   catch{abort(signal);return {state:"failed",reason:"process-error"};}
  }
  return {supported,inspect,probe};

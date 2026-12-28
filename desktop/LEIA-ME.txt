@@ -610,3 +610,30 @@ Se a preparação do Whisper recusar um caminho redirecionado, preserve seu
 backup e use uma pasta de instalação local física (não um atalho,
 junction, compartilhamento ou caminho temporário redirecionado). Não
 desative a proteção de caminho ou a verificação de espaço.
+
+--- Alpha 145: preparação assistida de FFmpeg (Windows x64) ---
+
+Núcleo > Configurações do Núcleo > Preparação local > Preparar FFmpeg
+portátil. Habilite rede somente para a preparação e confirme o catálogo.
+O download fixado é de 83.278.276 bytes; a instalação contém 172.280.803
+bytes (ffmpeg.exe, sete DLLs dependentes e LICENSE.txt), em
+Dados/Voz/FFmpeg-8.1.4-49. São exigidos 500 MiB de espaço livre aferido
+(margem inclusa). Não é incluído ffplay.exe, ffprobe.exe nem os exemplos.
+O pacote não executa o motor na instalação. Use "Testar motores portáteis"
+para converter áudio sintético local. O motor manual Dados/Voz/ffmpeg.exe
+tem precedência e não é substituído. O motor gerenciado é conferido antes
+dos testes e transcrições. Se a verificação divergir, nenhum arquivo é
+substituído, nem o motor gerenciado executado.
+
+A construção compartilhada LGPL-3.0 é do BtbN/FFmpeg-Builds, não uma
+compilação distribuída diretamente pelo projeto FFmpeg. Fontes e receitas:
+https://ffmpeg.org/download.html
+https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-27-12-42
+https://github.com/FFmpeg/FFmpeg/tree/aa9f7a5289
+https://github.com/FFmpeg-Builds/FFmpeg-Builds
+O arquivo é transferido diretamente da distribuição de terceiro; o
+Plan-B não redistribui os binários no ZIP de instalação nem no GitHub.
+A licença fornecida no arquivo é preservada, e os binários não têm
+assinatura Authenticode confirmada. A validação SHA-256 não é assinatura.
+O FFmpeg permite conversão local; a transcrição requer também o Whisper
+e o modelo de voz. Não há instalação de serviços, PATH ou driver.

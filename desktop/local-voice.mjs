@@ -6,6 +6,7 @@ import {tmpdir,availableParallelism,totalmem,freemem,platform,arch} from "node:o
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {inspectDependencyFolders,documentEngineSetup} from "./document-text.mjs";
+import {inspectManagedWhisper,verifyManagedWhisper,WHISPER_FOLDER} from "./whisper-preparation.mjs";
 const exec=promisify(execFile);
 export const voiceFormats={"audio/webm":"matroska","audio/ogg":"ogg","audio/mp4":"mov","audio/wav":"wav"};
 export const languages=["auto","pt","en"];
@@ -17,10 +18,14 @@ function readyFile(root,path,min=1){
 }
 export function voicePaths(dataDir){
  const folder=resolve(dataDir,"Voz");
- const exe=join(folder,"whisper-cli.exe"),ffmpeg=join(folder,"ffmpeg.exe"),model=join(folder,modelFile);
+ const legacy=join(folder,"whisper-cli.exe"),ffmpeg=join(folder,"ffmpeg.exe"),model=join(folder,modelFile);
+ let absent=false;try{lstatSync(legacy);}catch(e){absent=e.code==="ENOENT";}
+ const managed=absent?inspectManagedWhisper(dataDir):null;
+ const managedDataDir=managed?.state==="present"?resolve(dataDir):null;
+ const exe=managedDataDir?managed.exe:legacy;
  let safe=false;try{safe=existsSync(folder)&&lstatSync(folder).isDirectory()&&!lstatSync(folder).isSymbolicLink()&&relative(folder,realpathSync(folder))==="";}catch{}
  const files=[["whisper-cli.exe",exe,1],["ffmpeg.exe",ffmpeg,1],[modelFile,model,MiB]].map(([name,path,min])=>({name,found:safe&&readyFile(folder,path,min)}));
- return {folder,exe,ffmpeg,model,files,ready:safe&&files.every(f=>f.found)};
+ return {folder,exe,ffmpeg,model,files,managedDataDir,source:managedDataDir?"managed":absent?"missing":"manual",ready:safe&&files.every(f=>f.found)};
 }
 export function wavSeconds(bytes){
  if(bytes.length<44||bytes.length>6*MiB||bytes.toString("ascii",0,4)!=="RIFF"||bytes.toString("ascii",8,12)!=="WAVE")fail(400,"Conversão WAV inválida");
@@ -54,6 +59,7 @@ export async function transcribeAudio({bytes,mime,language,paths,signal,run=runD
   signal?.throwIfAborted();
   const st=await lstat(wav).catch(()=>null);if(!st||!st.isFile()||st.isSymbolicLink()||st.size>6*MiB)fail(400,"WAV ausente ou muito grande");
   const seconds=wavSeconds(await readFile(wav));if(seconds>180)fail(400,"Áudio maior que 3 minutos; divida a gravação");
+  if(paths.managedDataDir&&(!await verifyManagedWhisper(paths.managedDataDir,signal)||inspectManagedWhisper(paths.managedDataDir).exe!==paths.exe))fail(409,"Whisper preparado diverge do catálogo; confira a integridade");
   try{await run(paths.exe,["-m",paths.model,"-f",wav,"-l",language,"-ng","-t",String(Math.max(1,Math.min(4,availableParallelism()-1))),"-otxt","-of",output,"-nt","-np"],{...cfg,timeout:600000});}catch{signal?.throwIfAborted();fail(503,"Whisper local não conseguiu transcrever; confira a instalação e o modelo");}
   signal?.throwIfAborted();
   const result=output+".txt",r=await lstat(result).catch(()=>null);
@@ -64,7 +70,7 @@ export async function transcribeAudio({bytes,mime,language,paths,signal,run=runD
  }finally{await rm(work,{recursive:true,force:true}).catch(()=>{});}
 }
 export function createLocalVoice({dataDir}){
- return {status:()=>({ready:voicePaths(dataDir).ready,model:modelFile,engine:"whisper.cpp",files:["Dados/Voz/whisper-cli.exe","Dados/Voz/ffmpeg.exe","Dados/Voz/"+modelFile]}),transcribe:input=>transcribeAudio({...input,paths:voicePaths(dataDir)})};
+ return {status:()=>{const p=voicePaths(dataDir);return {ready:p.ready,model:modelFile,engine:"whisper.cpp",source:p.source,files:[p.managedDataDir?"Dados/Voz/"+WHISPER_FOLDER+"/whisper-cli.exe":"Dados/Voz/whisper-cli.exe","Dados/Voz/ffmpeg.exe","Dados/Voz/"+modelFile]};},transcribe:input=>transcribeAudio({...input,paths:voicePaths(dataDir)})};
 }
 
 // Readiness is advisory: file presence and local service discovery, not executable verification.
@@ -79,7 +85,7 @@ export async function inspectAiSetup({dataDir,ollama,documentStatus,signal,syste
   ollamaStatus=models.length?"models-found":"no-local-models";
  }catch{}
  const ramTotalMiB=Math.floor(system.totalmem()/MiB),ramFreeMiB=Math.floor(system.freemem()/MiB);
- return {platform:system.platform(),arch:system.arch(),cores:system.availableParallelism(),ramTotalMiB,ramFreeMiB,diskFreeMiB,ollama:{status:ollamaStatus,models},voice:{ready:voice.ready,files:voice.files},folders,documents:{pdfText:documents.pdf.available===true,imageOcr:documents.ocr.available===true,pdfOcr:documents.ocr.pdfAvailable===true},advisories:[...(ramFreeMiB<2048?["RAM livre inferior a 2 GiB; teste modelos pequenos e feche outros programas."]:[]),...(diskFreeMiB!==null&&diskFreeMiB<2048?["Menos de 2 GiB livres na unidade do Plan-B; confira espaço antes de baixar modelos."]:[]),...(system.platform()!=="win32"?["A execução de voz deste pacote destina-se ao Windows."]:[])]};
+ return {platform:system.platform(),arch:system.arch(),cores:system.availableParallelism(),ramTotalMiB,ramFreeMiB,diskFreeMiB,ollama:{status:ollamaStatus,models},voice:{ready:voice.ready,files:voice.files,source:voice.source},folders,documents:{pdfText:documents.pdf.available===true,imageOcr:documents.ocr.available===true,pdfOcr:documents.ocr.pdfAvailable===true},advisories:[...(ramFreeMiB<2048?["RAM livre inferior a 2 GiB; teste modelos pequenos e feche outros programas."]:[]),...(diskFreeMiB!==null&&diskFreeMiB<2048?["Menos de 2 GiB livres na unidade do Plan-B; confira espaço antes de baixar modelos."]:[]),...(system.platform()!=="win32"?["A execução de voz deste pacote destina-se ao Windows."]:[])]};
 }
 
 // Advisory preparation plan. Only filesystem presence and a local catalog response

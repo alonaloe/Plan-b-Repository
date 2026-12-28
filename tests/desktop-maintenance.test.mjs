@@ -10,7 +10,7 @@ const prepare=(root,label)=>{
  mkdirSync(join(root,"dist"),{recursive:true});mkdirSync(join(root,"desktop"),{recursive:true});
  writeFileSync(join(root,"dist","index.html"),"<html><head></head><body>"+label+"</body></html>");
  for(const f of ["chatgpt-workspace.html","chatgpt-workspace.mjs","chatgpt-workspace.css"])cpSync(new URL("../public/"+f,import.meta.url),join(root,"dist",f));
- for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs","mobile-capabilities.mjs","mobile-links.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs","engine-check.mjs","whisper-preparation.mjs","ffmpeg-preparation.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
+ for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs","mobile-capabilities.mjs","mobile-links.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs","engine-check.mjs","whisper-preparation.mjs","ffmpeg-preparation.mjs","mobile-workspace.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
  return makeManifest(root);
 };
 test("backup SQLite verificável inclui anexos, bloqueia servidor ativo e restaura com cópia de segurança",async()=>{
@@ -111,7 +111,7 @@ test("manifesto Alpha 99 inclui motor documental e rejeita alteração no módul
 });
 
 test("Alpha 137: manifesto cobre os módulos importados pelo servidor, atualização os copia e rejeita omissão/adulteração",()=>{
- const root=mkdtempSync(join(tmpdir(),"pb-model-manifest-")),old=join(root,"old"),next=join(root,"next"),paths=["desktop/model-preparation.mjs","desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs","desktop/ollama-installer.mjs","desktop/component-preparation.mjs","desktop/engine-check.mjs","desktop/whisper-preparation.mjs","desktop/ffmpeg-preparation.mjs"];
+ const root=mkdtempSync(join(tmpdir(),"pb-model-manifest-")),old=join(root,"old"),next=join(root,"next"),paths=["desktop/model-preparation.mjs","desktop/mobile-capabilities.mjs","desktop/mobile-links.mjs","desktop/ollama-installer.mjs","desktop/component-preparation.mjs","desktop/engine-check.mjs","desktop/whisper-preparation.mjs","desktop/ffmpeg-preparation.mjs","desktop/mobile-workspace.mjs"];
  try{
   prepare(old,"old");const m=prepare(next,"next");
   for(const path of paths)assert.ok(m.files[path],path);

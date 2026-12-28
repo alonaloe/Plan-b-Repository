@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /* Estado da conexão: o navegador diz se há rede; o ping confirma se a nuvem do Plan-B responde. */
 export const isDesktop = typeof document !== "undefined" && document.querySelector('meta[name="planb-desktop"][content="local"]') !== null;
+export const isAndroid = typeof document !== "undefined" && document.querySelector('meta[name="planb-android"]') !== null;
 export type NetState = { online: boolean; reason: "" | "sem-internet" | "servidor" | "login" | "local"; checkedAt: number };
 
 let state: NetState = { online: !isDesktop && navigator.onLine, reason: isDesktop ? "local" : navigator.onLine ? "" : "sem-internet", checkedAt: 0 };

@@ -8,11 +8,13 @@ platform="$sdk/platforms/android-35/android.jar"
 out="$(pwd)/android-build"
 rm -rf "$out"
 mkdir -p "$out"/{classes,dex,generated,test,artifact}
+npm run build
+node scripts/prepare-android-assets.mjs "$out/assets"
 # JVM-only policy tests first; require no emulator or device data.
 javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/Policy.java android/tests/com/planb/personal/PolicyTest.java
 java -cp "$out/test" com.planb.personal.PolicyTest
 "$tools/aapt2" compile --dir android/res -o "$out/resources.zip"
-"$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml --java "$out/generated" -o "$out/resources.apk" "$out/resources.zip"
+"$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" --java "$out/generated" -o "$out/resources.apk" "$out/resources.zip"
 mapfile -t sources < <(find android/src "$out/generated" -name '*.java' -type f)
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$out/classes" "${sources[@]}"
 jar cf "$out/classes.jar" -C "$out/classes" .

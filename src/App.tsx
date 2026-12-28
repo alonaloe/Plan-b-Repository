@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen } from "lucide-react";
-import { api, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
+import { api, androidBridge, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
 import { CARD_TYPES, PANEL_ICONS, ToastProvider, useData, useToast } from "./ui";
 import Nucleo, { Orb } from "./modules/Nucleo";
 import { registerSW } from "./pwa";
 import { setVoiceRate, voiceSupported } from "./voice";
-import { isDesktop, isOnline, ping, useNet } from "./net";
+import { isAndroid, isDesktop, isOnline, ping, useNet } from "./net";
 import { onOutbox, syncOfflineChat, syncOutbox } from "./offline";
 /* Interface compartilhada; os recursos dependem das APIs e dos dados disponíveis no host. */
 import Central from "./modules/Central";
@@ -58,7 +58,7 @@ function applyAccent(hex: string) {
 
 /** Indicador de conexão: sempre visível. */
 export function NetBadge({ compact }: { compact?: boolean }) {
-  return remoteWorkspace?<span className="net-badge">PC · privado</span>:isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
+  return isAndroid?<span className="net-badge">Android · local</span>:remoteWorkspace?<span className="net-badge">PC · privado</span>:isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
 }
 function CloudNetBadge({compact}:{compact?:boolean}){
   const net = useNet();
@@ -96,7 +96,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
       set(1, { state: "run" });
       await ping();
       const st = await api.get<Status>("/api/status");
-      set(1, { state: "ok", info: isDesktop ? remoteWorkspace ? "SQLite do PC" : "SQLite local" : isOnline() ? `${st.dbMs} ms` : "offline · usando cópia local" });
+      set(1, { state: "ok", info: isDesktop ? isAndroid ? "SQLite do telefone" : remoteWorkspace ? "SQLite do PC" : "SQLite local" : isOnline() ? `${st.dbMs} ms` : "offline · usando cópia local" });
       set(2, { state: "run" });
       const spaces = await api.get<Space[]>("/api/spaces");
       set(2, { state: "ok", info: `${spaces.length} mapas · ${st.cards} cartões` });
@@ -311,7 +311,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
     switch (nav.module) {
       case "nucleo": return null;
       case "mapas": return <Mapas />;
-      case "captura": return isDesktop ? <QuickCapture /> : <Central />;
+      case "captura": return isAndroid ? <section className="panel"><h2>Captura rápida</h2><p>Use a captura nativa protegida, que também funciona offline.</p><button className="btn btn-accent" onClick={()=>androidBridge()?.openCapture()}>Abrir captura nativa</button></section> : isDesktop ? <QuickCapture /> : <Central />;
       case "autopilot": return isDesktop ? <Autopilot /> : <Central />;
       case "mamon": return isDesktop ? <Mamon /> : <Central />;
       case "veiculos": return isDesktop ? <Veiculos /> : <Central />;
@@ -322,8 +322,8 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
       case "trabalho": return <Trabalho />;
       case "musica": return <Musica />;
       case "paineis": return <Paineis />;
-      case "apps": return <Apps />;
-      case "sistema": return <Sistema />;
+      case "apps": return isAndroid ? <section className="panel"><h2>Apps</h2><p>Os registros de seus apps podem ser migrados; a execução de HTML de terceiros aguarda isolamento específico para Android.</p></section> : <Apps />;
+      case "sistema": return isAndroid ? <section className="panel"><h2>Sistema Android</h2><p>Banco local do telefone. A barra superior disponibiliza importação e exportação de registros, captura e navegador interno. Motores do Windows, conectores e automações de navegador ainda não foram migrados.</p></section> : <Sistema />;
       default: return <Central />;
     }
   })();
@@ -355,7 +355,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
                 )}
               </div>
             ))}
-            {isDesktop && <a className="rail-item" href="/chatgpt-workspace.html"><AppWindow size={17} strokeWidth={1.7}/><span>ChatGPT · conversa vinculada</span></a>}
+            {isAndroid ? <button className="rail-item" onClick={()=>androidBridge()?.openBrowser()}><AppWindow size={17}/><span>ChatGPT · navegador interno</span></button> : isDesktop && <a className="rail-item" href="/chatgpt-workspace.html"><AppWindow size={17} strokeWidth={1.7}/><span>ChatGPT · conversa vinculada</span></a>}
           </nav>
           <div className="rail-foot">{ownerButton}<NetBadge /><span className="muted xs mono">{net.online ? MODEL_LABEL[settings.model] : "local"}</span></div>
         </aside>
@@ -442,5 +442,5 @@ function DesktopOwnerGate(){
  return <><App ownerButton={<button className="chip" onClick={()=>{setManage(true);setError("");}}>{status.enabled?"Acesso protegido":"Acesso local"}</button>}/>{manage&&<div role="dialog" aria-modal="true" aria-label="Acesso local" style={{position:"fixed",inset:0,zIndex:9999,display:"grid",placeItems:"center",background:"rgba(0,0,0,.65)",padding:12}}>{panel(false)}</div>}</>;
 }
 export function Root() {
-  return <ToastProvider>{isDesktop&&!remoteWorkspace?<DesktopOwnerGate/>:<App ownerButton={remoteWorkspace?<span className="chip">Android · banco do PC</span>:undefined}/>}</ToastProvider>;
+  return <ToastProvider>{isDesktop&&!remoteWorkspace&&!isAndroid?<DesktopOwnerGate/>:<App ownerButton={isAndroid?<span className="chip">Telefone · banco central</span>:remoteWorkspace?<span className="chip">Android · banco do PC</span>:undefined}/>}</ToastProvider>;
 }

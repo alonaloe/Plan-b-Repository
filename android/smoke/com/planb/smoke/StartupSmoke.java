@@ -12,12 +12,16 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.webkit.WebView;
+import org.json.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Runs inside the real Android app process, against the production APK signed with a disposable CI certificate. */
 public final class StartupSmoke extends Instrumentation {
-    private static final String PKG="com.planb.personal", NOTE="PB149-SMOKE-LOCAL", SECOND="PB149-SMOKE-SHARE";
+    private static final String PKG="com.planb.personal", NOTE="PB150-SMOKE-LOCAL", SECOND="PB150-SMOKE-SHARE";
     private String phase;
     @Override public void onCreate(Bundle args){super.onCreate(args);phase=args==null?"normal":args.getString("phase","normal");start();}
     private static void must(boolean ok,String text){if(!ok)throw new AssertionError(text);}
@@ -58,10 +62,42 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{EditText e=editor(root(a));must(e!=null,"editor");e.setText(text);return null;});click(a,"Guardar no aparelho");
         waitFor(()->has(a,text),"saved note");must(has(a,"Nota guardada"),"confirmed local save");
     }
+    private Activity openPanel(){
+        Intent i=new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(PKG,PKG+".LocalWorkspaceActivity")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return startActivitySync(i);
+    }
+    private static WebView findWeb(View view){
+        if(view instanceof WebView)return (WebView)view;
+        if(view instanceof ViewGroup){ViewGroup g=(ViewGroup)view;for(int i=0;i<g.getChildCount();i++){WebView w=findWeb(g.getChildAt(i));if(w!=null)return w;}}
+        return null;
+    }
+    private String js(Activity a,String script)throws Exception{
+        CountDownLatch latch=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
+        ui(()->{WebView w=findWeb(root(a));must(w!=null,"local webview");w.evaluateJavascript(script,value->{result.set(value);latch.countDown();});return null;});
+        must(latch.await(8,TimeUnit.SECONDS),"JS result");return result.get();
+    }
+    private void checkPanel(boolean reopen)throws Exception{
+        Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
+        if(!reopen){
+            // Exercise the actual app-private database and transaction/backup guard.
+            java.lang.reflect.Field f=a.getClass().getDeclaredField("store");f.setAccessible(true);Object store=f.get(a);
+            java.lang.reflect.Method preview=store.getClass().getDeclaredMethod("preview",JSONObject.class),imp=store.getClass().getDeclaredMethod("importData",JSONObject.class);
+            preview.setAccessible(true);imp.setAccessible(true);
+            JSONObject backup=new JSONObject("{\"formato\":\"plan-b-backup-v2\",\"spaces\":[{\"id\":100,\"name\":\"Mapa migrado\",\"kind\":\"pessoal\"}],\"cards\":[{\"id\":101,\"spaceId\":100,\"type\":\"nota\",\"title\":\"PC migrado\",\"body\":\"Registro fictício\"}]}");
+            must(((Integer)preview.invoke(store,backup))==2,"import preview");must(((Integer)imp.invoke(store,backup))==2,"atomic import");
+            must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards/101','')).data.title==='PC migrado'")),"imported card");
+            must("true".equals(js(a,"JSON.parse(PlanBLocal.request('POST','/api/cards',JSON.stringify({spaceId:100,type:'nota',title:'PB150 core',body:'Local SQLite'}))).status===200")),"create card offline");
+            must("true".equals(js(a,"JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'consulta',data:{title:'blocked'}}))).status===403")),"assistant permission");
+            try{imp.invoke(store,backup);throw new AssertionError("overwriting modified DB allowed");}catch(java.lang.reflect.InvocationTargetException expected){}
+            must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
+        }else must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
+        close(a);
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try{
             if("reopen".equals(phase)){
+                checkPanel(true);
                 Activity a=open();waitFor(()->ready(a),"reopen storage");
                 must(has(a,NOTE)&&has(a,SECOND),"both notes persisted after process restart");
                 String original=prefs().getString("data",null);
@@ -76,8 +112,9 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: SQLite core persists, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
+                checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
                 must(has(a,"Sem computador vinculado"),"no PC required");
                 must(has(a,"Abrir ChatGPT"),"ChatGPT entry visible");
@@ -95,7 +132,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: bundled React, actual SQLite import and local card creation, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

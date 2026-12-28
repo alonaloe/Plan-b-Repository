@@ -25,7 +25,7 @@ cp "$out/resources.apk" "$out/unaligned.apk"
 version="$(sed -n 's/.*DESKTOP_VERSION="2.1-desktop-alpha.\([0-9][0-9]*\)".*/\1/p' desktop/maintenance.mjs)"
 test -n "$version"
 grep -q "package: name='com.planb.personal' versionCode='$version' versionName='2.1-alpha.$version'" "$out/artifact/badging.txt"
-grep -q "sdkVersion:'26'" "$out/artifact/badging.txt"
+grep -Eq "^(minSdkVersion|sdkVersion):'26'$" "$out/artifact/badging.txt"
 # Transfer only the official SDK Build Tools signer, not any key. Creator signs
 # locally with a persistent private testing certificate, absent from GitHub.
 cp "$tools/lib/apksigner.jar" "$out/artifact/apksigner.jar"

@@ -5,7 +5,7 @@ import { createHash, randomUUID, randomBytes, scryptSync, createCipheriv, create
 import { acquireDataLock } from "./lock.mjs";
 import {isMainThread,parentPort,workerData} from "node:worker_threads";
 
-export const DESKTOP_VERSION="2.1-desktop-alpha.146";
+export const DESKTOP_VERSION="2.1-desktop-alpha.147";
 
 // Bound memory use even for large voice/attachment-rich databases.
 const sha=path=>{

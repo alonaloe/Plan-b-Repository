@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+[[ -n "$sdk" ]] || { echo 'Android SDK required'; exit 1; }
+tools="$sdk/build-tools/35.0.0"
+platform="$sdk/platforms/android-35/android.jar"
+out="$(pwd)/android-build"
+rm -rf "$out"
+mkdir -p "$out"/{classes,dex,generated,test,artifact}
+# JVM-only policy tests first; require no emulator or device data.
+javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/Policy.java android/tests/com/planb/personal/PolicyTest.java
+java -cp "$out/test" com.planb.personal.PolicyTest
+"$tools/aapt2" compile --dir android/res -o "$out/resources.zip"
+"$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml --java "$out/generated" -o "$out/resources.apk" "$out/resources.zip"
+mapfile -t sources < <(find android/src "$out/generated" -name '*.java' -type f)
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" "${sources[@]}"
+jar cf "$out/classes.jar" -C "$out/classes" .
+"$tools/d8" --lib "$platform" --min-api 26 --output "$out/dex" "$out/classes.jar"
+cp "$out/resources.apk" "$out/unaligned.apk"
+(cd "$out/dex"; zip -q -0 "$out/unaligned.apk" classes*.dex)
+"$tools/zipalign" -f -p 4 "$out/unaligned.apk" "$out/artifact/Plan-B-Android-unsigned.apk"
+"$tools/zipalign" -c 4 "$out/artifact/Plan-B-Android-unsigned.apk"
+"$tools/aapt2" dump badging "$out/artifact/Plan-B-Android-unsigned.apk" | tee "$out/artifact/badging.txt"
+version="$(sed -n 's/.*DESKTOP_VERSION="2.1-desktop-alpha.\([0-9][0-9]*\)".*/\1/p' desktop/maintenance.mjs)"
+test -n "$version"
+grep -q "package: name='com.planb.personal' versionCode='$version' versionName='2.1-alpha.$version'" "$out/artifact/badging.txt"
+grep -q "sdkVersion:'26'" "$out/artifact/badging.txt"
+# Transfer only the official SDK Build Tools signer, not any key. Creator signs
+# locally with a persistent private testing certificate, absent from GitHub.
+cp "$tools/lib/apksigner.jar" "$out/artifact/apksigner.jar"
+(cd "$out/artifact"; sha256sum Plan-B-Android-unsigned.apk apksigner.jar badging.txt > SHA256SUMS)
+echo 'PASS: unsigned APK built, aligned, metadata verified; local signing required.'

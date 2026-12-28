@@ -23,8 +23,9 @@ const dataModule="desktop/component-preparation.mjs";
 const engineModule="desktop/engine-check.mjs";
 const whisperModule="desktop/whisper-preparation.mjs";
 const ffmpegModule="desktop/ffmpeg-preparation.mjs";
-const packageModules=[...preparationModules,installerModule,dataModule,engineModule,whisperModule,ffmpegModule];
-const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text|mobile-capabilities|mobile-links|model-preparation|ollama-installer|component-preparation|engine-check|whisper-preparation|ffmpeg-preparation)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
+const workspaceModule="desktop/mobile-workspace.mjs";
+const packageModules=[...preparationModules,installerModule,dataModule,engineModule,whisperModule,ffmpegModule,workspaceModule];
+const allowedPath=p=>typeof p==="string"&&(/^(dist\/[A-Za-z0-9_.\/-]+|desktop\/(server|lock|diagnostic|autocontrol|autocontrol-cli|google-calendar|mamon-bridge|autopilot|host-health|quick-capture|mobile-gateway|mobile-workspace|local-voice|voice-jobs|capture-organizer|personal-recall|memory-links|maintenance|document-text|mobile-capabilities|mobile-links|model-preparation|ollama-installer|component-preparation|engine-check|whisper-preparation|ffmpeg-preparation)\.mjs)$/.test(p))&&!p.split("/").some(x=>x===".."||x==="."||!x);
 
 function inspectDb(file){
   if(!regular(file))throw Error("Banco não é um arquivo regular");
@@ -276,6 +277,7 @@ export function verifyPackage(root){
   const required=["dist/index.html","desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs"];
   const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");if(version&&Number(version[1])>=137)required.push(...preparationModules);if(version&&Number(version[1])>=139)required.push(installerModule);if(version&&Number(version[1])>=140)required.push(dataModule);if(version&&Number(version[1])>=141)required.push(engineModule);if(version&&Number(version[1])>=144)required.push(whisperModule);if(version&&Number(version[1])>=145)required.push(ffmpegModule);
   if(version&&Number(version[1])>=146)required.push("dist/chatgpt-workspace.html","dist/chatgpt-workspace.mjs","dist/chatgpt-workspace.css");
+  if(version&&Number(version[1])>=149)required.push(workspaceModule);
   if(list.length>5000||!required.every(p=>list.includes(p))||list.some(p=>!allowedPath(p)||!(/^[0-9a-f]{64}$/.test(m.files[p]))))throw Error("Manifesto inválido");
   const agents=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agents.length===1)throw Error("Pacote AutoControl incompleto");

@@ -19,7 +19,7 @@ try{
  const localPost=(path,body,cookie="")=>fetch(run.url+path,{method:"POST",headers:{origin:run.url,"content-type":"application/json",cookie},body:JSON.stringify(body)});
  const setup=await localPost("/api/owner-access/setup",{...credentials,confirmed:true});assert.equal(setup.status,200);
  const ownerCookie=setup.headers.get("set-cookie").split(";")[0];
- context=await chromium.launchPersistentContext(join(temp,"browser"),{channel:"chromium",headless:true,args:["--disable-extensions-except="+ext,"--load-extension="+ext]});
+ context=await chromium.launchPersistentContext(join(temp,"browser"),{...(process.env.PLANB_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLANB_CHROMIUM_EXECUTABLE}:{channel:"chromium"}),headless:true,args:["--disable-extensions-except="+ext,"--load-extension="+ext]});
  const worker=context.serviceWorkers()[0]??await context.waitForEvent("serviceworker",{timeout:20000});
  const extensionId=new URL(worker.url()).hostname;
  assert.match(extensionId,/^[a-p]{32}$/);
@@ -66,4 +66,51 @@ try{
  const count=await review.evaluate(async()=>{const r=await fetch("/api/capture-hub/list",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:"pendente"})});return (await r.json()).total;});
  assert.equal(count,1);
  console.log("PASS: packaged Chromium MV3 popup/worker -> local review, no automatic write, owner lock, receipt, duplicate, selected-text helper with synthetic HTTPS page.");
+ // Alpha 146: fixture-only conversation, not a real ChatGPT account or history.
+ const link="https://chatgpt.com/g/g-p-fictitious-planb/c/11111111-2222-3333-4444-555555555555";
+ await context.route("https://chatgpt.com/**",route=>route.fulfill({status:200,contentType:"text/html; charset=utf-8",body:'<html><body><h1>Conversa fictícia Plan-B</h1></body></html>'}));
+ // Simulate the toolbar handoff message from the extension's actual popup page.
+ // activeTab permission and click on branded Opera toolbar remain physical checks.
+ const sendLink=expected=>popup.evaluate(async url=>chrome.runtime.sendMessage({type:"conversation",url}),expected);
+ assert.deepEqual(await sendLink("https://chatgpt.com/share/invalid"),{ok:false});
+ const [workspace,response]=await Promise.all([context.waitForEvent("page",{timeout:20000}),sendLink(link)]);
+ assert.equal(response.ok,true);
+ await workspace.waitForURL(run.url+"/chatgpt-workspace.html",{timeout:20000});
+ await workspace.waitForFunction(expected=>document.querySelector("#conversation-url")?.value===expected,link,{timeout:20000});
+ const getState=()=>workspace.evaluate(async()=>await (await fetch("/api/chatgpt-continuity",{cache:"no-store"})).json());
+ assert.deepEqual(await getState(),{url:null,revision:null},"Extension must not write the link automatically");
+ await workspace.locator("#save").click();
+ await workspace.locator("#status").filter({hasText:"Vínculo salvo"}).waitFor({timeout:15000});
+ assert.equal((await getState()).url,link);
+ // Native/private navigation route verifies the current revision and sends no referrer.
+ const [thread]=await Promise.all([context.waitForEvent("page",{timeout:20000}),workspace.locator("#open").click()]);
+ await thread.waitForURL(link,{timeout:20000});
+ assert.equal(await thread.locator("h1").textContent(),"Conversa fictícia Plan-B");
+ assert.equal(await thread.evaluate(()=>document.referrer),"");
+ await thread.close();
+ await workspace.reload();await workspace.locator("#open").waitFor({state:"visible"});
+ assert.equal((await getState()).url,link);
+ assert.equal(await workspace.locator("#linked-state").textContent(),link);
+ // Lock must block even a previously obtained navigation URL.
+ const previous=await workspace.locator("#open").getAttribute("href");
+ assert.equal(await workspace.evaluate(async()=>{const r=await fetch("/api/owner-access/lock",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({confirmed:true})});return r.status;}),200);
+ assert.equal(await workspace.evaluate(async p=>(await fetch(p,{redirect:"manual"})).status,previous),401);
+ await workspace.locator("#refresh").click();
+ await workspace.locator("#status").filter({hasText:"Acesso bloqueado"}).waitFor({timeout:15000});
+ assert.equal(await workspace.locator("#open").isVisible(),false);
+ // Pin again while locked: draft is retained until this browser unlocks and explicitly confirms.
+ const [locked,lockedResponse]=await Promise.all([context.waitForEvent("page",{timeout:20000}),sendLink(link)]);
+ assert.equal(lockedResponse.ok,true);
+ await locked.waitForURL(run.url+"/chatgpt-workspace.html");
+ await locked.waitForFunction(expected=>document.querySelector("#conversation-url")?.value===expected,link);
+ assert.equal(await locked.locator("#save").isDisabled(),true);
+ assert.equal(await locked.evaluate(async credentials=>(await fetch("/api/owner-access/unlock",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(credentials)})).status,credentials),200);
+ await locked.locator("#refresh").click();await locked.locator("#open").waitFor({state:"visible"});
+ assert.equal(await locked.locator("#conversation-url").inputValue(),link);
+ locked.once("dialog",dialog=>dialog.accept());
+ await locked.locator("#remove").click();
+ await locked.locator("#status").filter({hasText:"Vínculo removido"}).waitFor({timeout:15000});
+ assert.equal(await locked.locator("#open").isVisible(),false);
+ console.log("PASS: Alpha 146 — link privado fictício do projeto, extensão MV3 -> revisão explícita, persistência, navegador abre destino exato sem referer, bloqueio, desbloqueio e remoção local. Sem login ChatGPT ou Opera real.");
+
 }finally{await context?.close();await run?.close();await rm(temp,{recursive:true,force:true,maxRetries:3}).catch(()=>{});}

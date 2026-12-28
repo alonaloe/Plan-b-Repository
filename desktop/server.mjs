@@ -34,6 +34,33 @@ import { spawn } from "node:child_process";
 const now = () => new Date().toISOString();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const plain = v => v && typeof v === "object" && !Array.isArray(v);
+// Private ChatGPT thread links only. Keep the project/GPT route, remove transient
+// query/fragment, never accept share links, arbitrary redirects or credentials.
+export function canonicalConversationUrl(raw){
+  if(typeof raw!=="string"||raw.length>2048||/[\x00-\x20\x7f]/.test(raw.trim()))return null;
+  const m=/^https:\/\/chatgpt\.com\/((?:g\/g-(?:p-)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}\/)?c\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/?(?:[?#].*)?$/.exec(raw.trim());
+  return m?"https://chatgpt.com/"+m[1]:null;
+}
+const continuityKey="chatgptContinuityV1";
+function continuityState(s){
+  const saved=s.meta(continuityKey);
+  if(saved===undefined)return {url:null,revision:null};
+  if(!plain(saved)||Object.keys(saved).sort().join(",")!=="revision,url"||typeof saved.revision!=="string"||!(/^[0-9a-f-]{36}$/.test(saved.revision))||
+    (saved.url!==null&&(!saved.url||canonicalConversationUrl(saved.url)!==saved.url)))fail(409,"Vínculo local inválido; revise o banco de dados");
+  return saved;
+}
+function updateContinuity(s,b){
+  if(!plain(b)||Object.keys(b).sort().join(",")!=="confirmed,revision,url"||b.confirmed!==true)fail(400,"Confirme a alteração do vínculo");
+  const url=b.url===null?null:canonicalConversationUrl(b.url);
+  if(url===null&&b.url!==null)fail(400,"Use o endereço privado da conversa em chatgpt.com, não um link de compartilhamento");
+  return s.transaction(()=>{
+    const current=continuityState(s);
+    if(b.revision!==current.revision)fail(409,"O vínculo mudou; atualize antes de confirmar");
+    if(url===current.url)return current;
+    const next={url,revision:randomUUID()};s.setMeta(continuityKey,next);return next;
+  });
+}
+
 const schema = {
   spaces: { name:"", kind:"projeto", color:"#e0a458", description:"" },
   cards: { spaceId:0,type:"nota",title:"",body:"",data:{},status:"aberta",dueAt:null,x:80,y:80,pinned:false },
@@ -1361,7 +1388,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         if(!target.startsWith(root+sep)||!existsSync(target)||!statSync(target).isFile())fail(404,"Arquivo não encontrado");
         let bytes=readFileSync(target);
         if(target===join(root,"index.html")){res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; font-src 'self' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; frame-src 'self' blob: data:; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'");bytes=Buffer.from(bytes.toString().replace("</head>",'<meta name="planb-desktop" content="local"></head>'));}
-        if(target===join(root,"extension-capture.html")){res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");bytes=Buffer.from(bytes.toString().replace("</head>",'<meta name="planb-desktop" content="local"></head>'));}
+        if([join(root,"extension-capture.html"),join(root,"chatgpt-workspace.html")].includes(target)){res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");bytes=Buffer.from(bytes.toString().replace("</head>",'<meta name="planb-desktop" content="local"></head>'));}
         res.writeHead(200,{"content-type":mime[extname(target)]??"application/octet-stream","cache-control":"no-store"});res.end(method==="HEAD"?undefined:bytes);return;
       }
       const parts=path.split("/").filter(Boolean), kind=parts[1], id=parts[2]?Number(parts[2]):null, tail=parts[3], q=url.searchParams;
@@ -1384,6 +1411,22 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
       if(ownerAccess.enabled()&&!ownerAccess.hasSession(req)){
         if(path==="/api/ping"&&method==="GET"&&!q.size)return json(res,{ok:true,mode:"local",version:VERSION});
         fail(401,"Acesso local bloqueado");
+      }
+      if(kind==="chatgpt-continuity"){
+        // Explicit link activation: re-check the owner session and the precise revision
+        // at navigation time. No arbitrary redirect, no outbound request by the server.
+        if(parts.length===3&&parts[2]==="open"&&method==="GET"&&q.size===1&&q.has("revision")){
+          const current=continuityState(s);
+          if(!current.url||q.get("revision")!==current.revision)fail(409,"O vínculo mudou. Volte à central e atualize");
+          res.writeHead(303,{"location":current.url,"cache-control":"no-store","referrer-policy":"no-referrer"});
+          return res.end();
+        }
+        if(parts.length!==2||q.size||!["GET","POST"].includes(method))fail(405,"Rota de vínculo inválida");
+        // This route is local-owner only, not available to the mobile gateway.
+        if(method==="GET")return json(res,continuityState(s));
+        const b=await jsonBody(req);
+        if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
+        return json(res,updateContinuity(s,b));
       }
       if(kind==="ai-setup"){
         if(q.size)fail(405,"Rota de preparação inválida");

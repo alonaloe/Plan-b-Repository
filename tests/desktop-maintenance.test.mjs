@@ -9,6 +9,7 @@ import {createBackup,restoreBackup,makeManifest,verifyPackage,activeVersion,inst
 const prepare=(root,label)=>{
  mkdirSync(join(root,"dist"),{recursive:true});mkdirSync(join(root,"desktop"),{recursive:true});
  writeFileSync(join(root,"dist","index.html"),"<html><head></head><body>"+label+"</body></html>");
+ for(const f of ["chatgpt-workspace.html","chatgpt-workspace.mjs","chatgpt-workspace.css"])cpSync(new URL("../public/"+f,import.meta.url),join(root,"dist",f));
  for(const f of ["server.mjs","lock.mjs","diagnostic.mjs","maintenance.mjs","document-text.mjs","mobile-capabilities.mjs","mobile-links.mjs","model-preparation.mjs","ollama-installer.mjs","component-preparation.mjs","engine-check.mjs","whisper-preparation.mjs","ffmpeg-preparation.mjs"])cpSync(new URL("../desktop/"+f,import.meta.url),join(root,"desktop",f));
  return makeManifest(root);
 };
@@ -123,6 +124,12 @@ test("Alpha 137: manifesto cobre os módulos importados pelo servidor, atualiza�
    writeFileSync(join(next,"package-manifest.json"),JSON.stringify(reduced));assert.throws(()=>verifyPackage(next),/Manifesto inválido/);
    writeFileSync(join(next,"package-manifest.json"),JSON.stringify(m));
    const original=readFileSync(join(next,path));writeFileSync(join(next,path),"alterado");assert.throws(()=>verifyPackage(next),/Arquivo alterado/);writeFileSync(join(next,path),original);
+  }
+  for(const f of ["dist/chatgpt-workspace.html","dist/chatgpt-workspace.mjs","dist/chatgpt-workspace.css"]){
+   assert.ok(m.files[f],f);
+   const reduced={...m,files:{...m.files}};delete reduced.files[f];reduced.id=createHash("sha256").update(JSON.stringify(reduced.files)).digest("hex");
+   writeFileSync(join(next,"package-manifest.json"),JSON.stringify(reduced));assert.throws(()=>verifyPackage(next),/Manifesto inválido/);
+   writeFileSync(join(next,"package-manifest.json"),JSON.stringify(m));
   }
   const alpha144={...m,version:"2.1-desktop-alpha.144",files:{...m.files}};delete alpha144.files["desktop/ffmpeg-preparation.mjs"];alpha144.id=createHash("sha256").update(JSON.stringify(alpha144.files)).digest("hex");
   writeFileSync(join(next,"package-manifest.json"),JSON.stringify(alpha144));assert.equal(verifyPackage(next).id,alpha144.id);

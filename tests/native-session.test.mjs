@@ -10,6 +10,7 @@ async function fixture(){
  const root=await mkdtemp(join(tmpdir(),"pb-native-fixture-"));
  await cp(new URL("../desktop",import.meta.url),join(root,"desktop"),{recursive:true});
  await mkdir(join(root,"dist"));await writeFile(join(root,"dist/index.html"),'<!doctype html><html><head></head><body>fictitious</body></html>');
+ for(const f of ["chatgpt-workspace.html","chatgpt-workspace.mjs","chatgpt-workspace.css"])await cp(new URL("../public/"+f,import.meta.url),join(root,"dist",f));
  makeManifest(root);return root;
 }
 function launch(root){

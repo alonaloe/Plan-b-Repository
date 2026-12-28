@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="planb-chatgpt-workspace" content="v1"><title>Plan-B · Conversa ChatGPT</title><link rel="stylesheet" href="/extension-capture.css"><link rel="stylesheet" href="/chatgpt-workspace.css"></head>
+<body><main>
+<header><a href="/">‹ Plan-B</a><h1>Conversa ChatGPT</h1></header>
+<p>Retome uma conversa existente na mesma conta do ChatGPT. No aplicativo Windows, use o menu <strong>ChatGPT no Opera</strong> para abrir esta central no Opera instalado.</p>
+<section class="connection" aria-labelledby="linked-title">
+  <h2 id="linked-title">Conversa vinculada</h2>
+  <p id="linked-state">Consultando vínculo local…</p>
+  <a id="open" class="primary" target="_blank" rel="noopener noreferrer" hidden>Retomar conversa no ChatGPT ↗</a>
+  <p class="small">A conversa abre em outra aba do navegador atual. Entre na mesma conta e confirme que o histórico é o correto.</p>
+</section>
+<section class="connection" aria-labelledby="edit-title">
+  <h2 id="edit-title">Vincular ou trocar conversa</h2>
+  <label for="conversation-url">Endereço privado da conversa</label>
+  <input id="conversation-url" type="url" autocomplete="off" spellcheck="false" maxlength="2048" placeholder="https://chatgpt.com/c/…" disabled>
+  <p class="small">Copie o endereço da conversa aberta, não o link de Compartilhar. A extensão Plan-B também pode preencher este campo a partir da aba ativa. Parâmetros e fragmentos não serão guardados.</p>
+  <div class="actions"><button id="save" type="button" disabled>Confirmar vínculo</button><button id="remove" type="button" class="secondary" disabled>Desvincular</button><button id="refresh" type="button" class="secondary">Atualizar</button></div>
+  <p id="status" role="status" aria-live="polite">Nenhum conteúdo da conversa é copiado.</p>
+</section>
+<p class="small">Se a central estiver bloqueada, <a href="/" target="_blank" rel="noopener noreferrer">desbloqueie o Plan-B neste navegador</a> e atualize. O vínculo é guardado no banco local, não no GitHub. Não substitui o login do ChatGPT nem funciona sem internet. No Opera, mantenha as duas abas ou use a tela dividida do próprio navegador, se disponível.</p>
+</main><script type="module" src="/chatgpt-workspace.mjs"></script></body></html>

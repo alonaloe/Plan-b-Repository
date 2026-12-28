@@ -37,3 +37,21 @@ export function fillReview(text){
  field.value=text;field.dispatchEvent(new Event("input",{bubbles:true}));
  return field.value===text;
 }
+
+// Explicit handoff of the private address only, never page messages or credentials.
+export const CONVERSATION_URL="http://127.0.0.1:4187/chatgpt-workspace.html";
+export function conversationLink(raw){
+ if(typeof raw!=="string"||raw.length>2048||/[\x00-\x20\x7f]/.test(raw.trim()))return null;
+ const m=/^https:\/\/chatgpt\.com\/((?:g\/g-(?:p-)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}\/)?c\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/?(?:[?#].*)?$/.exec(raw.trim());
+ return m?"https://chatgpt.com/"+m[1]:null;
+}
+export function fillConversation(url){
+ if(window.top!==window||location.href!=="http://127.0.0.1:4187/chatgpt-workspace.html"||
+    document.querySelector('meta[name=planb-chatgpt-workspace]')?.content!=="v1"||
+    document.querySelector('meta[name=planb-desktop]')?.content!=="local")return false;
+ const field=document.querySelector("#conversation-url");
+ if(!(field instanceof HTMLInputElement)||field.value||typeof url!=="string"||
+    !/^https:\/\/chatgpt\.com\/(?:g\/g-(?:p-)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}\/)?c\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(url))return false;
+ field.value=url;field.dispatchEvent(new Event("input",{bubbles:true}));
+ return field.value===url;
+}

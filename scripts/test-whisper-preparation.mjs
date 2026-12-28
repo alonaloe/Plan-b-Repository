@@ -11,6 +11,7 @@ const pkg=resolve(process.env.PLANB_MOBILE_PACKAGE??"desktop-release/Plan-B");
 const temp=await mkdtemp(join(tmpdir(),"pb-whisper-real-")),dataDir=join(temp,"data");
 const {startDesktop}=await import(pathToFileURL(join(pkg,"desktop/server.mjs")).href);
 const {createWhisperClient,WHISPER_ARCHIVE,WHISPER_FOLDER,WHISPER_FILES,verifyManagedWhisper}=await import(pathToFileURL(join(pkg,"desktop/whisper-preparation.mjs")).href);
+const {createStorageProbe}=await import(pathToFileURL(join(pkg,"desktop/model-preparation.mjs")).href);
 const {voicePaths,transcribeAudio}=await import(pathToFileURL(join(pkg,"desktop/local-voice.mjs")).href);
 const {createEngineCheckClient,probeAudio}=await import(pathToFileURL(join(pkg,"desktop/engine-check.mjs")).href);
 const fixture=process.env.PLANB_WHISPER_ARCHIVE;
@@ -27,6 +28,7 @@ try{
  const req=async(path,body,status=200)=>{const r=await fetch(run.url+path,{method:body===undefined?"GET":"POST",headers:{origin:run.url,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json();};
  const status=async()=> (await req(p)).whisper;
  assert.equal((await status()).package.state,"missing");
+ if(!fixture)console.log("Medição inicial de armazenamento Windows:",JSON.stringify(await createStorageProbe()(join(dataDir,"Voz"))));
  if(!process.argv.includes("--api-only")){
   const prefix=process.env.PLANB_PLAYWRIGHT;
   const {chromium}=prefix?await import(pathToFileURL(join(prefix,"node_modules/playwright/index.mjs")).href):createRequire(import.meta.url)("playwright");
@@ -41,6 +43,9 @@ try{
   page.once("dialog",d=>d.dismiss());await start.click();assert.equal((await status()).job,null);
   let consent;page.once("dialog",d=>{consent=d.message();return d.accept();});await start.click();
   assert.ok(consent.includes("b5907")&&consent.includes("SHA-256")&&consent.includes("não executa"));
+  const job=await wait(async()=>{const s=await status();if(!s.active&&s.job)return s.job;return null;});
+  console.log("Resultado da preparação Whisper:",JSON.stringify(job));
+  assert.equal(job.state,"installed",JSON.stringify(job));
   await panel.getByText("Motor instalado e verificado nesta tentativa",{exact:true}).waitFor();
   page.once("dialog",d=>d.accept());await section.getByRole("button",{name:"Voltar ao modo offline"}).click();
   await section.getByText("Modo Desktop: Offline",{exact:true}).waitFor();
@@ -49,7 +54,7 @@ try{
  }else{
   await req(p,{action:"download",confirmed:true},409);
   await req("/api/desktop-mode",{mode:"online",confirmed:true});await req(p,{action:"download",confirmed:true},202);
-  const j=await wait(async()=>{const s=await status();return !s.active&&s.job;});assert.equal(j.state,"installed",j.error);
+  const j=await wait(async()=>{const s=await status();return !s.active&&s.job;});assert.equal(j.state,"installed",JSON.stringify(j));
   await req("/api/desktop-mode",{mode:"offline",confirmed:true});await req(p,{action:"verify",confirmed:true},202);
   assert.equal((await wait(async()=>{const s=await status();return !s.active&&s.job;})).state,"verified");
  }

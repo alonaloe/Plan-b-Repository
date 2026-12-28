@@ -167,12 +167,12 @@ export function createWhisperClient({dataDir,platform=process.platform,arch=proc
  return {supported,status,acquire,verify};
 }
 const safeErrors=new Set(["Fonte oficial indisponível","Tamanho ou codificação divergente","Transferência excedeu tamanho fixado","Integridade do componente divergente","Destino de transferência não autorizado","Redirecionamento não autorizado","Redirecionamento inválido","Arquivo oficial divergente","Binário oficial divergente","Aviso de licença divergente","Arquivo preparado divergente","Publicação não verificada","Arquivo bloqueado ou divergente","Arquivo alterado","Arquivo truncado"]);
-const errText=e=>e?.message==="Pasta de dados redirecionada"&&e?.status===507?"Pasta de dados redirecionada; use uma instalação em pasta local física.":e?.status===507?"Espaço insuficiente ou desconhecido.":safeErrors.has(e?.message)?e.message+".":e?.status===409?"Destino existente, bloqueado ou alterado.":"Não foi possível validar ou preparar o Whisper.";
-export function createWhisperPreparation({client,onFinished=()=>{}}){
+const errText=(e,label)=>e?.message==="Pasta de dados redirecionada"&&e?.status===507?"Pasta de dados redirecionada; use uma instalação em pasta local física.":e?.status===507?"Espaço insuficiente ou desconhecido.":safeErrors.has(e?.message)?e.message+".":e?.status===409?"Destino existente, bloqueado ou alterado.":"Não foi possível validar ou preparar "+label+".";
+export function createWhisperPreparation({client,onFinished=()=>{},label="o Whisper"}={}){
  let job=null,task=null,controller=null,closed=false;
  const status=()=>({supported:client.supported,active:!!task,package:client.status(),job:job?{...job}:null});
  function start(action){
-  if(closed||!client.supported)fail(405,"Preparação do Whisper indisponível");
+  if(closed||!client.supported)fail(405,"Preparação indisponível para "+label);
   if(task)fail(409,"Preparação em andamento");
   const p=client.status();if(action==="download"?p.state!=="missing":action!=="verify"||p.state!=="present")fail(409,"Estado não permite a operação");
   controller=new AbortController();const signal=controller.signal;
@@ -183,7 +183,7 @@ export function createWhisperPreparation({client,onFinished=()=>{}}){
    abort(signal);const result=action==="download"?await client.acquire(signal,progress,phase):await client.verify(signal,progress);
    if(result!=="installed")abort(signal);
    job.state=result;if(result==="installed"||result==="verified")job.received=job.total;
-  }).catch(e=>{job.state=signal.aborted?"cancelled":"failed";job.error=signal.aborted?null:errText(e);job.errorCode=signal.aborted?null:Number.isSafeInteger(e?.status)?String(e.status):["EPERM","EXDEV","EEXIST","ENOENT","EACCES","EINVAL","ENOSPC","ENOTSUP"].includes(e?.code)?e.code:"unknown";}).finally(()=>{task=null;controller=null;onFinished();});
+  }).catch(e=>{job.state=signal.aborted?"cancelled":"failed";job.error=signal.aborted?null:errText(e,label);job.errorCode=signal.aborted?null:Number.isSafeInteger(e?.status)?String(e.status):["EPERM","EXDEV","EEXIST","ENOENT","EACCES","EINVAL","ENOSPC","ENOTSUP"].includes(e?.code)?e.code:"unknown";}).finally(()=>{task=null;controller=null;onFinished();});
   return status();
  }
  function cancel(id){if(!task||job.id!==id||job.state==="publishing")fail(409,"Operação não pode ser interrompida agora");controller.abort();job.state="cancelling";return status();}

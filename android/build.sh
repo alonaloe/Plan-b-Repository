@@ -14,7 +14,7 @@ java -cp "$out/test" com.planb.personal.PolicyTest
 "$tools/aapt2" compile --dir android/res -o "$out/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml --java "$out/generated" -o "$out/resources.apk" "$out/resources.zip"
 mapfile -t sources < <(find android/src "$out/generated" -name '*.java' -type f)
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" "${sources[@]}"
+javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$out/classes" "${sources[@]}"
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$tools/d8" --lib "$platform" --min-api 26 --output "$out/dex" "$out/classes.jar"
 cp "$out/resources.apk" "$out/unaligned.apk"

@@ -5,7 +5,7 @@ import { createHash, randomUUID, randomBytes, scryptSync, createCipheriv, create
 import { acquireDataLock } from "./lock.mjs";
 import {isMainThread,parentPort,workerData} from "node:worker_threads";
 
-export const DESKTOP_VERSION="2.1-desktop-alpha.145";
+export const DESKTOP_VERSION="2.1-desktop-alpha.146";
 
 // Bound memory use even for large voice/attachment-rich databases.
 const sha=path=>{
@@ -275,6 +275,7 @@ export function verifyPackage(root){
   const list=Object.keys(m.files).sort();
   const required=["dist/index.html","desktop/server.mjs","desktop/lock.mjs","desktop/diagnostic.mjs"];
   const version=m.version.match(/^2\.1-desktop-alpha\.(\d+)$/);if(version&&Number(version[1])>=57)required.push("desktop/maintenance.mjs");if(version&&Number(version[1])>=99)required.push("desktop/document-text.mjs");if(version&&Number(version[1])>=137)required.push(...preparationModules);if(version&&Number(version[1])>=139)required.push(installerModule);if(version&&Number(version[1])>=140)required.push(dataModule);if(version&&Number(version[1])>=141)required.push(engineModule);if(version&&Number(version[1])>=144)required.push(whisperModule);if(version&&Number(version[1])>=145)required.push(ffmpegModule);
+  if(version&&Number(version[1])>=146)required.push("dist/chatgpt-workspace.html","dist/chatgpt-workspace.mjs","dist/chatgpt-workspace.css");
   if(list.length>5000||!required.every(p=>list.includes(p))||list.some(p=>!allowedPath(p)||!(/^[0-9a-f]{64}$/.test(m.files[p]))))throw Error("Manifesto inválido");
   const agents=["desktop/autocontrol.mjs","desktop/autocontrol-cli.mjs"].filter(p=>existsSync(join(root,p)));
   if(agents.length===1)throw Error("Pacote AutoControl incompleto");

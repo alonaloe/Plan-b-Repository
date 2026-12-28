@@ -19,7 +19,7 @@ if (await stat(join(root,"mobile")).then(s=>s.isDirectory()).catch(()=>false)) {
   await copyFile(new URL("../desktop/mobile-capabilities.mjs", import.meta.url),join(root,"mobile","mobile-capabilities.js"));
 }
 
-const files = (await walk(root)).filter(p => p !== "sw.js" && !p.endsWith(".map") && p !== "_redirects" && p !== "_headers").sort();
+const files = (await walk(root)).filter(p => !p.startsWith("chatgpt-workspace.") && p !== "sw.js" && !p.endsWith(".map") && p !== "_redirects" && p !== "_headers").sort();
 if (!files.includes("index.html") || !files.some(p => p.startsWith("assets/"))) throw new Error("Build sem HTML ou assets");
 const template = await readFile(join(root, "sw.js"), "utf8");
 if (!template.includes("__PLANB_BUILD_ID__") || !template.includes("/* __PLANB_FILES__ */ []")) throw new Error("Template SW ausente");

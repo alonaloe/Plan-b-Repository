@@ -641,3 +641,31 @@ A licença fornecida no arquivo é preservada, e os binários não têm
 assinatura Authenticode confirmada. A validação SHA-256 não é assinatura.
 O FFmpeg permite conversão local; a transcrição requer também o Whisper
 e o modelo de voz. Não há instalação de serviços, PATH ou driver.
+
+ALPHA 146 — CONVERSA CHATGPT NO OPERA
+1. Abra Plan-B.exe > ChatGPT no Opera > Abrir central no Opera. O programa procura
+   o Opera instalado no Windows (registro App Paths e pastas habituais); usa o
+   próprio perfil do navegador, sem flags, cookies copiados nem depuração remota.
+   Caso não encontre, abra manualmente http://127.0.0.1:4187/chatgpt-workspace.html
+   no Opera com o Plan-B aberto. O Opera não é empacotado ou instalado à força.
+2. Abra a conversa privada correta na mesma conta ChatGPT e copie o endereço da
+   barra (chatgpt.com/c/... ou chatgpt.com/g/.../c/...). Não use /share/ nem o
+   botão Compartilhar. Cole na central e clique Confirmar vínculo. Apenas o
+   caminho da conversa é persistido no SQLite; parâmetros e fragmentos são
+   removidos. Nenhum texto, cookie, senha ou token do ChatGPT é lido.
+3. Retomar conversa no ChatGPT abre o endereço salvo em uma aba normal do Opera.
+   No aplicativo Windows, o menu Retomar conversa vinculada abre o link direto
+   quando a sessão local está acessível; sem vínculo/sessão abre a central.
+   O login do Plan-B e o do ChatGPT são independentes. A proteção local, quando
+   habilitada, tem uma sessão ativa: desbloquear no Opera pode bloquear a sessão
+   anterior no WebView2, e vice-versa. Não faça login repetidamente sem necessidade.
+4. Use a extensão opcional (opera:extensions, recarregar dist/opera-extension,
+   versão 0.2.0): abra a conversa e clique Vincular esta conversa do ChatGPT.
+   Apenas o endereço da aba ativa preenche a central local; confirme ali.
+   Desvincular remove o atalho, nunca a conversa remota. Backup integral inclui
+   o vínculo; exportação portátil parcial não. Não publique Dados ou backups.
+5. O Opera é uma janela/abas reais, não um engine embutido na moldura nativa.
+   A central e o ChatGPT podem ser usados lado a lado com a tela dividida do
+   Opera (se disponível). A navegação requer internet e não altera modo IA local.
+   A Alpha não confirma autenticação/histórico na conta real nem automatiza
+   envio, leitura ou resposta do ChatGPT. Navegação WebView2 continua separada.

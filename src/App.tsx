@@ -353,6 +353,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
                 )}
               </div>
             ))}
+            {isDesktop && <a className="rail-item" href="/chatgpt-workspace.html"><AppWindow size={17} strokeWidth={1.7}/><span>ChatGPT · conversa vinculada</span></a>}
           </nav>
           <div className="rail-foot">{ownerButton}<NetBadge /><span className="muted xs mono">{net.online ? MODEL_LABEL[settings.model] : "local"}</span></div>
         </aside>

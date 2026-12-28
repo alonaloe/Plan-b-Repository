@@ -11,7 +11,7 @@ static class Program
     {
         if (args.SequenceEqual(new[]{"--policy-test"}))
         {
-            Environment.ExitCode = LocalPolicy.Check() && BrowserPolicy.Check() ? 0 : 1;
+            Environment.ExitCode = LocalPolicy.Check() && BrowserPolicy.Check() && OperaContinuity.Check() ? 0 : 1;
             return;
         }
         bool smoke = args.SequenceEqual(new[]{"--smoke-test"});
@@ -64,7 +64,7 @@ sealed class PlanBWindow : Form
     Uri? localOrigin;
     Process? server;
     string? smokeProfile;
-    bool closing, allowClose;
+    bool closing, allowClose, operaBusy;
     public int Result { get; private set; }
     public PlanBWindow(bool smoke)
     {
@@ -82,6 +82,10 @@ sealed class PlanBWindow : Form
         navigation.Click += async (_, _) => await ShowBrowser();
         menu.Items.Add(plan);
         menu.Items.Add(navigation);
+        var opera = new ToolStripMenuItem("ChatGPT no Opera");
+        opera.DropDownItems.Add("Abrir central no Opera",null,async (_,_)=>await OpenOpera(false));
+        opera.DropDownItems.Add("Retomar conversa vinculada",null,async (_,_)=>await OpenOpera(true));
+        menu.Items.Add(opera);
         Controls.Add(menu);
         MainMenuStrip = menu;
         Shown += async (_, _) => await StartAsync();
@@ -164,6 +168,13 @@ sealed class PlanBWindow : Form
                     }
                     if (!success) Result = 3;
                     else {
+                        if(await OperaContinuity.ReadLink(core,origin)!=null)throw new InvalidOperationException("Vínculo inicial inesperado.");
+                        const string testLink="https://chatgpt.com/g/g-p-planb-test/c/11111111-2222-3333-4444-555555555555";
+                        const string pinScript="(async()=>{const r=await fetch('/api/chatgpt-continuity',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({url:'"+testLink+"',revision:null,confirmed:true})});return r.status;})()";
+                        string pinRaw=await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",JsonSerializer.Serialize(new{expression=pinScript,awaitPromise=true,returnByValue=true})).WaitAsync(TimeSpan.FromSeconds(12));
+                        using(var pinDoc=JsonDocument.Parse(pinRaw)){
+                            if(pinDoc.RootElement.GetProperty("result").GetProperty("value").GetInt32()!=200||await OperaContinuity.ReadLink(core,origin)!=testLink)throw new InvalidOperationException("Vínculo fictício não recuperado na janela nativa.");
+                        }
                         string webSmokeProfile = Path.Combine(Path.GetTempPath(), "planb-web-smoke-" + Guid.NewGuid().ToString("N"));
                         var pane = new BrowserPane(webSmokeProfile, true, () => {}, text=>HubCapture.Save(core,origin,text));
                         Controls.Add(pane); pane.BringToFront();
@@ -178,6 +189,19 @@ sealed class PlanBWindow : Form
         }
         catch (Exception ex) { if (smoke) SmokeLog(ex.ToString()); if (!closing) Fail(ex is WebView2RuntimeNotFoundException ? "Microsoft WebView2 Runtime não encontrado. Instale-o pela página oficial da Microsoft." : ex.Message); }
     }
+    async Task OpenOpera(bool resume)
+    {
+        if(smoke||closing||Result!=0||localOrigin==null||view.CoreWebView2==null||operaBusy)return;
+        operaBusy=true;
+        try {
+            string url=OperaContinuity.Workspace;
+            if(resume)url=await OperaContinuity.ReadLink(view.CoreWebView2,localOrigin)??url;
+            if(!closing)OperaContinuity.Launch(url);
+        }catch(InvalidOperationException ex){if(!closing)MessageBox.Show(this,ex.Message,"ChatGPT no Opera");}
+        catch{if(!closing)MessageBox.Show(this,"Não foi possível abrir o Opera. Abra o navegador e a central local manualmente.","ChatGPT no Opera");}
+        finally{operaBusy=false;}
+    }
+
     async Task ShowBrowser(string? url = null)
     {
         if (closing || Result != 0 || view.CoreWebView2 == null) return;

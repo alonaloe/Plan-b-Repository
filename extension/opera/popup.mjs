@@ -1,8 +1,23 @@
-import {cleanedUrl,selectionFromPage,draftFromSelection,reviewedText} from "./shared.mjs";
-const draft=document.querySelector("#draft"),status=document.querySelector("#status"),read=document.querySelector("#read"),send=document.querySelector("#send");
+import {cleanedUrl,selectionFromPage,draftFromSelection,reviewedText,conversationLink} from "./shared.mjs";
+const draft=document.querySelector("#draft"),status=document.querySelector("#status"),read=document.querySelector("#read"),send=document.querySelector("#send"),pin=document.querySelector("#pin");
 let busy=false;
-function update(){send.disabled=busy||!reviewedText(draft.value);read.disabled=busy;draft.readOnly=busy;}
+function update(){send.disabled=busy||!reviewedText(draft.value);read.disabled=busy;pin.disabled=busy;draft.readOnly=busy;}
 draft.addEventListener("input",update);
+pin.addEventListener("click",async()=>{
+ if(busy)return;
+ busy=true;update();
+ try{
+  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+  const link=conversationLink(tab?.url);
+  if(!tab?.id||!link)throw Error("Abra a conversa privada no ChatGPT e clique no ícone da extensão nesta aba.");
+  const current=await chrome.tabs.get(tab.id);
+  if(!current.active||current.url!==tab.url)throw Error("A aba mudou. Tente novamente.");
+  const response=await chrome.runtime.sendMessage({type:"conversation",url:link});
+  if(!response?.ok)throw Error("Abra o Plan-B.exe e tente novamente. Nenhum vínculo foi salvo.");
+  status.textContent="Endereço encaminhado. Confirme o vínculo na central local.";
+ }catch(e){status.textContent=e?.message||"Não foi possível encaminhar o endereço.";}
+ finally{busy=false;update();}
+});
 read.addEventListener("click",async()=>{
  if(busy)return;
  if(draft.value.trim()&&!confirm("Substituir o rascunho atual pela seleção da página?"))return;

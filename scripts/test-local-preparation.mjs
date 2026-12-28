@@ -104,7 +104,7 @@ try{
  // Restart in the real-startup mode; report shows the historical observation
  // while the live diagnostic reflects changes made after the server opened.
  await run.close();run=await startDesktop({distDir:join(pkg,"dist"),dataDir,port:0,mobilePort:0,prepareFoldersOnStartup:true,autoStartDefault:false,ollama:{models:async()=>[],chatModels:async()=>[]}});
- await page.goto(run.url+"/#/nucleo");
+ await page.goto(run.url+"/#/nucleo",{waitUntil:"domcontentloaded",timeout:30000});
  await page.getByRole("button",{name:"Configurações do Núcleo"}).click();
  const opened=page.locator("summary").filter({hasText:"Preparação local · IA, voz e documentos"}).locator("..");
  await opened.locator("summary").click();

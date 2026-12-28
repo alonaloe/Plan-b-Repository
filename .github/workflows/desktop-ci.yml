@@ -96,6 +96,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-opera-extension.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Instalar e testar Whisper oficial x64 no Chromium
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:PLANB_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP "planb-playwright"
+          node scripts/test-whisper-preparation.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Pareamento e fila móvel com Chromium real
         timeout-minutes: 3
         shell: pwsh
@@ -144,13 +151,6 @@ jobs:
         run: |
           $env:PLANB_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP "planb-playwright"
           node scripts/test-engine-check.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Instalar e testar Whisper oficial x64 no Chromium
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $env:PLANB_PLAYWRIGHT = Join-Path $env:RUNNER_TEMP "planb-playwright"
-          node scripts/test-whisper-preparation.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verificar preparação de dados em lote no Chromium real
         timeout-minutes: 3

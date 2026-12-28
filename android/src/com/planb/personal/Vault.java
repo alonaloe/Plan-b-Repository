@@ -39,10 +39,11 @@ final class Vault {
         cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));
         byte[] decrypted=cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP));
         JSONObject state=new JSONObject(new String(decrypted,StandardCharsets.UTF_8));
-        if(state.optJSONArray("notes")==null)throw new IllegalStateException("Dados inválidos");
+        StatePolicy.validate(state);
         return state;
     }
     synchronized void save(JSONObject state)throws Exception{
+        StatePolicy.validate(state);
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key);
         byte[] data=cipher.doFinal(state.toString().getBytes(StandardCharsets.UTF_8));
         String packed=Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(data,Base64.NO_WRAP);

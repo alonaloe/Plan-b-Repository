@@ -93,3 +93,104 @@ test("Alpha 140: arquivo fechado é relido; link não sobrescreve uma chegada no
  await assert.rejects(c.acquire("whisper-base",signal(),()=>{},p=>{stage=p;if(p==="publishing")writeFileSync(file(root,"whisper-base"),"owner-wins",{flag:"wx"});}));
  assert.equal(stage,"publishing");assert.equal(await readFile(file(root,"whisper-base"),"utf8"),"owner-wins");assert.deepEqual(await readdir(join(root,"Voz")),["ggml-base.bin"]);
 }));
+
+test("Alpha 142: lote exato em ordem fixa, preflight total, progresso real e verificação offline sem rede",()=>temp(async root=>{
+ const calls=[],checks=[],events=[];
+ const c=client(root,{storage:async target=>{checks.push(target);events.push("space");return {state:"measured",freeMiB:4096};},fetchImpl:async url=>{calls.push(url);events.push("fetch");return streamer(bytes);}});
+ const m=createComponentPreparation({client:c});
+ assert.equal(m.status().batch,null);assert.deepEqual(await readdir(root),[]);
+ for(const ids of [[],["ocr-por","ocr-por"],["outside"],["ocr-por",{}],"ocr-por"])assert.throws(()=>m.startBatch("download",ids),{status:400});
+ assert.throws(()=>m.startBatch("other",["ocr-por"]),{status:400});
+ const b=m.startBatch("download",["ocr-eng","whisper-base","ocr-por"]).batch;
+ assert.deepEqual(b.items.map(i=>i.asset),["whisper-base","ocr-por","ocr-eng"]);assert.equal(b.total,bytes.length*3);
+ assert.throws(()=>m.start("download","ocr-eng"),{status:409});assert.throws(()=>m.startBatch("download",["ocr-eng"]),{status:409});
+ await wait(()=>!m.status().active);const done=m.status().batch;
+ assert.equal(done.state,"completed");assert.equal(done.received,done.total);assert.deepEqual(done.items.map(i=>i.state),["installed","installed","installed"]);
+ assert.deepEqual(calls,assets.map(a=>a.url));assert.deepEqual(events.slice(0,4),["space","space","space","fetch"]);assert.equal(checks.length,5);
+ for(const a of assets)assert.deepEqual(await readFile(file(root,a.id)),bytes);
+ assert.throws(()=>m.startBatch("download",["ocr-eng"]),{status:409});assert.throws(()=>m.startBatch("download",["ocr-por","ocr-eng"]),{status:409});
+ await writeFile(file(root,"ocr-por"),"owner alternative");m.startBatch("verify",["ocr-eng","ocr-por","whisper-base"]);
+ await wait(()=>!m.status().active);assert.equal(m.status().batch.state,"completed");assert.deepEqual(m.status().batch.items.map(i=>i.state),["verified","different","verified"]);assert.equal(m.status().batch.received,bytes.length*2);assert.equal(calls.length,3);assert.equal(checks.length,5);assert.equal((await readFile(file(root,"ocr-por"))).toString(),"owner alternative");await m.close();
+}));
+
+test("Alpha 142: armazenamento total insuficiente ou desconhecido impede qualquer gravação ou transferência",()=>temp(async root=>{
+ const catalog=assets.map(a=>({...a,size:100*1048576}));let calls=0;
+ for(const result of [{state:"measured",freeMiB:356},{state:"unknown",freeMiB:null}]){
+  const c=client(root,{catalog,storage:async()=>result,fetchImpl:async()=>{calls++;return streamer(bytes);}}),m=createComponentPreparation({client:c});
+  m.startBatch("download",catalog.map(a=>a.id));await wait(()=>!m.status().active);
+  const b=m.status().batch;assert.equal(b.state,"failed");assert.match(b.error,/Espaço/);assert.equal(b.received,0);assert.ok(b.items.every(i=>i.state==="not-run"));assert.equal(calls,0);assert.deepEqual(await readdir(root),[]);await m.close();
+ }
+}));
+
+test("Alpha 142: falha de integridade no segundo arquivo mantém primeiro, não inicia terceiro e retoma só ausentes",()=>temp(async root=>{
+ const calls=[];let failPor=true;
+ const c=client(root,{fetchImpl:async url=>{calls.push(url);return streamer(url===assets[1].url&&failPor?Buffer.alloc(bytes.length,42):bytes);}}),m=createComponentPreparation({client:c});
+ m.startBatch("download",assets.map(a=>a.id));await wait(()=>!m.status().active);
+ const failed=m.status().batch;assert.equal(failed.state,"failed");assert.deepEqual(failed.items.map(i=>i.state),["installed","failed","not-run"]);assert.deepEqual(calls,[assets[0].url,assets[1].url]);assert.deepEqual(await readFile(file(root,"whisper-base")),bytes);
+ assert.deepEqual(await readdir(join(root,"Documentos","Tesseract","tessdata")),[]);assert.throws(()=>m.startBatch("download",assets.map(a=>a.id)),{status:409});
+ failPor=false;const remaining=c.status().filter(a=>a.state==="missing").map(a=>a.id);assert.deepEqual(remaining,["ocr-por","ocr-eng"]);m.startBatch("download",remaining);await wait(()=>!m.status().active);
+ assert.equal(m.status().batch.state,"completed");assert.deepEqual(calls,[assets[0].url,assets[1].url,assets[1].url,assets[2].url]);assert.deepEqual(await readFile(file(root,"whisper-base")),bytes);await m.close();
+}));
+
+test("Alpha 142: revalida todos os destinos e pressão de recursos entre itens, sem sobrescrever",()=>temp(async root=>{
+ let calls=0,steps=0;const c=client(root,{fetchImpl:async()=>{calls++;return streamer(bytes);}});
+ const m=createComponentPreparation({client:c,beforeBatchItem:()=>{steps++;if(steps===2)throw Object.assign(Error("pressure"),{status:429});}});
+ m.startBatch("download",assets.map(a=>a.id));await wait(()=>!m.status().active);
+ assert.deepEqual(m.status().batch.items.map(i=>i.state),["installed","not-run","not-run"]);assert.match(m.status().batch.error,/pressão/);assert.equal(calls,1);await m.close();
+ // Target becomes occupied during the preceding download; no later transfer starts.
+ const c2=client(root,{fetchImpl:async()=>{calls++;return streamer(bytes);}});
+ const m2=createComponentPreparation({client:c2,beforeBatchItem:()=>{writeFileSync(file(root,"ocr-por"),"owner",{flag:"wx"});}});
+ await mkdir(join(root,"Documentos","Tesseract","tessdata"),{recursive:true});
+ m2.startBatch("download",["ocr-por","ocr-eng"]);await wait(()=>!m2.status().active);
+ assert.equal(m2.status().batch.state,"failed");assert.deepEqual(m2.status().batch.items.map(i=>i.state),["failed","not-run"]);assert.equal(calls,1);assert.equal((await readFile(file(root,"ocr-por"))).toString(),"owner");await m2.close();
+}));
+
+test("Alpha 142: cancelamento de transferência limpa parcial e preserva os arquivos anteriores",()=>temp(async root=>{
+ const calls=[];let entered=false;
+ const c=client(root,{fetchImpl:async(url,o)=>{calls.push(url);if(url!==assets[1].url)return streamer(bytes);entered=true;return new Response(new ReadableStream({start(ctrl){o.signal.addEventListener("abort",()=>ctrl.error(Error("cancelled")),{once:true});ctrl.enqueue(bytes.subarray(0,4));}}));}}),m=createComponentPreparation({client:c});
+ const b=m.startBatch("download",assets.map(a=>a.id)).batch;await wait(()=>entered&&m.status().batch.items[1].received===4);
+ assert.equal(m.status().batch.received,bytes.length+4);m.cancel(b.id);await wait(()=>!m.status().active);
+ assert.equal(m.status().batch.state,"cancelled");assert.deepEqual(m.status().batch.items.map(i=>i.state),["installed","cancelled","not-run"]);assert.deepEqual(calls,[assets[0].url,assets[1].url]);assert.deepEqual(await readFile(file(root,"whisper-base")),bytes);assert.deepEqual(await readdir(join(root,"Documentos","Tesseract","tessdata")),[]);await m.close();
+}));
+
+test("Alpha 142: bloquear ou fechar durante publicação permite somente o link iniciado, não o item seguinte",async()=>{
+ for(const stop of ["manual","lock","close"]){
+  let release,entered=false,calls=0,finish=0,observed;
+  const c={supported:true,status:()=>assets.map(a=>({...a,state:"missing"})),preflightBatch:async()=>{},acquire:async(id,s,p,phase)=>{calls++;observed=s;phase("publishing");entered=true;return new Promise(resolve=>{release=()=>resolve("installed");});}};
+  const m=createComponentPreparation({client:c,onFinished:()=>finish++});const b=m.startBatch("download",["ocr-por","ocr-eng"]).batch;await wait(()=>entered);
+  let closing;
+  if(stop==="manual")m.cancel(b.id);else if(stop==="lock")m.cancelActive();else closing=m.close();
+  assert.equal(m.status().active,true);assert.equal(m.status().batch.state,"cancelling");assert.equal(observed.aborted,true);assert.equal(finish,0);
+  release();await wait(()=>!m.status().active);await closing;assert.equal(calls,1);assert.equal(finish,1);assert.equal(m.status().batch.state,"cancelled");assert.deepEqual(m.status().batch.items.map(i=>i.state),["installed","not-run"]);await m.close();
+ }
+});
+
+test("Alpha 142: cancelamento durante preflight impede gravação e nenhuma chamada é iniciada após mudança de destino",()=>temp(async root=>{
+ let release,entered=false,calls=0;const c=client(root,{storage:async()=>{entered=true;return new Promise(r=>{release=()=>r({state:"measured",freeMiB:4096});});},fetchImpl:async()=>{calls++;return streamer(bytes);}});
+ const m=createComponentPreparation({client:c});const b=m.startBatch("download",["ocr-por","ocr-eng"]).batch;await wait(()=>entered);
+ m.cancel(b.id);assert.equal(m.status().active,true);release();await wait(()=>!m.status().active);assert.equal(m.status().batch.state,"cancelled");assert.equal(calls,0);assert.deepEqual(await readdir(root),[]);await m.close();
+ const other=client(root,{storage:async()=>{await mkdir(join(root,"Voz"),{recursive:true});await writeFile(file(root,"whisper-base"),"owner");return {state:"measured",freeMiB:4096};},fetchImpl:async()=>{calls++;return streamer(bytes);}}),m2=createComponentPreparation({client:other});m2.startBatch("download",["whisper-base","ocr-por"]);await wait(()=>!m2.status().active);
+ assert.equal(m2.status().batch.state,"failed");assert.equal(calls,0);assert.equal((await readFile(file(root,"whisper-base"))).toString(),"owner");await m2.close();
+}));
+
+test("Alpha 142: HTTP SQLite real, autorização exata, modo offline, exclusão, recuperação e verificação",()=>temp(async root=>{
+ const distDir=join(root,"dist"),dataDir=join(root,"data");await mkdir(distDir);await mkdir(dataDir);await writeFile(join(distDir,"index.html"),"<html></html>");let run,cookie="",entered=0,hold=true;const calls=[];
+ const c=client(dataDir,{fetchImpl:async(url,o)=>{calls.push(url);if(hold&&url===assets[1].url){entered++;return new Response(new ReadableStream({start(ctrl){o.signal.addEventListener("abort",()=>ctrl.error(Error("cancelled")),{once:true});ctrl.enqueue(bytes.subarray(0,4));}}));}return streamer(bytes);}});
+ const path="/api/ai-setup/component-data",b={action:"download-batch",assets:assets.map(a=>a.id),confirmed:true};
+ async function req(p,body,code=200,origin=run.url){const r=await fetch(run.url+p,{method:body===undefined?"GET":"POST",headers:{origin,cookie,"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,code,await r.clone().text());return r;}
+ const status=async()=> (await req(path)).json();const done=async expected=>wait(async()=>{const a=await status();return !a.components.active&&a.components.batch?.state===expected?a.components.batch:false;});
+ const mode=m=>req("/api/desktop-mode",{mode:m,confirmed:true});
+ try{
+  run=await startDesktop({distDir,dataDir,port:0,mobilePort:0,componentClient:c,ollama:{models:async()=>[],chatModels:async()=>[]},modelPreparationPressure:()=>[]});
+  let s=await status();assert.equal(s.components.batch,null);assert.equal(calls.length,0);
+  await req(path,b,409);for(const invalid of [{...b,confirmed:false},{...b,assets:["ocr-por","ocr-por"]},{...b,assets:[]},{...b,assets:["https://evil.example"]},{...b,url:"https://evil.example"}, {...b,asset:"ocr-por"},{...b,assets:"ocr-por"}])await req(path,invalid,400);await req(path,b,403,"https://evil.example");
+  await mode("online");await req(path,b,202);await wait(()=>entered===1);s=await status();assert.equal(s.busy,true);assert.equal(JSON.stringify(s.components).includes(root),false);
+  await req(path,b,409);await req(path,{action:"download",asset:"ocr-eng",confirmed:true},409);await req("/api/nucleo-assistant/engine-start",{confirmed:true},409);
+  await mode("offline");const stopped=await done("cancelled");assert.deepEqual(stopped.items.map(i=>i.state),["installed","cancelled","not-run"]);
+  await mode("online");await req(path,b,409);const pending={...b,assets:["ocr-por","ocr-eng"]};
+  const creds={username:"fixture",password:"fixture-password-123"};const setup=await req("/api/owner-access/setup",{...creds,confirmed:true});cookie=setup.headers.get("set-cookie").split(";")[0];
+  await req(path,pending,202);await wait(()=>entered===2);await req("/api/owner-access/lock",{confirmed:true});await req(path,undefined,401);const unlock=await req("/api/owner-access/unlock",creds);cookie=unlock.headers.get("set-cookie").split(";")[0];await done("cancelled");
+  hold=false;await mode("online");await req(path,pending,202);await done("completed");await mode("offline");
+  await req(path,{action:"verify-batch",assets:b.assets,confirmed:true},202);const verified=await done("completed");assert.deepEqual(verified.items.map(i=>i.state),["verified","verified","verified"]);assert.equal(calls.length,5);assert.deepEqual(await (await req("/api/cards")).json(),[]);
+ }finally{await run?.close();}
+}));

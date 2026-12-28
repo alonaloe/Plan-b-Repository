@@ -6,7 +6,7 @@ import {searchPersonalMemory,resolvePersonalContext,searchSemanticMemory,createS
 import {createCaptureOrganizer,createCaptureHub,createHubTriageQueue} from "./capture-organizer.mjs";
 import {createLocalVoice,inspectAiSetup} from "./local-voice.mjs";
 import {createModelPreparation,createModelPreparationClient,STARTER_MODELS,modelStorageTarget,createStorageProbe,normalizeStorage} from "./model-preparation.mjs";
-import {createComponentClient,createComponentPreparation,COMPONENT_DATA} from "./component-preparation.mjs";
+import {createComponentClient,createComponentPreparation,COMPONENT_DATA,validComponentBatch} from "./component-preparation.mjs";
 import {createEngineCheckClient,createEngineCheck} from "./engine-check.mjs";
 import {createOllamaInstallation,createOllamaInstallerClient} from "./ollama-installer.mjs";
 import {createVoiceJobs} from "./voice-jobs.mjs";
@@ -1085,7 +1085,7 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
     if(state.installed||state.managed||state.starting||await installerPortBusy())fail(409,"Motor ou serviço existente");
     if(signal.aborted)throw Error("cancelado");
   }});
-  const components=createComponentPreparation({client:componentClient??createComponentClient({dataDir}),onFinished:()=>{aiRunning=false;}});
+  const components=createComponentPreparation({client:componentClient??createComponentClient({dataDir}),onFinished:()=>{aiRunning=false;},beforeBatchItem:action=>{if(action==="download"&&networkMode!=="online")fail(409,"Modo offline");if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(429,"Computador sob pressão de recursos");}});
   const engineCheck=createEngineCheck({client:engineCheckClient??createEngineCheckClient({dataDir}),onFinished:()=>{aiRunning=false;}});
   const preparationStatus=()=>({...modelPreparation.status(),installer:installer.status(),components:components.status(),engineCheck:engineCheck.status(),mode:networkMode,busy:aiRunning||voice.isRunning(),engine:localEngine.status()});
   const documentVisionTickets=new Map();
@@ -1399,14 +1399,15 @@ export async function startDesktop({distDir,dataDir,port=4187,mobilePort=4190,au
         if(parts.length===3&&parts[2]==="component-data"&&method==="GET")return json(res,preparationStatus());
         if(parts.length===3&&parts[2]==="component-data"&&method==="POST"){
           const b=await jsonBody(req);
-          if(!plain(b)||b.confirmed!==true||!["download","verify","cancel"].includes(b.action)||Object.keys(b).sort().join(",")!==(b.action==="cancel"?"action,confirmed,id":"action,asset,confirmed")||(b.action==="cancel"?typeof b.id!=="string":!COMPONENT_DATA.some(a=>a.id===b.asset)))fail(400,"Confirme uma ação do catálogo fixo");
+          const batchAction=plain(b)&&["download-batch","verify-batch"].includes(b.action);
+          if(!plain(b)||b.confirmed!==true||!["download","verify","cancel","download-batch","verify-batch"].includes(b.action)||Object.keys(b).sort().join(",")!==(b.action==="cancel"?"action,confirmed,id":batchAction?"action,assets,confirmed":"action,asset,confirmed")||(b.action==="cancel"?typeof b.id!=="string":batchAction?!validComponentBatch(b.assets):!COMPONENT_DATA.some(a=>a.id===b.asset)))fail(400,"Confirme uma ação do catálogo fixo");
           if(!ownerAccess.hasSession(req))fail(401,"Acesso local bloqueado");
           if(b.action==="cancel"){components.cancel(b.id);return json(res,preparationStatus());}
-          if(b.action==="download")requireOnline();
-          if(aiRunning||voice.isRunning()||installer.blocksEngine())fail(409,"Já existe uma operação em andamento");
+          if(b.action==="download"||b.action==="download-batch")requireOnline();
+          if(aiRunning||voice.isRunning()||installer.blocksEngine()||localEngine.status().starting)fail(409,"Já existe uma operação em andamento");
           if((modelPreparationPressure??(()=>health.status().pressure))().length)fail(409,"Computador sob pressão de recursos; confira o diagnóstico");
           aiRunning=true;
-          try{components.start(b.action,b.asset);return json(res,preparationStatus(),202);}catch(e){aiRunning=false;throw e;}
+          try{if(batchAction)components.startBatch(b.action==="download-batch"?"download":"verify",b.assets);else components.start(b.action,b.asset);return json(res,preparationStatus(),202);}catch(e){aiRunning=false;throw e;}
         }
         if(parts.length===3&&parts[2]==="ollama-installer"&&method==="GET")return json(res,preparationStatus());
         if(parts.length===3&&parts[2]==="ollama-installer"&&method==="POST"){

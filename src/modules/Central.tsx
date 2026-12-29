@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, Clock, Map as MapIcon, Sparkles, Wallet, Briefcase
 import { api, type Card, type Overview } from "../api";
 import { useApp } from "../store";
 import {isDesktop} from "../net";
+import TarotDeck from "./TarotDeck";
 import CentralScreenOcr from "./CentralScreenOcr";
 import CentralWork, {CentralBackups,CentralEncryptedPortable} from "./CentralWork";
 import { CARD_TYPES, ErrorNote, Skeleton, fmtMoney, relDue, useData, useToast } from "../ui";
@@ -53,6 +54,7 @@ export default function Central() {
         </form>
       </section>
 
+      <TarotDeck />
       {isDesktop&&<><CentralWork/><CentralScreenOcr/><CentralBackups/><CentralEncryptedPortable/></>}
       {error && <ErrorNote error={error} onRetry={reload} />}
       {loading && !data ? <Skeleton rows={5} /> : data && (

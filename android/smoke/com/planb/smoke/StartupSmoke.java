@@ -455,7 +455,7 @@ public final class StartupSmoke extends Instrumentation {
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 158"),"installed version from package manager");
+        must(has(a,"Versão instalada: Alpha 159"),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
@@ -466,6 +466,15 @@ public final class StartupSmoke extends Instrumentation {
     private void checkPanel(boolean reopen)throws Exception{
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
         if(!reopen){
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.documentElement.dataset.pbTheme==='tarot')")),"tarot default");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-module=mapas]').click();return true;})()")),"tap Mapas card");
+            waitFor(()->"true".equals(js(a,"Boolean(location.hash.startsWith('#/mapas')&&document.querySelector('.mod-mapas'))")),"card opens real module");
+            must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"return to Central");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central reopened");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"switch classic");
+            waitFor(()->"true".equals(js(a,"Boolean(!document.querySelector('[data-testid=tarot-deck]')&&document.documentElement.dataset.pbTheme==='classic')")),"classic layout restored");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"switch tarot");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&localStorage.getItem('pb.visual-theme.v1')==='tarot')")),"tarot preference saved");
             // Exercise the actual app-private database and transaction/backup guard.
             java.lang.reflect.Field f=a.getClass().getDeclaredField("store");f.setAccessible(true);Object store=f.get(a);
             java.lang.reflect.Method preview=store.getClass().getDeclaredMethod("preview",JSONObject.class),imp=store.getClass().getDeclaredMethod("importData",JSONObject.class);
@@ -479,7 +488,12 @@ public final class StartupSmoke extends Instrumentation {
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
             must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
             checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
+            waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
         }else{
+            waitFor(()->"true".equals(js(a,"Boolean(document.documentElement.dataset.pbTheme==='classic'&&!document.querySelector('[data-testid=tarot-deck]'))")),"classic survives process restart");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"restore tarot on restart");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"tarot available after restart");
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
             Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
         }

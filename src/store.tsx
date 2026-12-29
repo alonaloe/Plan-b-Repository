@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { VisualTheme } from "./tarot";
 import type { Settings, Space } from "./api";
 
 export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "mamon" | "autopilot" | "captura" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "musica" | "paineis" | "apps" | "sistema";
@@ -17,6 +18,8 @@ export type AppState = {
   settings: Settings;
   saveSettings: (patch: Partial<Settings>) => Promise<void>;
   reloadSettings: () => void;
+  theme: VisualTheme;
+  setTheme: (theme: VisualTheme) => void;
 };
 
 export const AppCtx = createContext<AppState>(null as unknown as AppState);

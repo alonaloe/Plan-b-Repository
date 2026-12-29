@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen } from "lucide-react";
 import { api, androidBridge, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
+import { readTheme, saveTheme, type VisualTheme } from "./tarot";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
 import { CARD_TYPES, PANEL_ICONS, ToastProvider, useData, useToast } from "./ui";
 import Nucleo, { Orb } from "./modules/Nucleo";
@@ -93,7 +94,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
     const set = (i: number, s: Partial<Step>) => setSteps((a) => a.map((x, j) => (j === i ? { ...x, ...s } : x)));
     const pause = (ms: number) => new Promise((r) => setTimeout(r, fast ? ms / 4 : ms));
     try {
-      set(0, { state: "run" }); await pause(220); set(0, { state: "ok", info: "v2.1" });
+      set(0, { state: "run" }); await pause(220); set(0, { state: "ok", info: "v2.5" });
       set(1, { state: "run" });
       await ping();
       const st = await api.get<Status>("/api/status");
@@ -127,7 +128,7 @@ function Boot({ onReady }: { onReady: (spaces: Space[]) => void }) {
           <div className="logo-mark big">B</div>
           <div>
             <div className="display boot-title">Plan-B</div>
-            <div className="kicker">Sistema pessoal · versão 2.1</div>
+            <div className="kicker">Sistema pessoal · versão 2.5</div>
           </div>
         </div>
         <div className="boot-bar"><span style={{ transform: `scaleX(${done / steps.length})` }} /></div>
@@ -227,6 +228,9 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
   const [settings, setSettings] = useState<Cfg>(() => {
     try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem("pb.config") ?? "{}") }; } catch { return DEFAULT_SETTINGS; }
   });
+  const [theme, setThemeState] = useState<VisualTheme>(() => readTheme(localStorage));
+  useEffect(() => { document.documentElement.dataset.pbTheme = theme; }, [theme]);
+  const setTheme = useCallback((next: VisualTheme) => { saveTheme(localStorage, next); setThemeState(next); }, []);
   const mainRef = useRef<HTMLElement>(null);
   const net = useNet();
   const toast = useToast();
@@ -303,7 +307,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [nav.module]);
 
   const { data: panels } = useData<Panel[]>(booted ? "/api/panels" : null, pulse);
-  const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings]);
+  const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme]);
   const visible = MODULES.filter((m) => m.id === "central" || m.id === "nucleo" || m.id === "sistema" || !settings.hiddenModules.includes(m.id));
 
   if (!booted) return <Boot onReady={bootReady} />;

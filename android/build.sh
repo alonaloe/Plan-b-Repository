@@ -28,7 +28,7 @@ cp "$out/resources.apk" "$out/unaligned.apk"
 "$tools/aapt2" dump badging "$out/artifact/Plan-B-Android-unsigned.apk" | tee "$out/artifact/badging.txt"
 version="$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' android/AndroidManifest.xml)"
 test -n "$version"
-grep -q "package: name='com.planb.personal' versionCode='$version' versionName='2.1-alpha.$version'" "$out/artifact/badging.txt"
+grep -q "package: name='com.planb.personal' versionCode='$version' versionName='2.5-alpha.$version'" "$out/artifact/badging.txt"
 grep -Eq "^(minSdkVersion|sdkVersion):'26'$" "$out/artifact/badging.txt"
 # Transfer only the official SDK Build Tools signer, not any key. Creator signs
 # locally with a persistent private testing certificate, absent from GitHub.

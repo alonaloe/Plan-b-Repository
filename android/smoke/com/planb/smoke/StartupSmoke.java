@@ -442,6 +442,16 @@ public final class StartupSmoke extends Instrumentation {
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core'))")),"restored SQLite opens");
         close(a);
     }
+    private void checkReleaseControl(Activity panel)throws Exception{
+        Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
+        click(panel,"Desenvolvimento");
+        Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
+        must(has(a,"Versão instalada: Alpha 157"),"installed version from package manager");
+        must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
+        must(ui(()->{View b=search(root(a),"Conferir arquivo APK",Button.class,false);return b!=null&&!b.isEnabled();}),"APK verification disabled without manifest");
+        close(a);
+        android.util.Log.i("PlanBSmoke","PASS: native release control opens offline, installed version, APK disabled without signed manifest");
+    }
     private void checkPanel(boolean reopen)throws Exception{
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
         if(!reopen){
@@ -457,7 +467,7 @@ public final class StartupSmoke extends Instrumentation {
             try{imp.invoke(store,backup);throw new AssertionError("overwriting modified DB allowed");}catch(java.lang.reflect.InvocationTargetException expected){}
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
             must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
-            checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
+            checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
         }else{
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"core SQLite survives restart");
             Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
@@ -504,7 +514,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: native release control offline, actual installed version, APK disabled without manifest, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

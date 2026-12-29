@@ -65,7 +65,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 157 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 158 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }
@@ -140,5 +140,7 @@ public final class LocalWorkspaceActivity extends Activity {
         }catch(Exception e){message("Backup de favoritos inválido, grande demais ou incompatível com a lista atual. Nenhum favorito foi importado.",false);}
     }
     private void message(String text,boolean reload){runOnUiThread(()->{if(dead)return;status.setText(text);if(reload&&web!=null)web.reload();});}
+    @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
+    @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
     @Override protected void onDestroy(){dead=true;if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
 }

@@ -9,12 +9,13 @@ import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** The browser can display project links, but only local document selection can verify release files. */
+/** Fetches a fixed public signed manifest or checks local documents. Does not install APKs. */
 public final class ReleaseControlActivity extends Activity {
     private static final int MANIFEST=171,APK=172;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,details;
-    private Button importManifest,verifyApk,openBuild;
+    private Button importManifest,verifyApk,openBuild,checkChannel;
+    private CheckBox autoCheck;
     private ReleaseManifest selected;
     private long installed;
     private boolean dead;
@@ -26,21 +27,47 @@ public final class ReleaseControlActivity extends Activity {
         setContentView(scroll);
         label(root,"Central de desenvolvimento",24,true);
         label(root,"Versão instalada: "+(installed>0?"Alpha "+installed:"não identificada"),18,true);
-        label(root,"Acompanhe o projeto e confira arquivos de atualização assinados. Esta etapa não baixa nem instala versões automaticamente.",15,false);
+        label(root,"Acompanhe o projeto e confira arquivos de atualização assinados. Consulte o canal público assinado ou selecione arquivos locais. Nenhum APK é instalado automaticamente.",15,false);
         button(root,"Repositório GitHub",()->browse("https://github.com/alonaloe/Plan-b-Repository"));
         button(root,"Compilações GitHub",()->browse("https://github.com/alonaloe/Plan-b-Repository/actions"));
         label(root,"Verificação de atualização",20,true);
+        checkChannel=button(root,"Buscar atualização",this::checkOnline);
+        autoCheck=new CheckBox(this);autoCheck.setText("Consultar ao abrir esta central");autoCheck.setTextColor(0xffded6ca);
+        autoCheck.setChecked(getPreferences(MODE_PRIVATE).getBoolean("auto_check",false));root.addView(autoCheck);
+        autoCheck.setOnCheckedChangeListener((button,checked)->getPreferences(MODE_PRIVATE).edit().putBoolean("auto_check",checked).apply());
         importManifest=button(root,"Selecionar manifesto assinado",()->pick(MANIFEST));
         details=label(root,"Nenhum manifesto selecionado.",15,false);
         openBuild=button(root,"Abrir compilação do manifesto",()->{if(selected!=null)browse(selected.ciUrl());});openBuild.setEnabled(false);
         verifyApk=button(root,"Conferir arquivo APK",()->pick(APK));verifyApk.setEnabled(false);
         status=label(root,"Nenhuma atualização instalada por esta central.",15,true);
         label(root,"Antes de instalar uma versão, exporte os dados pessoais e favoritos. Nenhum registro, conversa ou credencial é enviado ao GitHub por esta tela.",15,false);
+        if(autoCheck.isChecked())checkOnline();
     }
     private TextView label(LinearLayout parent,String s,int size,boolean accent){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(accent?0xffe6ae62:0xffded6ca);t.setPadding(0,12,0,12);parent.addView(t);return t;}
     private Button button(LinearLayout parent,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setOnClickListener(v->action.run());parent.addView(b);return b;}
     private void browse(String url){startActivity(new Intent(this,InternalBrowserActivity.class).putExtra("url",url));}
     private void pick(int request){if(request==APK&&(selected==null||!selected.newerThan(installed)||installed==0))return;try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);}catch(Exception e){status.setText("Seletor de arquivos indisponível.");}}
+    private void busy(boolean busy){
+        checkChannel.setEnabled(!busy);autoCheck.setEnabled(!busy);importManifest.setEnabled(!busy);
+        openBuild.setEnabled(!busy&&selected!=null);
+        verifyApk.setEnabled(!busy&&selected!=null&&installed>0&&selected.newerThan(installed));
+    }
+    private void showManifest(ReleaseManifest valid){
+        selected=valid;details.setText("Manifesto assinado · Alpha "+valid.version+"\nCommit: "+valid.commit+"\nCompilação: "+valid.run+"\nArquivo: "+valid.filename()+"\nSHA-256: "+valid.sha256+"\nTamanho: "+valid.size+" bytes");
+        status.setText(installed==0?"Versão instalada desconhecida; atualização bloqueada.":valid.newerThan(installed)?"Versão mais recente assinada. Selecione o APK para verificar.":"Esta versão não é mais recente. Atualização bloqueada.");
+    }
+    private void checkOnline(){
+        clear();busy(true);status.setText("Consultando canal assinado…");
+        worker.execute(()->{
+            ReleaseManifest found=null;try{found=ReleaseChannel.fetch();}catch(Exception ignored){}
+            final ReleaseManifest result=found;runOnUiThread(()->{
+                if(dead)return;
+                if(result!=null)showManifest(result);
+                else status.setText("Não foi possível verificar o canal. Confira a internet ou use um manifesto local. Nenhuma atualização foi instalada.");
+                busy(false);
+            });
+        });
+    }
     private void clear(){selected=null;details.setText("Nenhum manifesto validado.");openBuild.setEnabled(false);verifyApk.setEnabled(false);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -49,7 +76,7 @@ public final class ReleaseControlActivity extends Activity {
         final ReleaseManifest prior=selected;
         if(request==APK&&(prior==null||installed==0||!prior.newerThan(installed)))return;
         if(request==MANIFEST)clear();
-        importManifest.setEnabled(false);verifyApk.setEnabled(false);openBuild.setEnabled(false);status.setText("Verificando arquivo local…");
+        busy(true);status.setText("Verificando arquivo local…");
         worker.execute(()->{
             ReleaseManifest found=null;boolean match=false;String error=null;
             try(InputStream in=getContentResolver().openInputStream(uri)){
@@ -57,13 +84,12 @@ public final class ReleaseControlActivity extends Activity {
                 if(request==MANIFEST)found=ReleaseManifest.verify(ReleaseManifest.readBounded(in));else match=prior.matchesApk(in);
             }catch(Exception e){error="Arquivo inválido, ilegível ou assinatura não reconhecida.";}
             final ReleaseManifest valid=found;final boolean same=match;final String failure=error;
-            runOnUiThread(()->{if(dead)return;importManifest.setEnabled(true);
+            runOnUiThread(()->{if(dead)return;
                 if(request==MANIFEST){
-                    if(valid==null){clear();status.setText(failure);return;}
-                    selected=valid;details.setText("Manifesto assinado · Alpha "+valid.version+"\nCommit: "+valid.commit+"\nCompilação: "+valid.run+"\nArquivo: "+valid.filename()+"\nSHA-256: "+valid.sha256+"\nTamanho: "+valid.size+" bytes");
-                    status.setText(installed==0?"Versão instalada desconhecida; atualização bloqueada.":valid.newerThan(installed)?"Versão mais recente assinada. Selecione o APK para verificar.":"Esta versão não é mais recente. Atualização bloqueada.");
+                    if(valid==null){clear();status.setText(failure);busy(false);return;}
+                    showManifest(valid);
                 }else status.setText(failure!=null?failure:same?"APK corresponde ao manifesto assinado. Nada foi instalado.":"APK não corresponde ao manifesto. Atualização bloqueada.");
-                openBuild.setEnabled(selected!=null);verifyApk.setEnabled(selected!=null&&installed>0&&selected.newerThan(installed));
+                busy(false);
             });
         });
     }

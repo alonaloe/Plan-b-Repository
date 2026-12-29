@@ -19,7 +19,10 @@ public final class InternalBrowserActivity extends Activity {
     private WebView browser,primary,chatPanel;
     private LinearLayout paneHost;
     private Button primaryTab,chatTab,splitButton;
-    private boolean split=false;
+    private boolean split=false,focused=false,foreground=false;
+    private final java.util.Set<WebView> pausedPanes=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<WebView,Boolean>());
+    private View topActions,navControls,captureControls;
+    private Button focusButton;
     private EditText address;
     private TextView notice;
     private AlertDialog captureDialog,favoriteDialog,providerDialog,setupDialog;
@@ -41,15 +44,16 @@ public final class InternalBrowserActivity extends Activity {
         super.onCreate(saved);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff151310);
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
-        HorizontalScrollView sc=new HorizontalScrollView(this);LinearLayout actions=new LinearLayout(this);sc.addView(actions);root.addView(sc);
+        HorizontalScrollView sc=new HorizontalScrollView(this);LinearLayout actions=new LinearLayout(this);sc.addView(actions);root.addView(sc);topActions=sc;
         button(actions,"Plan-B",this::finish);button(actions,"Voltar",()->{if(browser.canGoBack())browser.goBack();});button(actions,"Recarregar",()->browser.reload());
         button(actions,"Opera integrado",()->openOpera(currentUrl(),true));button(actions,"Opera completo",()->openOpera(currentUrl(),false));button(actions,"Chrome",()->external(true));
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(LinearLayout.HORIZONTAL);
         primaryTab=paneButton(panes,"Página",()->selectPane(false));
         chatTab=paneButton(panes,"Painel ChatGPT",()->selectPane(true));
         splitButton=paneButton(panes,"Dividir",this::toggleSplit);root.addView(panes);
-        LinearLayout nav=new LinearLayout(this);address=new EditText(this);address.setSingleLine(true);address.setHint("Endereço HTTPS");address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);nav.addView(address,new LinearLayout.LayoutParams(0,-2,1));button(nav,"Ir",()->navigate(address.getText().toString().trim()));root.addView(nav);
-        LinearLayout capture=new LinearLayout(this);button(capture,"Meus apps",this::toggleFavorites);button(capture,"Guardar página",this::capturePage);root.addView(capture);
+        LinearLayout focusRow=new LinearLayout(this);focusButton=paneButton(focusRow,"Modo foco",()->{focused=!focused;applyFocus();});root.addView(focusRow);
+        LinearLayout nav=new LinearLayout(this);address=new EditText(this);address.setSingleLine(true);address.setHint("Endereço HTTPS");address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);nav.addView(address,new LinearLayout.LayoutParams(0,-2,1));button(nav,"Ir",()->navigate(address.getText().toString().trim()));root.addView(nav);navControls=nav;
+        LinearLayout capture=new LinearLayout(this);button(capture,"Meus apps",this::toggleFavorites);button(capture,"Guardar página",this::capturePage);root.addView(capture);captureControls=capture;
         operaSetup=new OperaSetup(this);
         prepareButton=new Button(this);prepareButton.setText("Preparar Opera");prepareButton.setAllCaps(false);prepareButton.setOnClickListener(v->prepareOpera(currentUrl()));
         root.addView(prepareButton,new LinearLayout.LayoutParams(-1,-2));
@@ -63,7 +67,7 @@ public final class InternalBrowserActivity extends Activity {
         paneHost=new LinearLayout(this);content.addView(paneHost,new LinearLayout.LayoutParams(0,-1,1));
         primary=createPane();browser=primary;paneHost.addView(primary,new LinearLayout.LayoutParams(-1,-1));
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
-        String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();
+        String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();applyFocus();
     }
     private WebView createPane(){
         WebView view=new WebView(this);
@@ -108,9 +112,24 @@ public final class InternalBrowserActivity extends Activity {
             w.setVisibility(split||w==browser?View.VISIBLE:View.GONE);
             w.setLayoutParams(split?(wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1)):new LinearLayout.LayoutParams(-1,-1));
         }
+        updatePaneLifecycle();
         splitButton.setText(split?"Uma página":"Dividir");splitButton.setSelected(split);
         primaryTab.setSelected(browser==primary);chatTab.setSelected(browser==chatPanel);
         primaryTab.setTextColor(browser==primary?0xffe6ae62:0xfff0e4d0);chatTab.setTextColor(browser==chatPanel?0xffe6ae62:0xfff0e4d0);
+    }
+    private void applyFocus(){
+        if(focused)hideFavorites();
+        for(View v:new View[]{topActions,navControls,captureControls})if(v!=null)v.setVisibility(focused?View.GONE:View.VISIBLE);
+        if(prepareButton!=null)prepareButton.setVisibility(!focused&&!Browser.isOperaDetected(this)?View.VISIBLE:View.GONE);
+        focusButton.setText(focused?"Mostrar controles":"Modo foco");
+        focusButton.setSelected(focused);
+    }
+    private void updatePaneLifecycle(){
+        for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){
+            boolean visible=foreground&&w.getVisibility()==View.VISIBLE;
+            if(visible&&pausedPanes.remove(w))w.onResume();
+            else if(!visible&&pausedPanes.add(w))w.onPause();
+        }
     }
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);hideFavorites();layoutPanes();}
     private void button(LinearLayout row,String name,Runnable click){Button b=new Button(this);b.setText(name);b.setOnClickListener(v->click.run());row.addView(b);}
@@ -187,11 +206,9 @@ public final class InternalBrowserActivity extends Activity {
         providerDialog=b.show();
     }
     @Override protected void onResume(){
-        super.onResume();
-        if(primary!=null)primary.onResume();if(chatPanel!=null)chatPanel.onResume();
-        if(prepareButton!=null)prepareButton.setVisibility(Browser.isOperaDetected(this)?View.GONE:View.VISIBLE);
+        super.onResume();foreground=true;updatePaneLifecycle();applyFocus();
     }
-    @Override protected void onPause(){if(primary!=null)primary.onPause();if(chatPanel!=null)chatPanel.onPause();super.onPause();}
+    @Override protected void onPause(){foreground=false;updatePaneLifecycle();super.onPause();}
     private void prepareOpera(String target){
         if(operaSetup==null)return;
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Preparar Opera").setNegativeButton("Fechar",null);
@@ -246,5 +263,5 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void external(boolean chrome){String url=browser.getUrl();if(!valid(url))url=Policy.CHATGPT;final String target=url;new AlertDialog.Builder(this).setTitle(chrome?"Abrir no Chrome?":"Abrir no Opera?").setMessage("A sessão do navegador externo é separada. O site pode solicitar login novamente.").setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,w)->Browser.openExternal(this,target,chrome)).show();}
     @Override public void onBackPressed(){if(sidebar!=null&&sidebar.getVisibility()==View.VISIBLE){hideFavorites();return;}if(browser!=null&&browser.canGoBack())browser.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}browser=primary=chatPanel=null;super.onDestroy();}
+    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();browser=primary=chatPanel=null;super.onDestroy();}
 }

@@ -171,6 +171,10 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{w.evaluateJavascript(script,value->{result.set(value);latch.countDown();});return null;});
         must(latch.await(8,TimeUnit.SECONDS),"pane JS result");return result.get();
     }
+    private boolean pausedPane(Activity a,WebView w)throws Exception{
+        java.lang.reflect.Field f=a.getClass().getDeclaredField("pausedPanes");f.setAccessible(true);
+        return ui(()->((java.util.Set<?>)f.get(a)).contains(w));
+    }
     private void checkBrowser(Activity panel)throws Exception{
         Activity b=openBrowser(panel);checkFavorites(b,false);
         WebView main=pane(b,"primary");must(main!=null&&pane(b,"chatPanel")==null,"second WebView lazy by default");
@@ -178,7 +182,12 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{main.stopLoading();main.loadDataWithBaseURL(mainUrl,"<html><title>Trabalho</title><body><input id='draft' value='work fixture'></body></html>","text/html","UTF-8",mainUrl);return null;});
         waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))")),"primary browser fixture");
         paneJs(main,"document.getElementById('draft').value='in progress';true");
-        click(b,"Painel ChatGPT");WebView chat=pane(b,"chatPanel");must(chat!=null&&chat!=main&&pane(b,"browser")==chat,"second pane distinct and active");
+        click(b,"Modo foco");must(has(b,"Mostrar controles"),"focus exit visible");
+        must(ui(()->{View v=search(root(b),"Ir",Button.class,false);return v!=null&&!v.isShown();}),"focus hides navigation controls");
+        must(!pausedPane(b,main),"focus keeps active pane resumed");
+        click(b,"Mostrar controles");must(ui(()->search(root(b),"Ir",Button.class,false).isShown()),"focus restores controls");
+        must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"focus preserves draft");
+        click(b,"Painel ChatGPT");WebView chat=pane(b,"chatPanel");must(chat!=null&&chat!=main&&pane(b,"browser")==chat,"second pane distinct and active");must(pausedPane(b,main)&&!pausedPane(b,chat),"hidden pane paused and active resumed");
         ui(()->{chat.stopLoading();chat.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser<input id='draft' value='chat fixture'></body></html>","text/html","UTF-8",url);return null;});
         waitFor(()->"true".equals(paneJs(chat,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))")),"second pane fixture");
         paneJs(chat,"document.getElementById('draft').value='chat in progress';true");
@@ -188,18 +197,18 @@ public final class StartupSmoke extends Instrumentation {
         }
         click(b,"Página");must(pane(b,"browser")==main&&ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.GONE),"single workspace pane");
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"work draft persists in memory");
-        click(b,"Dividir");must(ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.VISIBLE),"split displays both webviews");
+        click(b,"Dividir");must(ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.VISIBLE),"split displays both webviews");must(!pausedPane(b,main)&&!pausedPane(b,chat),"split resumes both");
         click(b,"Painel ChatGPT");must(pane(b,"browser")==chat,"chat pane selected in split");
         must("\"chat in progress\"".equals(paneJs(chat,"document.getElementById('draft').value")),"chat draft persists in memory");
         must(ui(()->url.equals(chat.getUrl())&&mainUrl.equals(main.getUrl())),"independent URLs in split");
         ui(()->{EditText e=(EditText)hinted(root(b),"Endereço HTTPS");must(e!=null,"address field");e.setText("https://PLANB.LOCAL./api/cards");return null;});
         click(b,"Ir");must(has(b,"Informe um endereço HTTPS válido"),"reserved local origin rejected");must(ui(()->url.equals(chat.getUrl())),"blocked navigation unchanged");
-        click(b,"Uma página");must(ui(()->chat.getVisibility()==View.VISIBLE&&main.getVisibility()==View.GONE),"collapse keeps selected pane");
+        click(b,"Uma página");must(ui(()->chat.getVisibility()==View.VISIBLE&&main.getVisibility()==View.GONE),"collapse keeps selected pane");must(pausedPane(b,main)&&!pausedPane(b,chat),"collapse pauses only hidden pane");
         // Capture must use active pane, not the first WebView in the tree.
         click(b,"Guardar página");confirmDialog(b,"Guardar e voltar");
         waitFor(()->"true".equals(js(panel,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.body==='https://fixture.example/article'))")),"active pane confirmed page in central DB");
         must("true".equals(js(panel,"!JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data).includes('synthetic-token')")),"query secret not stored");
-        android.util.Log.i("PlanBSmoke","PASS: browser multitasking, independent drafts, split and collapse, both panes isolated, active pane capture");
+        android.util.Log.i("PlanBSmoke","PASS: browser focus and paused hidden pane, multitasking, independent drafts, split and collapse, both panes isolated, active pane capture");
     }
     private void favoriteResult(Activity panel,int request,File file)throws Exception{
         java.lang.reflect.Method m=panel.getClass().getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);
@@ -446,8 +455,10 @@ public final class StartupSmoke extends Instrumentation {
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 157"),"installed version from package manager");
+        must(has(a,"Versão instalada: Alpha 158"),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
+        must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
+        must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
         must(ui(()->{View b=search(root(a),"Conferir arquivo APK",Button.class,false);return b!=null&&!b.isEnabled();}),"APK verification disabled without manifest");
         close(a);
         android.util.Log.i("PlanBSmoke","PASS: native release control opens offline, installed version, APK disabled without signed manifest");
@@ -514,7 +525,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: native release control offline, actual installed version, APK disabled without manifest, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

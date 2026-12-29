@@ -16,6 +16,14 @@ public final class ReleaseManifestTest {
         ReleaseManifest known=ReleaseManifest.verify(official);
         must(known.version==156&&known.size==672767&&known.newerThan(155)&&!known.newerThan(156)&&!known.newerThan(157),"known historical version");
         must(known.ciUrl().equals("https://github.com/alonaloe/Plan-b-Repository/actions/runs/52456480720"),"fixed repo link");
+        must(ReleaseChannel.verifyResponse(200,official.length,new ByteArrayInputStream(official)).version==156,"channel verified manifest");
+        must(ReleaseChannel.verifyResponse(200,-1,new ByteArrayInputStream(official)).version==156,"chunked response");
+        reject(()->ReleaseChannel.verifyResponse(302,official.length,new ByteArrayInputStream(official)));
+        reject(()->ReleaseChannel.verifyResponse(404,official.length,new ByteArrayInputStream(official)));
+        reject(()->ReleaseChannel.verifyResponse(200,official.length+1,new ByteArrayInputStream(official)));
+        reject(()->ReleaseChannel.verifyResponse(200,4097,new ByteArrayInputStream(official)));
+        reject(()->ReleaseChannel.verifyResponse(200,-1,new ByteArrayInputStream(new byte[4097])));
+        reject(()->ReleaseChannel.verifyResponse(200,-1,new ByteArrayInputStream(bytes("<html>error</html>"))));
         String original=new String(official,StandardCharsets.US_ASCII);
         reject(()->ReleaseManifest.verify(bytes(original.replace("version=156","version=158"))));
         reject(()->ReleaseManifest.verify(bytes(original.replace("size=672767","size=672768"))));
@@ -34,6 +42,6 @@ public final class ReleaseManifestTest {
         must(!sample.matchesApk(new ByteArrayInputStream(bytes("abcd"))),"extra bytes");
         reject(()->ReleaseManifest.verify(sign(payload.replace("size=3","size=536870913"),kp.getPrivate()),kp.getPublic()));
         reject(()->ReleaseManifest.verify(sign(payload.replace("run=123","run=https://evil.example"),kp.getPrivate()),kp.getPublic()));
-        System.out.println("PASS: signed release, pinned key, historical rollback rejection, format and size restrictions, APK digest and size match.");
+        System.out.println("PASS: signed release, pinned key, historical rollback rejection, format and size restrictions, APK digest and size match, public channel response guards.");
     }
 }

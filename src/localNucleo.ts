@@ -19,6 +19,8 @@ const MODULE_WORDS: Array<[RegExp, ModuleId]> = [
   [/\b(veiculos?|carros?|seguros?|marketplace)\b/, "veiculos"],
   [/\b(geografia|mapa geografico|google)\b/, "geografia"],
   [/\b(mapas?)\b/, "mapas"],
+  [/\b(conversas?|historicos?)\b/, "conversas"],
+  [/\b(espiritualidade|diario espiritual)\b/, "espiritualidade"],
   [/\b(contatos?|discador|ligac)/, "contatos"],
   [/\b(obrigac|tarefas|agenda)/, "obrigacoes"],
   [/\b(financ|dinheiro|gastos|contas)/, "financas"],
@@ -150,7 +152,7 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
     const sp = spaces.find((s) => target.includes(strip(s.name)));
     if (sp) return { text: `Abrindo o mapa ${sp.name}.`, actions: [{ tool: "abrir", summary: `Abrindo o mapa ${sp.name}` }], navigate: { module: "mapas", spaceId: sp.id }, changed: false };
     const mod = MODULE_WORDS.find(([r]) => r.test(target));
-    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", autopilot:"Autopilot", captura:"Captura rápida", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
+    const LABEL: Record<string, string> = { central: "a Central", mapas: "os Mapas", geografia: "Geografia e Google", veiculos: "Veículos e seguros", mamon: "Mamon", autopilot:"Autopilot", captura:"Captura rápida", conversas:"as Conversas", espiritualidade:"a Espiritualidade", contatos: "os Contatos", obrigacoes: "as Obrigações", financas: "as Finanças", trabalho: "o Trabalho", musica: "a Música", paineis: "o Studio", apps: "os Apps", sistema: "o Sistema" };
     if ((mod?.[1]==="geografia"||mod?.[1]==="veiculos"||mod?.[1]==="mamon"||mod?.[1]==="autopilot"||mod?.[1]==="captura")&&!isDesktop) return {text:"Este módulo está disponível no Desktop local.",actions,changed:false};
     if (mod) return { text: `Abrindo ${LABEL[mod[1]] ?? mod[1]}.`, actions: [{ tool: "abrir", summary: `Abrindo ${LABEL[mod[1]] ?? mod[1]}` }], navigate: { module: mod[1] }, changed: false };
   }

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.personal" android:versionCode="161" android:versionName="2.5-alpha.161">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.personal" android:versionCode="162" android:versionName="2.5-alpha.162">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <queries>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <package android:name="com.opera.browser"/><package android:name="com.opera.browser.beta"/><package android:name="com.opera.mini.native"/><package android:name="com.opera.mini.native.beta"/><package android:name="com.opera.touch"/><package android:name="com.android.chrome"/>
         <intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>

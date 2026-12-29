@@ -9,12 +9,13 @@ import { api, OfflineError, type JobView, type Message } from "../api";
 import { MODEL_LABEL, useApp, type Nav } from "../store";
 import { listen, speak, stopSpeaking, voiceSupported } from "../voice";
 import { useToast } from "../ui";
-import { useNet, ping, isDesktop } from "../net";
+import { useNet, ping, isDesktop, isAndroid } from "../net";
 import { Markdown } from "../md";
 import { localNucleo } from "../localNucleo";
 import { parsePermission, type PermissionMode } from "../nucleoPermissions";
 import { consumeToolEvents, validatedNav, type ToolEvent } from "../nucleoEvents";
 import { offlineChat } from "../offline";
+const desktopHost=isDesktop&&!isAndroid;
 
 type AutoSummary = { history: string; windowsInventory: boolean; recent: {completed: number; blockedOrFailed: number; cancelled: number} };
 type AutoCount = { kind: "processes" | "windows"; count: number; limit: number; limitReached: boolean; at: string };
@@ -255,7 +256,7 @@ export async function followJob(id: string, onUpdate: (j: JobView) => void): Pro
   }
 }
 
-function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 | -1, comment?: string) => void; onUndo: (token: string) => Promise<void> }) {
+function Bubble({ m, onRate, onUndo, onSpeak }: { m: Message; onSpeak:(text:string)=>void; onRate: (m: Message, r: 1 | -1, comment?: string) => void; onUndo: (token: string) => Promise<void> }) {
   const [undoing, setUndoing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [fix, setFix] = useState("");
@@ -279,6 +280,7 @@ function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 |
             setUndoing(true);
             try { await onUndo(m.meta!.undoToken!); } finally { setUndoing(false); }
           }}>Desfazer criação</button>)}
+          <button type="button" className="icon-btn xs" title="Ouvir resposta" aria-label="Ouvir resposta" onClick={()=>onSpeak(m.content)}><Volume2 size={13}/></button>
           <button className="icon-btn xs" title="Copiar" onClick={() => { navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>
           {m.id > 0 && !isDesktop && (
             <>
@@ -298,7 +300,7 @@ function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 |
   );
 }
 
-export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, onDraftUsed }: { compact?: boolean; prefill?: string; onPrefillUsed?: () => void; draftPrefill?: string; onDraftUsed?: () => void }) {
+export default function Nucleo({ compact, central, prefill, onPrefillUsed, draftPrefill, onDraftUsed }: { compact?: boolean; central?:boolean; prefill?: string; onPrefillUsed?: () => void; draftPrefill?: string; onDraftUsed?: () => void }) {
   const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings, openNucleo } = useApp();
   const toast = useToast();
   const net = useNet();
@@ -320,6 +322,8 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
   const [model, setModel] = useState<string>(() => localStorage.getItem("pb.modelo") ?? "");
   const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem("pb.voz") !== "0");
   const [handsFree, setHandsFree] = useState(false);
+  const [voiceDirect,setVoiceDirect]=useState(false);
+  const voiceOnRef=useRef(voiceOn);voiceOnRef.current=voiceOn;
   const [drag, setDrag] = useState(false);
   const stopRef = useRef<() => void>(() => {});
   const listRef = useRef<HTMLDivElement>(null);
@@ -382,7 +386,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
     catch{setCloudStatus(null);setEngine("local");setIncludeRecent(false);}
   }
   useEffect(()=>{
-    if(!isDesktop)return;
+    if(!desktopHost)return;
     void refreshCloud();
     const changed=()=>void refreshCloud();window.addEventListener("pb:desktop-mode",changed);
     const timer=window.setInterval(()=>{if(!cloudOpLock.current)void refreshCloud();},5000);
@@ -422,9 +426,9 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
     catch{setAssistantStatus(null);}
     finally{assistantCheckLock.current=false;setCheckingAssistant(false);}
   }
-  useEffect(()=>{if(!isDesktop)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);window.addEventListener("pb:model-prepared",changed);return()=>{window.removeEventListener("pb:desktop-mode",changed);window.removeEventListener("pb:model-prepared",changed);};},[]);
-  useEffect(()=>{if(!isDesktop||state==="thinking")return;const timer=window.setInterval(()=>void refreshAssistant(),assistantStatus?.engine?.starting||assistantStatus?.engine?.recovery?.state==="waiting"||assistantStatus?.engine?.recovery?.state==="recovering"||assistantStatus?.engine?.recovery?.state==="busy"?2500:assistantStatus?.state==="ready"?30000:10000);return()=>window.clearInterval(timer);},[assistantStatus?.state,assistantStatus?.engine?.starting,assistantStatus?.engine?.recovery?.state,state]);
-  useEffect(()=>{if(isDesktop)localStorage.setItem("pb.assistantModel",assistantModel);},[assistantModel]);
+  useEffect(()=>{if(!desktopHost)return;void refreshAssistant();const changed=()=>void refreshAssistant();window.addEventListener("pb:desktop-mode",changed);window.addEventListener("pb:model-prepared",changed);return()=>{window.removeEventListener("pb:desktop-mode",changed);window.removeEventListener("pb:model-prepared",changed);};},[]);
+  useEffect(()=>{if(!desktopHost||state==="thinking")return;const timer=window.setInterval(()=>void refreshAssistant(),assistantStatus?.engine?.starting||assistantStatus?.engine?.recovery?.state==="waiting"||assistantStatus?.engine?.recovery?.state==="recovering"||assistantStatus?.engine?.recovery?.state==="busy"?2500:assistantStatus?.state==="ready"?30000:10000);return()=>window.clearInterval(timer);},[assistantStatus?.state,assistantStatus?.engine?.starting,assistantStatus?.engine?.recovery?.state,state]);
+  useEffect(()=>{if(desktopHost)localStorage.setItem("pb.assistantModel",assistantModel);},[assistantModel]);
 
 
   const loadMsgs = () => api.get<Message[]>("/api/messages").then((server) => {
@@ -437,7 +441,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
   }, [msgs, state, live?.partial, live?.steps.length, settingsOpen]);
   useEffect(() => {
     localStorage.setItem("pb.voz", voiceOn ? "1" : "0");
-    if (!voiceOn) stopSpeaking();
+    if (!voiceOn) { stopSpeaking(); setState(s=>s==="speaking"?"idle":s); }
   }, [voiceOn]);
   useEffect(() => { localStorage.setItem("pb.modelo", model); }, [model]);
   useEffect(() => {
@@ -474,19 +478,26 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
     setMsgs((m) => [...(m ?? []), reply]);
     if (changed) { bump(); reloadSpaces(); }
     if (navigate && followRef.current) { if (navRef.current.module === "nucleo" && navigate.module !== "nucleo") openNucleo(); go(navigate); }
-    if (voiceOn && !isDesktop) {
-      setState("speaking");
-      speak(reply.content, () => {
-        setState("idle");
-        if (handsFreeRef.current) startListening();
-      });
-    } else setState("idle");
+    if (voiceOnRef.current && !desktopHost) playResponse(reply.content,true);
+    else setState("idle");
+  }
+
+  function playResponse(content:string,automatic=false){
+    if(!automatic&&(sendLock.current||state==="thinking"||state==="listening"))return toast("Aguarde a conversa atual.","erro");
+    stopSpeaking();setState("speaking");
+    speak(content,completed=>{
+      setState(s=>s==="speaking"?"idle":s);
+      if(completed&&!isAndroid&&handsFreeRef.current&&voiceOnRef.current)startListening();
+    },error=>toast(error,"erro"));
   }
 
   async function sendLocal(t: string, selected: PermissionMode) {
-    let r = await localNucleo(t, spaces, selected);
+    let r = isAndroid&&/^(oi|olá|ola|bom dia|boa tarde|boa noite)[!.?]*$/i.test(t.trim())
+      ? {text:"Olá! Estou aqui. Posso consultar seus registros, abrir módulos e ajudar a organizar o Plan-B.",actions:[],changed:false}
+      : await localNucleo(t, spaces, selected);
     let usedModel: string | undefined, usedCloud=false, cloudUsage:AssistantAnswer["usage"];
-    if(isDesktop && r.needsAssistant){
+    if(isAndroid&&r.needsAssistant){r={text:"Ainda não tenho um modelo generativo no telefone. Posso consultar tarefas e saldo, abrir módulos e organizar registros por comandos explícitos. Para perguntas gerais, abra o ChatGPT no navegador do Plan-B.",actions:[],changed:false};}
+    if(desktopHost && r.needsAssistant){
       const online=engine==="cloud";
       try{
         const reply=online
@@ -507,19 +518,19 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
     finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta, createdAt: now }, r.navigate, r.changed);
   }
 
-  async function send(raw: string) {
+  async function send(raw: string, voiceConsultation=false) {
     const t = raw.trim();
     if(benchmarkAbort.current){toast("Aguarde ou cancele a comparação da IA local.","erro");return;}
-    if ((!t && !files.length) || sendLock.current || state === "thinking") return;
+    if ((!t && !files.length) || sendLock.current || state === "thinking" || (state==="listening"&&!voiceConsultation)) return;
     if(isDesktop&&/\bsk-ant-[A-Za-z0-9_-]{15,}/.test(t)){
       toast("Parece uma chave de API Claude. Use o campo Chave de API Claude, não o chat. Nenhuma mensagem foi enviada.","erro");return;
     }
 
-    if(isDesktop&&engine==="cloud"){
+    if(desktopHost&&engine==="cloud"){
       if(cloudStatus?.mode!=="online"||!cloudStatus.configured||!cloudModel){toast("Claude não está disponível. Selecione IA local ou conecte novamente.","erro");return;}
       if(!confirm("Enviar esta pergunta ao Claude pela internet? Comandos locais explícitos continuam no computador. "+(includeRecent?"Esta consulta poderá incluir até 6 mensagens de trocas online anteriores. ":"Somente o texto atual será enviado. ")+"Não serão enviados anexos, arquivos, perfil ou banco de dados. Pode haver cobrança na sua conta Claude."))return;
     }
-    const selected = permissionRef.current;
+    const selected = voiceConsultation ? "consulta" : permissionRef.current;
     if (selected === "administrar" && !confirm("Autorizar esta mensagem a alterar configurações, lições e mini-apps? Exclusões automáticas continuam bloqueadas.")) return;
     sendLock.current = true;
     if (isDesktop) closeSettings(false);
@@ -600,13 +611,15 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
   }
 
   function startListening() {
-    if (isDesktop) return toast("Comandos de voz ainda não estão disponíveis no Desktop local.", "erro");
-    if (!voiceSupported()) return toast("Use Chrome ou Edge para comandos de voz.", "erro");
+    if (desktopHost) return toast("Comandos de voz ainda não estão disponíveis no Desktop local.", "erro");
+    if(sendLock.current||state==="thinking")return;
+    if(isAndroid&&(text.trim()||files.length))return toast("Envie ou limpe o rascunho atual antes de falar.","erro");
+    if (!voiceSupported()) return toast(isAndroid?"Serviço de voz do Android indisponível. Digite a mensagem.":"Use Chrome ou Edge para comandos de voz.", "erro");
     stopSpeaking();
     setState("listening");
     stopRef.current = listen({
       onPartial: (p) => setText(p),
-      onFinal: (f) => send(f),
+      onFinal: (f) => {if(isAndroid){if(voiceDirect){permissionRef.current="consulta";setPermission("consulta");void send(f,true);}else {setText(f);toast("Fala transcrita. Revise e envie.");}}else void send(f);},
       onEnd: () => setState((s) => (s === "listening" ? "idle" : s)),
       onError: (e) => toast(e, "erro"),
     });
@@ -635,32 +648,33 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
   const localStatus = assistantStatus?.state === "ready" ? "IA local disponível" : assistantStatus?.state === "no-model" ? "IA local · sem modelo" : assistantStatus?.state === "unavailable" ? "IA local indisponível" : "IA local · verificar";
   const chatControls = <>
     <button type="button" className={`chip ${followScreens ? "chip-on" : ""}`} onClick={() => setFollowScreens(v => !v)} title="Permitir que o Núcleo navegue para o módulo relacionado">Acompanhar telas: {followScreens ? "sim" : "não"}</button>
-    <button type="button" className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree(h => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho"><Repeat size={13}/> {isDesktop || !compact ? "Conversa contínua" : ""}</button>
-    <button type="button" className={`chip ${voiceOn ? "chip-on" : ""}`} onClick={() => setVoiceOn(v => !v)} title="Ler as respostas em voz alta">{voiceOn ? <Volume2 size={13}/> : <VolumeX size={13}/>} Voz</button>
+    {isAndroid?<button type="button" className={`chip ${voiceDirect?"chip-on":""}`} aria-pressed={voiceDirect} disabled={state==="listening"||state==="thinking"} onClick={()=>setVoiceDirect(v=>!v)} title="Enviar fala diretamente apenas em modo consulta">Fala direta: {voiceDirect?"sim":"não"}</button>:<button type="button" className={`chip ${handsFree ? "chip-on" : ""}`} onClick={() => setHandsFree(h => !h)} title="Depois de responder, o Núcleo volta a ouvir sozinho"><Repeat size={13}/> {isDesktop || !compact ? "Conversa contínua" : ""}</button>}
+    <button type="button" className={`chip ${voiceOn ? "chip-on" : ""}`} aria-pressed={voiceOn} onClick={() => setVoiceOn(v => !v)} title="Ler as respostas em voz alta">{voiceOn ? <Volume2 size={13}/> : <VolumeX size={13}/>} Voz: {voiceOn?"sim":"não"}</button>
+    {state==="speaking"&&<button type="button" className="chip" onClick={()=>{stopSpeaking();setState("idle");}}>Parar áudio</button>}
     {(!compact || isDesktop) && <button type="button" className="chip" onClick={clear} title="Limpar conversa"><Trash2 size={13}/> {isDesktop ? "Limpar conversa" : ""}</button>}
   </>;
 
   return (
-    <div className={`nucleo ${isDesktop ? "nucleo-desktop" : ""} ${compact ? "nucleo-compact" : ""} ${drag ? "nucleo-drag" : ""}`}
+    <div className={`nucleo ${desktopHost ? "nucleo-desktop" : ""} ${compact ? "nucleo-compact" : ""} ${drag ? "nucleo-drag" : ""}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
-      {!compact && !isDesktop && (
+      {(!compact||central) && !desktopHost && (
         <div className="nucleo-hero">
-          <Orb state={state} size={92} offline={!net.online} />
+          <button type="button" className="nucleo-voice-orb" aria-label={state==="listening"?"Cancelar voz":"Falar com o Núcleo"} disabled={state==="thinking"} onClick={toggleMic}><Orb state={state} size={92} offline={!net.online} /></button>
           <div>
             <div className="kicker">{name} · inteligência central</div>
-            <h1>Fale, e o Plan-B faz.</h1>
-            <p className="muted">{isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
+            <h1>{isAndroid?"Como posso ajudar?":"Fale, e o Plan-B faz."}</h1>
+            <p className="muted">{isAndroid?"Fale ou escreva. O Núcleo usa comandos e dados do telefone; perguntas gerais ainda dependem do ChatGPT no navegador.":isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
           </div>
         </div>
       )}
-      {isDesktop && <div className="nucleo-desktop-toolbar">
+      {desktopHost && <div className="nucleo-desktop-toolbar">
         {!compact && <div className="nucleo-desktop-title"><Orb state={state} size={28} offline={!net.online}/><strong>{name}</strong><DesktopModeBadge compact/></div>}
         <span className="nucleo-engine-label small" role="status" title={engine==="cloud"?"Claude online":localStatus}>{engine==="cloud"?<Globe size={13}/>:<Cpu size={13}/>} {engine==="cloud"?"Claude online":localStatus}</span>
         <button type="button" ref={settingsButton} className="chip nucleo-settings-button" aria-controls="nucleo-desktop-settings" aria-expanded={settingsOpen} onClick={()=>settingsOpen?closeSettings():setSettingsOpen(true)}>{settingsOpen?<ArrowLeft size={14}/>:<Settings2 size={14}/>} {settingsOpen?"Voltar à conversa":"Configurações do Núcleo"}</button>
       </div>}
-      {isDesktop ? <section id="nucleo-desktop-settings" aria-label="Configurações do Núcleo" className="nucleo-desktop-settings" hidden={!settingsOpen} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();closeSettings();}}}>
+      {desktopHost ? <section id="nucleo-desktop-settings" aria-label="Configurações do Núcleo" className="nucleo-desktop-settings" hidden={!settingsOpen} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();closeSettings();}}}>
         <div className="nucleo-settings-section-heading"><strong>Configurações do Núcleo</strong><span className="small muted">IA, memória, AutoControl e preferências da conversa</span></div>
         <div className="net-strip" style={{display:"grid",gap:8}}>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
@@ -773,7 +787,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
         <LocalAiPanel />
         <details className="net-strip" style={{display:"block"}}><summary style={{cursor:"pointer"}}><Cpu size={14}/> <strong>Núcleo · Memória pessoal</strong></summary><PersonalRecall/></details>
       </section> : <div className={`net-strip ${net.online ? "is-on" : "is-off"}`}>
-        {net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
+        {isAndroid?<><span className="live-dot"/> <strong>Android · Núcleo local</strong> · voz pelo serviço do telefone</>:net.online ? <><span className="live-dot" /> <strong>Online</strong> · IA completa ({MODEL_LABEL[activeModel]}){settings.webSearch && <span className="muted"> · <Globe size={11} /> internet</span>}</>
           : <><WifiOff size={13} /> <strong>Offline</strong> · {isDesktop ? "Desktop local: comandos simples, banco no computador" : "modo local: comandos simples, sincroniza quando a internet voltar"}{net.reason === "login" ? " (entre de novo na sua conta Netlify)" : ""}</>}
         <div className="spacer" />
         {net.online && (
@@ -784,17 +798,17 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
           </div>
         )}
       </div>}
-      <div className="nucleo-list" ref={listRef} hidden={isDesktop && settingsOpen}>
+      <div className="nucleo-list" ref={listRef} hidden={desktopHost && settingsOpen}>
         {msgs === null && <div className="muted pad">Carregando conversa…</div>}
         {msgs?.length === 0 && (
           <div className="suggestions">
             <div className="kicker">Experimente dizer</div>
             {SUGGESTIONS.slice(0, compact ? 4 : 6).map((s) => (
-              <button key={s} className="suggestion" onClick={() => send(s)}><Wand2 size={14} /> {s}</button>
+              <button key={s} className="suggestion" disabled={state==="listening"||state==="thinking"} onClick={() => send(s)}><Wand2 size={14} /> {s}</button>
             ))}
           </div>
         )}
-        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} onUndo={undoLocal} />)}
+        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} onUndo={undoLocal} onSpeak={playResponse} />)}
         {confirmed.length > 0 && <div className="bubble bubble-assistant" aria-live="polite">
           <strong className="small">Ações da execução</strong>
           <ul className="live-events">{confirmed.map(e => <li key={e.seq} className={e.status !== "confirmed" ? "event-failed" : ""}>{e.status === "blocked" ? "Bloqueado" : e.status === "failed" ? "Falhou" : "Confirmado"} · {e.summary}</li>)}</ul>
@@ -826,7 +840,7 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
               {net.online && <option value="administrar">Administrar (só esta mensagem)</option>}
             </select>
           </label>
-          {isDesktop ? <>
+          {desktopHost ? <>
             {assistantGenerating&&<button className="chip" type="button" onClick={()=>assistantAbort.current?.abort()}>Cancelar geração</button>}
             {benchmarkBusy&&<button className="chip" type="button" onClick={()=>benchmarkAbort.current?.abort()}>Cancelar comparação</button>}
           </> : chatControls}
@@ -842,22 +856,23 @@ export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, 
             ))}
           </div>
         )}
+        {isAndroid&&<p className="small muted voice-disclosure">Microfone: serviço de reconhecimento do Android (pode usar internet). Voz: síntese local em português, se instalada. A fala direta só consulta; para organizar, revise e envie.</p>}
         <form className="nucleo-form" onSubmit={(e) => { e.preventDefault(); send(text); }}>
-          <button type="button" className={`mic ${state === "listening" ? "mic-on" : ""}`} onClick={toggleMic} aria-label={state === "listening" ? "Parar de ouvir" : "Falar"}>
+          <button type="button" disabled={state==="thinking"} className={`mic ${state === "listening" ? "mic-on" : ""}`} onClick={toggleMic} aria-label={state === "listening" ? "Parar de ouvir" : "Falar"}>
             {state === "listening" ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
-          <button type="button" className="attach" onClick={() => fileRef.current?.click()} aria-label="Anexar foto, PDF ou arquivo" title="Anexar foto, PDF ou texto"><Paperclip size={17} /></button>
+          {!isAndroid&&<button type="button" className="attach" onClick={() => fileRef.current?.click()} aria-label="Anexar foto, PDF ou arquivo" title="Anexar foto, PDF ou texto"><Paperclip size={17} /></button>}
           <input ref={fileRef} type="file" hidden multiple accept="image/*,application/pdf,text/*,.md,.csv,.json,.txt" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           <textarea
             aria-label="Escrever mensagem ao Núcleo"
             value={text}
             rows={1}
-            placeholder={isDesktop ? (engine==="cloud"?"Pergunte ao Claude online ou dê um comando…":"Pergunte à IA local ou dê um comando…") : net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
-            onChange={(e) => setText(e.target.value)}
+            placeholder={isAndroid?"Fale ou escreva ao Núcleo…":isDesktop ? (engine==="cloud"?"Pergunte ao Claude online ou dê um comando…":"Pergunte à IA local ou dê um comando…") : net.online ? (compact || window.innerWidth < 700 ? "Fale, escreva ou anexe…" : "Diga, escreva, cole uma imagem ou anexe um arquivo…") : "Sem internet: gastei, lembre de, anote…"}
+            disabled={state==="listening"} onChange={(e) => setText(e.target.value)}
             onPaste={(e) => { const imgs = Array.from(e.clipboardData.files); if (imgs.length) { e.preventDefault(); addFiles(imgs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
           />
-          <button className="send" disabled={(!text.trim() && !files.length) || state === "thinking" || (isDesktop && benchmarkBusy)} aria-label="Enviar"><Send size={17} /></button>
+          <button className="send" disabled={(!text.trim() && !files.length) || state === "listening" || state === "thinking" || (isDesktop && benchmarkBusy)} aria-label="Enviar"><Send size={17} /></button>
         </form>
       </div>
     </div>

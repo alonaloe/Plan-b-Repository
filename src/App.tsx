@@ -340,6 +340,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
       default: return <Central />;
     }
   })();
+  const centralVoice = isAndroid && nav.module==="central" && !drawer;
   const current = MODULES.find((m) => m.id === nav.module) ?? MODULES[0];
 
   return (
@@ -380,9 +381,8 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
             {ownerButton}<NetBadge compact />
             <button className="icon-btn" onClick={() => setPalette(true)} aria-label="Buscar"><Search size={19} /></button>
           </div>
-          {nav.module !== "nucleo" && <div className="page" key={nav.module}>{page}</div>}
-          <div key="persistent-nucleo" className={nav.module === "nucleo" ? "page" : "nucleo-drawer"} style={nav.module !== "nucleo" && !drawer ? {display:"none"} : undefined}>
-            {nav.module !== "nucleo" && <header>
+          <div key="persistent-nucleo" className={centralVoice?"central-voice-wrap":nav.module === "nucleo" ? "page" : "nucleo-drawer"} data-testid={centralVoice?"central-nucleo":undefined} style={nav.module !== "nucleo" && !drawer && !centralVoice ? {display:"none"} : undefined}>
+            {nav.module !== "nucleo" && !centralVoice && <header>
               <Orb state="idle" size={20} offline={!net.online} />
               <strong>{settings.assistantName || "Núcleo"}</strong>
               <NetBadge compact />
@@ -390,11 +390,13 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
               <button className="icon-btn" onClick={() => { setDrawer(false); go({ module: "nucleo" }); }} title="Abrir em tela cheia"><ArrowRight size={16} /></button>
               <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Fechar"><X size={17} /></button>
             </header>}
-            <Nucleo key="chat" compact={nav.module !== "nucleo"} draftPrefill={draftPrefill} onDraftUsed={() => setDraftPrefill(undefined)} prefill={prefill} onPrefillUsed={() => setPrefill(undefined)} />
+            {centralVoice&&<button type="button" className="btn btn-ghost btn-sm central-voice-expand" onClick={()=>go({module:"nucleo"})}>Abrir conversa completa <ArrowRight size={14}/></button>}
+            <Nucleo key="chat" central={centralVoice} compact={nav.module !== "nucleo"} draftPrefill={draftPrefill} onDraftUsed={() => setDraftPrefill(undefined)} prefill={prefill} onPrefillUsed={() => setPrefill(undefined)} />
           </div>
+          {nav.module !== "nucleo" && <div className="page" key={nav.module}>{page}</div>}
         </main>
 
-        {nav.module !== "nucleo" && !drawer && (
+        {nav.module !== "nucleo" && !drawer && !centralVoice && (
           <button className="fab" onClick={() => setDrawer(true)} aria-label="Abrir o Núcleo (Ctrl+J)" title="Núcleo (Ctrl+J)">
             <Orb state="idle" size={30} offline={!net.online} />
             <span className={`fab-dot ${net.online ? "on" : "off"}`} />

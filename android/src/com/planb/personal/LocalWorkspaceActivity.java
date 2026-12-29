@@ -21,10 +21,11 @@ public final class LocalWorkspaceActivity extends Activity {
     private static final int IMPORT=120,EXPORT=121,BROWSER=122,FAVORITES_IMPORT=123,FAVORITES_EXPORT=124;
     private volatile LocalStore store;
     private WebView web;
+    private NativeVoice voice;
     private TextView status;
     private AlertDialog favoriteBackupDialog;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private boolean dead=false;
+    private boolean dead=false,resumed=false;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);getWindow().setStatusBarColor(0xff151310);getWindow().setNavigationBarColor(0xff151310);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff151310);
@@ -33,6 +34,7 @@ public final class LocalWorkspaceActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);sc.addView(bar);
         addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Desenvolvimento",()->startActivity(new Intent(this,ReleaseControlActivity.class)));root.addView(sc);
         status=new TextView(this);status.setTextColor(0xffe6ae62);status.setPadding(12,7,12,7);status.setText("Preparando Plan-B no telefone…");root.addView(status);
+        voice=new NativeVoice(this,this::voiceEvent);
         web=new WebView(this);web.setBackgroundColor(0xff151310);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         worker.execute(()->{
             LocalStore created=null;try{created=new LocalStore(getApplicationContext());}catch(Exception ignored){}
@@ -65,7 +67,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 161 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 162 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }
@@ -74,7 +76,18 @@ public final class LocalWorkspaceActivity extends Activity {
     private final class PanelBridge {
         @JavascriptInterface public String request(String method,String path,String body){LocalStore s=store;return s==null?"{\"status\":503,\"data\":{\"error\":\"Motor indisponível\"}}":s.request(method,path,body);}
         @JavascriptInterface public void openBrowser(){runOnUiThread(()->LocalWorkspaceActivity.this.openBrowser());}
+        @JavascriptInterface public void voiceListen(String id){runOnUiThread(()->{if(voiceAllowed()){if(resumed)voice.listen(id);else voiceEvent(id,"error","Abra o Plan-B para usar o microfone.");}});}
+        @JavascriptInterface public void voiceCancel(String id){runOnUiThread(()->{if(voiceAllowed())voice.cancelListen(id);});}
+        @JavascriptInterface public void voiceSpeak(String id,String text,double rate){runOnUiThread(()->{if(voiceAllowed()){if(resumed)voice.speak(id,text,rate);else voiceEvent(id,"error","Abra o Plan-B para ouvir a resposta.");}});}
+        @JavascriptInterface public void voiceStop(){runOnUiThread(()->{if(voice!=null)voice.stopSpeech();});}
         @JavascriptInterface public void openCapture(){runOnUiThread(()->LocalWorkspaceActivity.this.openCapture());}
+    }
+    private boolean voiceAllowed(){return !dead&&voice!=null&&web!=null&&trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()));}
+    private void voiceEvent(String id,String kind,String text){
+        if(!voiceAllowed())return;
+        try{JSONObject detail=new JSONObject().put("id",id).put("kind",kind).put("text",text);
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('pb:native-voice',{detail:"+detail.toString()+"}))",null);
+        }catch(Exception ignored){}
     }
     private void openCapture(){if(!dead)startActivity(new Intent(this,MainActivity.class).setAction("com.planb.OPEN_CAPTURE"));}
     private void openBrowser(){if(dead)return;String url=Policy.CHATGPT;try{String s=new Vault(this).load().optString("thread");if(Policy.thread(s)!=null)url=Policy.thread(s);}catch(Exception ignored){}startActivityForResult(new Intent(this,InternalBrowserActivity.class).putExtra("url",url),BROWSER);}
@@ -93,7 +106,7 @@ public final class LocalWorkspaceActivity extends Activity {
         }).show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||dead)return;
+        super.onActivityResult(request,result,data);if(request==NativeVoice.REQUEST){if(voice!=null)voice.result(result,data);return;}if(result!=RESULT_OK||data==null||dead)return;
         if(request==FAVORITES_IMPORT||request==FAVORITES_EXPORT){
             Uri uri=data.getData();if(uri!=null)worker.execute(()->favoriteBackup(request,uri));return;
         }
@@ -140,7 +153,7 @@ public final class LocalWorkspaceActivity extends Activity {
         }catch(Exception e){message("Backup de favoritos inválido, grande demais ou incompatível com a lista atual. Nenhum favorito foi importado.",false);}
     }
     private void message(String text,boolean reload){runOnUiThread(()->{if(dead)return;status.setText(text);if(reload&&web!=null)web.reload();});}
-    @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
-    @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
-    @Override protected void onDestroy(){dead=true;if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
+    @Override protected void onPause(){resumed=false;if(voice!=null)voice.stopSpeech();if(web!=null)web.onPause();super.onPause();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(web!=null)web.onResume();}
+    @Override protected void onDestroy(){dead=true;if(voice!=null){voice.close();voice=null;}if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
 }

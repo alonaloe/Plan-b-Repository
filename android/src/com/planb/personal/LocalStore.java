@@ -19,7 +19,7 @@ final class LocalStore implements AutoCloseable {
     static final int MAX_BACKUP=24*1024*1024;
     private final SQLiteDatabase db;
     private final JSONObject schema,defaults;
-    private static final String VERSION="2.5-android-alpha.161";
+    private static final String VERSION="2.5-android-alpha.162";
     private static final Set<String> READ_ONLY=new HashSet<>(Arrays.asList("financeMovements","geoNetworks","conversationArchives","rateObservations","apps"));
     static class Failure extends Exception {final int status;Failure(int s,String m){super(m);status=s;}}
     static void check(boolean ok,int code,String msg)throws Failure{if(!ok)throw new Failure(code,msg);}

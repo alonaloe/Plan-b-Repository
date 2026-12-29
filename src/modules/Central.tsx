@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, Clock, Map as MapIcon, Sparkles, Wallet, Briefcase, AlertTriangle, CircleDot } from "lucide-react";
 import { api, type Card, type Overview } from "../api";
 import { useApp } from "../store";
-import {isDesktop} from "../net";
+import {isDesktop,isAndroid} from "../net";
 import TarotDeck from "./TarotDeck";
 import CentralScreenOcr from "./CentralScreenOcr";
 import CentralWork, {CentralBackups,CentralEncryptedPortable} from "./CentralWork";
@@ -16,7 +16,7 @@ function greeting(h: number) {
 }
 
 export default function Central() {
-  const { pulse, go, openNucleo, currency, bump, settings } = useApp();
+  const { nav,pulse, go, openNucleo, currency, bump, settings } = useApp();
   const toast = useToast();
   const { data, error, loading, reload, setData } = useData<Overview>("/api/overview", pulse);
   const [now, setNow] = useState(new Date());
@@ -47,11 +47,11 @@ export default function Central() {
           <h1 className="display">{greeting(now.getHours())}, {settings.userName || "Proprietário"}.</h1>
           <div className="clock">{now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</div>
         </div>
-        <form className="capture" onSubmit={(e) => { e.preventDefault(); if (capture.trim()) { openNucleo(capture.trim()); setCapture(""); } }}>
+        {!(isAndroid&&nav.module==="central")&&<form className="capture" onSubmit={(e) => { e.preventDefault(); if (capture.trim()) { openNucleo(capture.trim()); setCapture(""); } }}>
           <Sparkles size={18} className="capture-icon" />
           <input value={capture} onChange={(e) => setCapture(e.target.value)} placeholder="Capture qualquer coisa: um contato, um gasto, uma ideia, um compromisso…" aria-label="Captura rápida" />
           <button className="btn btn-accent" disabled={!capture.trim()}>Enviar ao Núcleo</button>
-        </form>
+        </form>}
       </section>
 
       <TarotDeck />

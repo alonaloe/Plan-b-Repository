@@ -49,3 +49,18 @@
 .spiritual-topic { color:var(--accent-2); font-size:0.8rem; }
 .spiritual-body { white-space:pre-wrap; }
 @media(max-width:520px){.spiritual-fields{grid-template-columns:1fr}.spiritual-form,.spiritual-journal{padding:13px}}
+
+/* Same persistent Núcleo instance, placed in the Central on Android. */
+.central-voice-wrap { margin:20px clamp(14px,3.2vw,44px) 0; padding:16px; border:1px solid var(--line-2); border-radius:22px; background:var(--surface); max-width:980px; display:flex; flex-direction:column; gap:8px; }
+.central-voice-wrap .nucleo { height:clamp(380px,62vh,560px); }
+.central-voice-wrap .nucleo-hero { flex-direction:column; text-align:center; gap:8px; padding:4px 0 10px; }
+.central-voice-wrap .nucleo-hero h1 { font-size:1.45rem; }
+.central-voice-wrap .nucleo-hero p { display:block; font-size:.78rem; }
+.central-voice-expand { align-self:flex-end; }
+.nucleo-voice-orb { border-radius:50%; padding:3px; background:none; color:inherit; flex-shrink:0; }
+.nucleo-voice-orb:focus-visible { outline:2px solid var(--accent); }
+.voice-disclosure { margin:4px 0 8px; line-height:1.4; }
+.central-voice-wrap .nucleo-list { min-height:75px; }
+.central-voice-wrap .nucleo-hero .kicker { font-size:.74rem; }
+@media(min-width:1100px){.central-voice-wrap{margin-inline:auto;}}
+@media(max-width:520px){.central-voice-wrap {padding:12px;margin-top:12px;}.central-voice-wrap .nucleo{height:520px;}.central-voice-wrap .nucleo-hero p{font-size:.74rem;}.central-voice-wrap .net-strip{font-size:.72rem;}}

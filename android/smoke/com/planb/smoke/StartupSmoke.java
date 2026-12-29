@@ -288,9 +288,9 @@ public final class StartupSmoke extends Instrumentation {
     }
     private Object probeMaterial(String alias)throws Exception{
         java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
-        Class<?> type=Class.forName(PKG+".AuthenticatedLink$Material");
-        java.lang.reflect.Constructor<?> c=type.getDeclaredConstructor(java.security.PrivateKey.class,java.security.cert.X509Certificate.class);c.setAccessible(true);
-        return c.newInstance(ks.getKey(alias,null),ks.getCertificate(alias));
+        Class<?> type=Class.forName(PKG+".AuthenticatedLink");
+        java.lang.reflect.Method c=type.getDeclaredMethod("material",java.security.PrivateKey.class,java.security.cert.X509Certificate.class);c.setAccessible(true);
+        return c.invoke(null,ks.getKey(alias,null),ks.getCertificate(alias));
     }
     private void probe(Object material,java.net.InetAddress addr,int port,String pin,boolean accepted)throws Exception{
         Class<?> type=Class.forName(PKG+".AuthenticatedLink$Probe");
@@ -319,7 +319,14 @@ public final class StartupSmoke extends Instrumentation {
                 must(((JSONObject)pairingCall(p,"status",new Class<?>[0])).getJSONArray("peers").length()==0,"revocation removes trust");
             }else{
                 String wrong=(hub.startsWith("0")?"1":"0")+hub.substring(1);probe(client,loop,port,wrong,false);
-                probeKey("pb155-ci-untrusted",true);probe(probeMaterial("pb155-ci-untrusted"),loop,port,hub,false);
+                probeKey("pb155-ci-untrusted",true);Object unknown=probeMaterial("pb155-ci-untrusted");probe(unknown,loop,port,hub,false);
+                // A delegated certificate signed by an untrusted root cannot borrow the approved root.
+                java.lang.reflect.Field chain=client.getClass().getDeclaredField("chain"),key=unknown.getClass().getDeclaredField("key");
+                chain.setAccessible(true);key.setAccessible(true);
+                java.security.cert.X509Certificate[] goodChain=(java.security.cert.X509Certificate[])chain.get(client),badChain=(java.security.cert.X509Certificate[])chain.get(unknown);
+                java.lang.reflect.Constructor<?> materialCtor=client.getClass().getDeclaredConstructor(java.security.PrivateKey.class,java.security.cert.X509Certificate[].class);materialCtor.setAccessible(true);
+                Object forged=materialCtor.newInstance(key.get(unknown),new java.security.cert.X509Certificate[]{badChain[0],goodChain[1]});
+                probe(forged,loop,port,hub,false);
             }
             must((Integer)pairingCall(server,"successes",new Class<?>[0])==1,"only authenticated probe succeeds");
         }finally{((java.io.Closeable)server).close();}
@@ -473,6 +480,6 @@ public final class StartupSmoke extends Instrumentation {
                 result.putString("stream","PASS: Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, isolated internal browser and confirmed sanitized page capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
-        }catch(Throwable e){result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}
+        }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}
     }
 }

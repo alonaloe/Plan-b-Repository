@@ -89,7 +89,7 @@ final class DevicePairing {
         Identity i=identity();state(i);KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         java.security.cert.X509Certificate cert=(java.security.cert.X509Certificate)ks.getCertificate(ALIAS);
         require(i.id.equals(fingerprint(cert.getPublicKey())),"Identidade TLS incompatível");
-        return new AuthenticatedLink.Material(i.key,cert);
+        return AuthenticatedLink.material(i.key,cert);
     }}
     boolean authorized(PublicKey key)throws Exception{synchronized(LOCK){
         Identity i=identity();JSONArray peers=state(i).getJSONArray("peers");String id=fingerprint(key),encoded=b64(key.getEncoded());

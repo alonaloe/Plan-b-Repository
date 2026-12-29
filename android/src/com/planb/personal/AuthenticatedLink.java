@@ -15,9 +15,37 @@ final class AuthenticatedLink {
     private static final int TIMEOUT=8000, LIMIT=32;
     private static final long TTL=300000;
     static final class Material {
-        final PrivateKey key;final X509Certificate cert;
-        Material(PrivateKey key,X509Certificate cert){this.key=Objects.requireNonNull(key);this.cert=Objects.requireNonNull(cert);}
-        String fingerprint()throws Exception{return DevicePairing.fingerprint(cert.getPublicKey());}
+        final PrivateKey key;final X509Certificate[] chain;
+        Material(PrivateKey key,X509Certificate[] chain){this.key=Objects.requireNonNull(key);this.chain=chain.clone();}
+        String fingerprint()throws Exception{return DevicePairing.fingerprint(chain[1].getPublicKey());}
+    }
+    // The persistent Keystore key signs a short-lived TLS certificate. Conscrypt can
+    // use the ephemeral software EC key without requiring unrestricted raw signing
+    // on the existing Alpha 154 identity. The ephemeral private key stays in memory.
+    static Material material(PrivateKey identity,X509Certificate root)throws Exception{
+        KeyPairGenerator generator=KeyPairGenerator.getInstance("EC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        KeyPair ephemeral=generator.generateKeyPair();
+        long now=System.currentTimeMillis();byte[] serial=new byte[16];new SecureRandom().nextBytes(serial);serial[0]=(byte)((serial[0]&127)|1);
+        // DER AlgorithmIdentifier for ecdsa-with-SHA256 (1.2.840.10045.4.3.2).
+        byte[] algorithm=der(0x30,der(0x06,new byte[]{0x2a,(byte)0x86,0x48,(byte)0xce,0x3d,0x04,0x03,0x02}));
+        byte[] tbs=der(0x30,der(0x02,serial),algorithm,root.getSubjectX500Principal().getEncoded(),
+            der(0x30,utc(now-60000),utc(now+15*60000)),
+            new javax.security.auth.x500.X500Principal("CN=Plan-B TLS session").getEncoded(),ephemeral.getPublic().getEncoded());
+        Signature signature=Signature.getInstance("SHA256withECDSA");signature.initSign(identity);signature.update(tbs);
+        byte[] certificate=der(0x30,tbs,algorithm,der(0x03,new byte[]{0},signature.sign()));
+        X509Certificate leaf=(X509Certificate)CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(certificate));
+        leaf.verify(root.getPublicKey());leaf.checkValidity();
+        return new Material(ephemeral.getPrivate(),new X509Certificate[]{leaf,root});
+    }
+    private static byte[] utc(long ms){
+        java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("yyMMddHHmmss'Z'",Locale.ROOT);f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return der(0x17,f.format(new Date(ms)).getBytes(StandardCharsets.US_ASCII));
+    }
+    private static byte[] der(int tag,byte[]... parts){
+        ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(tag);int length=0;for(byte[] part:parts)length+=part.length;
+        if(length<128)out.write(length);else if(length<=255){out.write(0x81);out.write(length);}else{out.write(0x82);out.write(length>>8);out.write(length&255);}
+        for(byte[] part:parts)out.write(part,0,part.length);return out.toByteArray();
     }
     private interface Pin { boolean accepts(PublicKey key)throws Exception; }
     private static final class Keys extends X509ExtendedKeyManager {
@@ -30,7 +58,7 @@ final class AuthenticatedLink {
         public String chooseServerAlias(String type,Principal[] issuers,Socket socket){return ec(type)?"device":null;}
         @Override public String chooseEngineClientAlias(String[] types,Principal[] issuers,SSLEngine engine){return chooseClientAlias(types,issuers,null);}
         @Override public String chooseEngineServerAlias(String type,Principal[] issuers,SSLEngine engine){return chooseServerAlias(type,issuers,null);}
-        public X509Certificate[] getCertificateChain(String alias){return "device".equals(alias)?new X509Certificate[]{m.cert}:null;}
+        public X509Certificate[] getCertificateChain(String alias){return "device".equals(alias)?m.chain.clone():null;}
         public PrivateKey getPrivateKey(String alias){return "device".equals(alias)?m.key:null;}
     }
     private static final class Trust implements X509TrustManager {
@@ -38,10 +66,16 @@ final class AuthenticatedLink {
         Trust(Pin pin){this.pin=pin;}
         private void check(X509Certificate[] chain)throws CertificateException{
             try{
-                if(chain==null||chain.length!=1)throw new CertificateException("Expected one pinned certificate");
-                chain[0].checkValidity();PublicKey key=chain[0].getPublicKey();
-                DevicePairing.publicKey(DevicePairing.b64(key.getEncoded()));
-                if(!pin.accepts(key))throw new CertificateException("Untrusted device");
+                if(chain==null||chain.length!=2)throw new CertificateException("Expected TLS certificate and identity");
+                X509Certificate leaf=chain[0],root=chain[1];leaf.checkValidity();root.checkValidity();
+                PublicKey key=root.getPublicKey();DevicePairing.publicKey(DevicePairing.b64(key.getEncoded()));
+                DevicePairing.publicKey(DevicePairing.b64(leaf.getPublicKey().getEncoded()));
+                if(!pin.accepts(key)||!leaf.getIssuerX500Principal().equals(root.getSubjectX500Principal())
+                    ||!leaf.getSubjectX500Principal().equals(new javax.security.auth.x500.X500Principal("CN=Plan-B TLS session"))
+                    ||!"1.2.840.10045.4.3.2".equals(leaf.getSigAlgOID())
+                    ||leaf.getNotAfter().getTime()-leaf.getNotBefore().getTime()>16*60000L)
+                    throw new CertificateException("Untrusted device or invalid delegation");
+                leaf.verify(key);
             }catch(Exception e){throw new CertificateException("Device authentication failed",e);}
         }
         public void checkClientTrusted(X509Certificate[] chain,String authType)throws CertificateException{check(chain);}
@@ -49,8 +83,8 @@ final class AuthenticatedLink {
         public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
         void recheck(SSLSocket socket)throws Exception{
             java.security.cert.Certificate[] chain=socket.getSession().getPeerCertificates();
-            if(chain.length!=1||!(chain[0] instanceof X509Certificate))throw new CertificateException("Missing pinned certificate");
-            check(new X509Certificate[]{(X509Certificate)chain[0]});
+            if(chain.length!=2||!(chain[0] instanceof X509Certificate)||!(chain[1] instanceof X509Certificate))throw new CertificateException("Missing pinned identity");
+            check(new X509Certificate[]{(X509Certificate)chain[0],(X509Certificate)chain[1]});
         }
     }
     private static SSLContext context(Material m,Trust trust)throws Exception{
@@ -101,7 +135,7 @@ final class AuthenticatedLink {
                 ScheduledFuture<?> deadline=null;
                 try{
                     deadline=timer.schedule(()->quiet(socket),TIMEOUT,TimeUnit.MILLISECONDS);
-                    socket.setSoTimeout(TIMEOUT);socket.setNeedClientAuth(true);socket.startHandshake();trust.recheck(socket);
+                    socket.setSoTimeout(TIMEOUT);socket.setUseClientMode(false);socket.setNeedClientAuth(true);socket.startHandshake();trust.recheck(socket);
                     DataInputStream in=new DataInputStream(socket.getInputStream());byte[] header=new byte[REQUEST.length],nonce=new byte[32];in.readFully(header);in.readFully(nonce);
                     if(!MessageDigest.isEqual(header,REQUEST))continue;
                     trust.recheck(socket);if(closed)continue;
@@ -124,7 +158,7 @@ final class AuthenticatedLink {
             try{
                 synchronized(this){if(cancelled)throw new IOException("Cancelled");socket=s;}
                 timer.schedule(this::close,TIMEOUT,TimeUnit.MILLISECONDS);
-                s.setEnabledProtocols(protocols(s.getSupportedProtocols()));s.setSoTimeout(TIMEOUT);s.connect(new InetSocketAddress(address,port),4000);s.startHandshake();trust.recheck(s);
+                s.setUseClientMode(true);s.setEnabledProtocols(protocols(s.getSupportedProtocols()));s.setSoTimeout(TIMEOUT);s.connect(new InetSocketAddress(address,port),4000);s.startHandshake();trust.recheck(s);
                 byte[] nonce=new byte[32];new SecureRandom().nextBytes(nonce);OutputStream out=s.getOutputStream();out.write(REQUEST);out.write(nonce);out.flush();
                 DataInputStream in=new DataInputStream(s.getInputStream());byte[] header=new byte[RESPONSE.length],returned=new byte[32];in.readFully(header);in.readFully(returned);
                 if(cancelled||!MessageDigest.isEqual(header,RESPONSE)||!MessageDigest.isEqual(nonce,returned))throw new IOException("Probe rejected");

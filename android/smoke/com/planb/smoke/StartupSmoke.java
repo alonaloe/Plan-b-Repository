@@ -451,11 +451,55 @@ public final class StartupSmoke extends Instrumentation {
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core'))")),"restored SQLite opens");
         close(a);
     }
+    private AlertDialog modelDialog(Activity a)throws Exception{
+        java.lang.reflect.Field f=a.getClass().getDeclaredField("model");f.setAccessible(true);Object m=f.get(a);
+        java.lang.reflect.Field d=m.getClass().getDeclaredField("dialog");d.setAccessible(true);return (AlertDialog)d.get(m);
+    }
+    private static String httpLine(java.io.InputStream in)throws Exception{
+        java.io.ByteArrayOutputStream b=new java.io.ByteArrayOutputStream();int c;
+        while((c=in.read())!=-1&&c!=10){if(c!=13)b.write(c);if(b.size()>8192)throw new java.io.IOException("line");}
+        return b.toString("US-ASCII");
+    }
+    private void checkModel(Activity a)throws Exception{
+        // A protocol fixture, NOT a real language model. Exercise native confirmation and actual HTTP.
+        must("true".equals(js(a,"Boolean(document.querySelector('[data-testid=android-model-panel]'))")),"model panel exists");
+        must("true".equals(js(a,"(()=>{window.pb164Event=null;window.addEventListener('pb:native-model',e=>window.pb164Event=e.detail);PlanBLocal.modelAsk('bad164','https://remote','foo');return true;})()")),"invalid bridge request");
+        waitFor(()->"true".equals(js(a,"window.pb164Event?.id==='bad164'&&window.pb164Event.kind==='error'")),"invalid model denied");
+        must("true".equals(js(a,"(()=>{PlanBLocal.modelAsk('cancel164','fixture:latest','cancel test');return true;})()")),"cancel request");
+        waitFor(()->ui(()->modelDialog(a)!=null),"native model consent");
+        ui(()->{modelDialog(a).getButton(DialogInterface.BUTTON_NEGATIVE).performClick();return null;});
+        waitFor(()->"true".equals(js(a,"window.pb164Event?.id==='cancel164'&&window.pb164Event.kind==='cancel'")),"native cancellation");
+        AtomicReference<Throwable> error=new AtomicReference<>();CountDownLatch done=new CountDownLatch(1);
+        try(java.net.ServerSocket server=new java.net.ServerSocket(11434,4,java.net.InetAddress.getByName("127.0.0.1"))){
+            server.setSoTimeout(15000);
+            Thread fixture=new Thread(()->{try{
+                for(String path:new String[]{"/api/tags","/api/show","/api/generate"})try(java.net.Socket socket=server.accept()){
+                    socket.setSoTimeout(5000);java.io.InputStream in=socket.getInputStream();String line=httpLine(in);must(line.startsWith((path.equals("/api/tags")?"GET ":"POST ")+path+" "),"fixed local route "+line);
+                    int len=0;while(!(line=httpLine(in)).isEmpty()){if(line.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))len=Integer.parseInt(line.substring(15).trim());}
+                    must(len>=0&&len<=20000,"fixture request size");byte[] body=new byte[len];new java.io.DataInputStream(in).readFully(body);
+                    JSONObject payload=len==0?new JSONObject():new JSONObject(new String(body,StandardCharsets.UTF_8));
+                    String result;
+                    if(path.equals("/api/tags"))result="{\"models\":[{\"name\":\"fixture:latest\",\"size\":100,\"digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}";
+                    else if(path.equals("/api/show")){must("fixture:latest".equals(payload.optString("model")),"selected model");result="{\"details\":{\"format\":\"gguf\"},\"capabilities\":[\"completion\"]}";}
+                    else{must(payload.optString("prompt").contains("Trecho original fictício")&&payload.optString("prompt").contains("Resumo")&&!payload.optBoolean("stream",true)&&!payload.has("tools"),"bounded context and no tools");result="{\"done\":true,\"response\":\"PB164 resposta simulada\"}";}
+                    byte[] bytes=result.getBytes(StandardCharsets.UTF_8);java.io.OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "+bytes.length+"\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(bytes);out.flush();
+                }
+            }catch(Throwable e){error.set(e);}finally{done.countDown();}});fixture.setDaemon(true);fixture.start();
+            must("true".equals(js(a,"(()=>{const el=document.querySelector('textarea[aria-label=\"Escrever mensagem ao Núcleo\"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'IA local com memória: fixture:latest | ficticio | Resumo');el.dispatchEvent(new Event('input',{bubbles:true}));return true;})()")),"write model request");
+            waitFor(()->"true".equals(js(a,"!document.querySelector('[data-testid=central-nucleo] button[aria-label=Enviar]').disabled")),"model send enabled");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=central-nucleo] button[aria-label=Enviar]').click();return true;})()")),"ask from Central");
+            waitFor(()->ui(()->modelDialog(a)!=null),"context consent dialog");
+            ui(()->{AlertDialog d=modelDialog(a);must(d.isShowing()&&search(d.getWindow().getDecorView(),"Trecho original fictício",TextView.class,true)!=null,"explicit preview of memory");d.getButton(DialogInterface.BUTTON_POSITIVE).performClick();return null;});
+            must(done.await(15,TimeUnit.SECONDS)&&error.get()==null,"fixture received confined model requests: "+error.get());
+            waitFor(()->"true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/messages','')).data.some(x=>x.meta?.modelConnector===true&&x.content.includes('PB164 resposta simulada')&&x.meta.memorySources?.some(s=>s.title==='PB161 conversa fictícia'))")),"generated fixture reply persisted with sources");
+            must("true".equals(js(a,"window.pb163Cards===JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data)")),"generation did not modify cards");
+        }
+    }
     private void checkReleaseControl(Activity panel)throws Exception{
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 163"),"installed version from package manager");
+        must(has(a,"Versão instalada: Alpha 164"),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
@@ -543,7 +587,7 @@ public final class StartupSmoke extends Instrumentation {
             waitFor(()->"true".equals(js(a,"Boolean(location.hash.startsWith('#/mapas?')&&location.hash.includes('cartao=')&&document.querySelector('.drawer .title-input')?.value==='PB161 conversa fictícia')")),"original card opened");
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after recall source");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=memory-source]'))")),"retained reply and Central");
-            checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
+            checkModel(a);checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
             must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
             waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
         }else{
@@ -595,7 +639,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

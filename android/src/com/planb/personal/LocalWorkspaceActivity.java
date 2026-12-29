@@ -22,6 +22,7 @@ public final class LocalWorkspaceActivity extends Activity {
     private volatile LocalStore store;
     private WebView web;
     private NativeVoice voice;
+    private NativeLocalModel model;
     private TextView status;
     private AlertDialog favoriteBackupDialog;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -34,7 +35,7 @@ public final class LocalWorkspaceActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);sc.addView(bar);
         addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Desenvolvimento",()->startActivity(new Intent(this,ReleaseControlActivity.class)));root.addView(sc);
         status=new TextView(this);status.setTextColor(0xffe6ae62);status.setPadding(12,7,12,7);status.setText("Preparando Plan-B no telefone…");root.addView(status);
-        voice=new NativeVoice(this,this::voiceEvent);
+        voice=new NativeVoice(this,this::voiceEvent);model=new NativeLocalModel(this,this::modelEvent);
         web=new WebView(this);web.setBackgroundColor(0xff151310);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         worker.execute(()->{
             LocalStore created=null;try{created=new LocalStore(getApplicationContext());}catch(Exception ignored){}
@@ -67,7 +68,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 163 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 164 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }
@@ -80,6 +81,8 @@ public final class LocalWorkspaceActivity extends Activity {
         @JavascriptInterface public void voiceCancel(String id){runOnUiThread(()->{if(voiceAllowed())voice.cancelListen(id);});}
         @JavascriptInterface public void voiceSpeak(String id,String text,double rate){runOnUiThread(()->{if(voiceAllowed()){if(resumed)voice.speak(id,text,rate);else voiceEvent(id,"error","Abra o Plan-B para ouvir a resposta.");}});}
         @JavascriptInterface public void voiceStop(){runOnUiThread(()->{if(voice!=null)voice.stopSpeech();});}
+        @JavascriptInterface public void modelAsk(String id,String name,String prompt){runOnUiThread(()->{if(voiceAllowed()&&model!=null){if(resumed)model.ask(id,name,prompt);else modelEvent(id,"error","Abra o Plan-B antes de consultar.");}});}
+        @JavascriptInterface public void modelCancel(String id){runOnUiThread(()->{if(model!=null)model.cancel(id);});}
         @JavascriptInterface public void openCapture(){runOnUiThread(()->LocalWorkspaceActivity.this.openCapture());}
     }
     private boolean voiceAllowed(){return !dead&&voice!=null&&web!=null&&trusted(Uri.parse(web.getUrl()==null?"":web.getUrl()));}
@@ -87,6 +90,12 @@ public final class LocalWorkspaceActivity extends Activity {
         if(!voiceAllowed())return;
         try{JSONObject detail=new JSONObject().put("id",id).put("kind",kind).put("text",text);
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('pb:native-voice',{detail:"+detail.toString()+"}))",null);
+        }catch(Exception ignored){}
+    }
+    private void modelEvent(String id,String kind,String text){
+        if(!voiceAllowed())return;
+        try{JSONObject detail=new JSONObject().put("id",id).put("kind",kind).put("text",text);
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('pb:native-model',{detail:"+detail.toString()+"}))",null);
         }catch(Exception ignored){}
     }
     private void openCapture(){if(!dead)startActivity(new Intent(this,MainActivity.class).setAction("com.planb.OPEN_CAPTURE"));}
@@ -153,7 +162,7 @@ public final class LocalWorkspaceActivity extends Activity {
         }catch(Exception e){message("Backup de favoritos inválido, grande demais ou incompatível com a lista atual. Nenhum favorito foi importado.",false);}
     }
     private void message(String text,boolean reload){runOnUiThread(()->{if(dead)return;status.setText(text);if(reload&&web!=null)web.reload();});}
-    @Override protected void onPause(){resumed=false;if(voice!=null)voice.stopSpeech();if(web!=null)web.onPause();super.onPause();}
+    @Override protected void onPause(){resumed=false;if(model!=null)model.pause();if(voice!=null)voice.stopSpeech();if(web!=null)web.onPause();super.onPause();}
     @Override protected void onResume(){super.onResume();resumed=true;if(web!=null)web.onResume();}
-    @Override protected void onDestroy(){dead=true;if(voice!=null){voice.close();voice=null;}if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){dead=true;if(model!=null){model.close();model=null;}if(voice!=null){voice.close();voice=null;}if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
 }

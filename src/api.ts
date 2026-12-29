@@ -141,7 +141,7 @@ export type PanelField = { key: string; label: string; type: string };
 export type Panel = { id: number; name: string; icon: string; description: string; fields: PanelField[]; rowCount?: number };
 export type PanelRow = { id: number; panelId: number; data: Record<string, string>; createdAt: string };
 import type { MemorySource } from "./androidMemory";
-export type Message = { id: number; role: "user" | "assistant"; content: string; actions: Array<{ tool: string; summary: string }>; meta?: { model?: string; cloud?: boolean; cloudUsage?: {inputTokens:number|null;outputTokens:number|null}; steps?: number; rating?: number; offline?: boolean; undoToken?: string; undoDone?: boolean; memorySources?: MemorySource[]; files?: Array<{ name: string; mime: string }> }; createdAt: string };
+export type Message = { id: number; role: "user" | "assistant"; content: string; actions: Array<{ tool: string; summary: string }>; meta?: { model?: string; modelConnector?: boolean; cloud?: boolean; cloudUsage?: {inputTokens:number|null;outputTokens:number|null}; steps?: number; rating?: number; offline?: boolean; undoToken?: string; undoDone?: boolean; memorySources?: MemorySource[]; files?: Array<{ name: string; mime: string }> }; createdAt: string };
 export type Lesson = { id: number; text: string; source: string; active: boolean; createdAt: string };
 export type Improvement = { id: number; title: string; description: string; area: string; priority: string; status: string; source: string; createdAt: string };
 export type AppItem = { id: number; name: string; description: string; icon: string; updatedAt: string; versions: number };

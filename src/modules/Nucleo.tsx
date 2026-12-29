@@ -14,7 +14,8 @@ import { Markdown } from "../md";
 import { localNucleo,type LocalReply } from "../localNucleo";
 import { parsePermission, type PermissionMode } from "../nucleoPermissions";
 import { consumeToolEvents, validatedNav, type ToolEvent } from "../nucleoEvents";
-import {validMemorySources,type MemorySource} from "../androidMemory";
+import {validMemorySources,memoryQueryPath,formatAndroidMemory,type MemorySource} from "../androidMemory";
+import {isModelCommand,parseModelCommand,modelPrompt,askAndroidModel} from "../androidModel";
 import { offlineChat } from "../offline";
 const desktopHost=isDesktop&&!isAndroid;
 
@@ -277,7 +278,7 @@ function Bubble({ m, onRate, onUndo, onSpeak, onOpenSource }: { m: Message; onOp
       )}
       {m.role === "assistant" && (
         <div className="bubble-foot">
-          {m.meta?.cloud ? <span className="muted"><Globe size={11}/> Claude online · {m.meta.model}{m.meta.cloudUsage?.outputTokens!=null?" · "+m.meta.cloudUsage.outputTokens+" tokens de saída":""}</span> : m.meta?.offline ? <span className="muted"><WifiOff size={11} /> {m.meta.model ? "IA local · "+m.meta.model : "modo local"}</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
+          {m.meta?.modelConnector ? <span className="muted"><Cpu size={11}/> Motor no aparelho · {m.meta.model}</span> : m.meta?.cloud ? <span className="muted"><Globe size={11}/> Claude online · {m.meta.model}{m.meta.cloudUsage?.outputTokens!=null?" · "+m.meta.cloudUsage.outputTokens+" tokens de saída":""}</span> : m.meta?.offline ? <span className="muted"><WifiOff size={11} /> {m.meta.model ? "IA local · "+m.meta.model : "modo local"}</span> : m.meta?.model ? <span className="muted"><Cpu size={11} /> {m.meta.model}</span> : null}
           <div className="spacer" />
           {isDesktop && m.meta?.undoToken && (m.meta.undoDone ? <span className="muted small">Desfeito</span> : <button className="chip" disabled={undoing} onClick={async () => {
             if (!confirm("Desfazer a criação deste registro local? A operação não altera sua conta bancária nem registros de terceiros.")) return;
@@ -319,6 +320,8 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
   const followRef = useRef(followScreens);
   followRef.current = followScreens;
   const sendLock = useRef(false);
+  const modelAbort=useRef<AbortController|null>(null);
+  useEffect(()=>()=>modelAbort.current?.abort(),[]);
   const [permission, setPermission] = useState<PermissionMode>("organizar");
   const permissionRef = useRef(permission);
   permissionRef.current = permission;
@@ -504,11 +507,19 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
   }
 
   async function sendLocal(t: string, selected: PermissionMode) {
-    let r:LocalReply = isAndroid&&/^(oi|olá|ola|bom dia|boa tarde|boa noite)[!.?]*$/i.test(t.trim())
+    let usedModel: string | undefined, usedCloud=false, cloudUsage:AssistantAnswer["usage"];
+    let modelConnector=false;
+    let r:LocalReply;
+    if(isAndroid&&isModelCommand(t)){
+      const controller=new AbortController();modelAbort.current=controller;
+      try{const req=parseModelCommand(t);const raw=req.query?await api.get<unknown>(memoryQueryPath({kind:"all",query:req.query})):undefined;const context=modelPrompt(req,req.query?formatAndroidMemory(raw):undefined);const reply=await askAndroidModel(req.model,context.prompt,controller.signal);usedModel=req.model;modelConnector=true;
+        r={text:"Resposta do motor experimental (verifique as informações):\n"+reply,actions:[],changed:false,memorySources:context.sources};
+      }catch(e){r={text:e instanceof Error?e.message:"Consulta indisponível.",actions:[],changed:false,memorySources:[]};}
+      finally{modelAbort.current=null;}
+    }else r = isAndroid&&/^(oi|olá|ola|bom dia|boa tarde|boa noite)[!.?]*$/i.test(t.trim())
       ? {text:"Olá! Estou aqui. Posso consultar seus registros, abrir módulos e ajudar a organizar o Plan-B.",actions:[],changed:false}
       : await localNucleo(t, spaces, selected);
-    let usedModel: string | undefined, usedCloud=false, cloudUsage:AssistantAnswer["usage"];
-    if(isAndroid&&r.needsAssistant){r={text:"Ainda não tenho um modelo generativo no telefone. Posso consultar tarefas e saldo, abrir módulos e organizar registros por comandos explícitos. Para perguntas gerais, abra o ChatGPT no navegador do Plan-B.",actions:[],changed:false};}
+    if(isAndroid&&r.needsAssistant){r={text:"Não há modelo generativo embarcado. Você pode usar o conector experimental IA local ou o ChatGPT no navegador. Posso consultar tarefas e saldo, abrir módulos e organizar registros por comandos explícitos. Para perguntas gerais, abra o ChatGPT no navegador do Plan-B.",actions:[],changed:false};}
     if(desktopHost && r.needsAssistant){
       const online=engine==="cloud";
       try{
@@ -524,8 +535,8 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
       }finally{if(!online)void refreshAssistant();}
     }
     const now = new Date().toISOString();
-    const meta={offline:!usedCloud,undoToken:r.undoToken,...(r.memorySources!==undefined?{memorySources:r.memorySources}:{}),...(usedModel?{model:usedModel}:{}),...(usedCloud?{cloud:true,cloudUsage}:{})};
-    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:!usedCloud,...(usedCloud?{cloud:true}:{})}},{role:"assistant",content:r.text,actions:r.actions,meta}]});
+    const meta={offline:!usedCloud&&!modelConnector,...(modelConnector?{modelConnector:true}:{}),undoToken:r.undoToken,...(r.memorySources!==undefined?{memorySources:r.memorySources}:{}),...(usedModel?{model:usedModel}:{}),...(usedCloud?{cloud:true,cloudUsage}:{})};
+    if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:!usedCloud&&!modelConnector,...(usedCloud?{cloud:true}:{})}},{role:"assistant",content:r.text,actions:r.actions,meta}]});
     else { offlineChat.add({ role: "user", content: t, createdAt: now }); offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now }); }
     finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta, createdAt: now }, r.navigate, r.changed);
   }
@@ -542,7 +553,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
       if(cloudStatus?.mode!=="online"||!cloudStatus.configured||!cloudModel){toast("Claude não está disponível. Selecione IA local ou conecte novamente.","erro");return;}
       if(!confirm("Enviar esta pergunta ao Claude pela internet? Comandos locais explícitos continuam no computador. "+(includeRecent?"Esta consulta poderá incluir até 6 mensagens de trocas online anteriores. ":"Somente o texto atual será enviado. ")+"Não serão enviados anexos, arquivos, perfil ou banco de dados. Pode haver cobrança na sua conta Claude."))return;
     }
-    const selected = voiceConsultation ? "consulta" : permissionRef.current;
+    const selected = voiceConsultation||(isAndroid&&isModelCommand(t)) ? "consulta" : permissionRef.current;
     if (selected === "administrar" && !confirm("Autorizar esta mensagem a alterar configurações, lições e mini-apps? Exclusões automáticas continuam bloqueadas.")) return;
     sendLock.current = true;
     if (isDesktop) closeSettings(false);
@@ -556,7 +567,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
     setMsgs((m) => [...(m ?? []), temp]);
     setState("thinking");
     try {
-      if (!net.online) {
+      if (isAndroid||!net.online) {
         if (sending.length) toast(isDesktop?"O chat Desktop de texto não envia anexos ao motor escolhido; enviei só o texto.":"Sem internet os arquivos não podem ser analisados; enviei só o texto.", "erro");
         await sendLocal(t, selected);
         return;
@@ -677,7 +688,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
           <div>
             <div className="kicker">{name} · inteligência central</div>
             <h1>{isAndroid?"Como posso ajudar?":"Fale, e o Plan-B faz."}</h1>
-            <p className="muted">{isAndroid?"Fale ou escreva. Experimente “buscar memória” seguido de um assunto. Perguntas gerais ainda dependem do ChatGPT no navegador.":isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
+            <p className="muted">{isAndroid?"Fale ou escreva. Experimente “buscar memória” seguido de um assunto. Para perguntas gerais, use o ChatGPT no navegador ou um motor local compatível instalado separadamente.":isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
           </div>
         </div>
       )}
@@ -869,6 +880,8 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
           </div>
         )}
         {isAndroid&&<p className="small muted voice-disclosure">Microfone: serviço de reconhecimento do Android (pode usar internet). Voz: síntese local em português, se instalada. A fala direta só consulta; para organizar, revise e envie.</p>}
+        {isAndroid&&<details className="small" data-testid="android-model-panel"><summary>IA generativa experimental</summary><p className="muted">Requer serviço compatível com Ollama no próprio Android (127.0.0.1:11434) e modelo instalado. Não vem com modelo; não usa o PC. Confirme a consulta e revise todo o contexto antes de enviar. Só confie em um motor que não encaminhe dados à nuvem.</p><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button type="button" className="chip" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("IA local: modelo:tag | ");permissionRef.current="consulta";setPermission("consulta");}}>Perguntar ao modelo</button><button type="button" className="chip" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("IA local com memória: modelo:tag | assunto | ");permissionRef.current="consulta";setPermission("consulta");}}>Consultar com memória</button></div></details>}
+        {isAndroid&&state==="thinking"&&modelAbort.current&&<button type="button" className="chip" onClick={()=>modelAbort.current?.abort()}>Cancelar consulta IA</button>}
         {isAndroid&&<button type="button" className="chip" data-testid="memory-query-help" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("Buscar memória: ");permissionRef.current="consulta";setPermission("consulta");}}>Buscar na memória</button>}
         <form className="nucleo-form" onSubmit={(e) => { e.preventDefault(); send(text); }}>
           <button type="button" disabled={state==="thinking"} className={`mic ${state === "listening" ? "mic-on" : ""}`} onClick={toggleMic} aria-label={state === "listening" ? "Parar de ouvir" : "Falar"}>

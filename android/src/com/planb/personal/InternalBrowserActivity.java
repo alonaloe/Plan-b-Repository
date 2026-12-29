@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.content.res.Configuration;
 import android.view.WindowInsets;
 import android.view.View;
 import android.text.InputType;
@@ -15,7 +16,10 @@ import java.net.URI;
 
 /** Separate browser surface. No PlanBLocal bridge, no account/cookie extraction, no app-link intents. */
 public final class InternalBrowserActivity extends Activity {
-    private WebView browser;
+    private WebView browser,primary,chatPanel;
+    private LinearLayout paneHost;
+    private Button primaryTab,chatTab,splitButton;
+    private boolean split=false;
     private EditText address;
     private TextView notice;
     private AlertDialog captureDialog,favoriteDialog,providerDialog,setupDialog;
@@ -25,8 +29,12 @@ public final class InternalBrowserActivity extends Activity {
     private LinearLayout favoriteList;
     private ScrollView sidebar;
     private String linkedChat;
+    private static boolean reservedHost(String host){
+        if(host==null)return false;String h=host.toLowerCase(java.util.Locale.ROOT);while(h.endsWith("."))h=h.substring(0,h.length()-1);
+        return h.equals("planb.local")||h.equals("localhost")||h.endsWith(".localhost");
+    }
     private static boolean valid(String url){
-        try{URI u=new URI(url);String h=u.getHost();return "https".equals(u.getScheme())&&h!=null&&u.getUserInfo()==null&&!h.equalsIgnoreCase("planb.local")&&!h.equalsIgnoreCase("localhost")&&!h.endsWith(".localhost")&&u.getPort()==-1;}
+        try{URI u=new URI(url);String h=u.getHost();return "https".equals(u.getScheme())&&h!=null&&u.getUserInfo()==null&&!reservedHost(h)&&u.getPort()==-1;}
         catch(Exception e){return false;}
     }
     @Override public void onCreate(Bundle saved){
@@ -36,30 +44,75 @@ public final class InternalBrowserActivity extends Activity {
         HorizontalScrollView sc=new HorizontalScrollView(this);LinearLayout actions=new LinearLayout(this);sc.addView(actions);root.addView(sc);
         button(actions,"Plan-B",this::finish);button(actions,"Voltar",()->{if(browser.canGoBack())browser.goBack();});button(actions,"Recarregar",()->browser.reload());
         button(actions,"Opera integrado",()->openOpera(currentUrl(),true));button(actions,"Opera completo",()->openOpera(currentUrl(),false));button(actions,"Chrome",()->external(true));
+        LinearLayout panes=new LinearLayout(this);panes.setOrientation(LinearLayout.HORIZONTAL);
+        primaryTab=paneButton(panes,"Página",()->selectPane(false));
+        chatTab=paneButton(panes,"Painel ChatGPT",()->selectPane(true));
+        splitButton=paneButton(panes,"Dividir",this::toggleSplit);root.addView(panes);
         LinearLayout nav=new LinearLayout(this);address=new EditText(this);address.setSingleLine(true);address.setHint("Endereço HTTPS");address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);nav.addView(address,new LinearLayout.LayoutParams(0,-2,1));button(nav,"Ir",()->navigate(address.getText().toString().trim()));root.addView(nav);
         LinearLayout capture=new LinearLayout(this);button(capture,"Meus apps",this::toggleFavorites);button(capture,"Guardar página",this::capturePage);root.addView(capture);
         operaSetup=new OperaSetup(this);
         prepareButton=new Button(this);prepareButton.setText("Preparar Opera");prepareButton.setAllCaps(false);prepareButton.setOnClickListener(v->prepareOpera(currentUrl()));
         root.addView(prepareButton,new LinearLayout.LayoutParams(-1,-2));
         prepareButton.setVisibility(Browser.isOperaDetected(this)?View.GONE:View.VISIBLE);
-        notice=new TextView(this);notice.setTextColor(0xffe6ae62);notice.setPadding(12,6,12,6);notice.setText("Navegador interno Plan-B · sessão própria, sem acesso ao banco");root.addView(notice);
+        notice=new TextView(this);notice.setTextColor(0xffe6ae62);notice.setPadding(12,6,12,6);notice.setText("Plan-B Browser · páginas independentes, sessão WebView compartilhada; sem acesso direto ao banco");root.addView(notice);
         favorites=new FavoriteApps(this);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.HORIZONTAL);
         sidebar=new ScrollView(this);sidebar.setFillViewport(true);sidebar.setBackgroundColor(0xff26211b);
         favoriteList=new LinearLayout(this);favoriteList.setOrientation(LinearLayout.VERTICAL);favoriteList.setPadding(dp(8),dp(8),dp(8),dp(8));sidebar.addView(favoriteList);
         content.addView(sidebar,new LinearLayout.LayoutParams(dp(216),-1));sidebar.setVisibility(View.GONE);
-        browser=new WebView(this);content.addView(browser,new LinearLayout.LayoutParams(0,-1,1));root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
-        WebSettings s=browser.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(browser,false);
-        browser.setWebChromeClient(new WebChromeClient(){@Override public void onPermissionRequest(PermissionRequest request){request.deny();}});
-        browser.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(valid(r.getUrl().toString()))return false;if(r.isForMainFrame())notice.setText("Abertura de aplicativo externo bloqueada. Use Opera ou Chrome explicitamente.");return true;}
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){String host=r.getUrl().getHost();if("planb.local".equalsIgnoreCase(host))return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",new java.util.HashMap<>(),new java.io.ByteArrayInputStream(new byte[0]));return null;}
-            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();notice.setText("Certificado HTTPS inválido. Conexão bloqueada.");}
-            @Override public void onPageFinished(WebView v,String url){if(valid(url))address.setText(url);}
-        });
-        String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);
+        paneHost=new LinearLayout(this);content.addView(paneHost,new LinearLayout.LayoutParams(0,-1,1));
+        primary=createPane();browser=primary;paneHost.addView(primary,new LinearLayout.LayoutParams(-1,-1));
+        root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();
     }
+    private WebView createPane(){
+        WebView view=new WebView(this);
+        WebSettings s=view.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view,false);
+        view.setWebChromeClient(new WebChromeClient(){@Override public void onPermissionRequest(PermissionRequest request){request.deny();}});
+        view.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(valid(r.getUrl().toString()))return false;if(v==browser&&r.isForMainFrame())notice.setText("Abertura de aplicativo externo bloqueada. Use Opera ou Chrome explicitamente.");return true;}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){String host=r.getUrl().getHost();if(reservedHost(host))return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",new java.util.HashMap<>(),new java.io.ByteArrayInputStream(new byte[0]));return null;}
+            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();if(v==browser)notice.setText("Certificado HTTPS inválido. Conexão bloqueada.");}
+            @Override public void onPageFinished(WebView v,String url){if(v==browser&&valid(url))address.setText(url);}
+        });
+        // Touch or focus selects the pane without consuming the webpage's event.
+        view.setOnTouchListener((v,e)->{if(e.getAction()==android.view.MotionEvent.ACTION_DOWN&&split&&browser!=view)activate(view);return false;});
+        return view;
+    }
+    private Button paneButton(LinearLayout row,String label,Runnable action){
+        Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setOnClickListener(v->action.run());row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;
+    }
+    private void ensureChat(){
+        if(chatPanel!=null)return;
+        chatPanel=createPane();paneHost.addView(chatPanel,new LinearLayout.LayoutParams(-1,-1));
+        chatPanel.loadUrl(linkedChat==null?Policy.CHATGPT:linkedChat);
+    }
+    private void activate(WebView selected){
+        browser=selected;String url=selected.getUrl();address.setText(valid(url)?url:(selected==chatPanel?(linkedChat==null?Policy.CHATGPT:linkedChat):""));
+        primaryTab.setSelected(selected==primary);chatTab.setSelected(selected==chatPanel);
+        primaryTab.setTextColor(selected==primary?0xffe6ae62:0xfff0e4d0);chatTab.setTextColor(selected==chatPanel?0xffe6ae62:0xfff0e4d0);
+        notice.setText(selected==chatPanel?"Painel ChatGPT ativo · sessão WebView compartilhada; sem acesso direto ao banco":"Página ativa · sessão WebView compartilhada; sem acesso direto ao banco");
+    }
+    private void selectPane(boolean chat){
+        hideFavorites();if(chat)ensureChat();activate(chat?chatPanel:primary);layoutPanes();
+    }
+    private void toggleSplit(){
+        hideFavorites();if(!split)ensureChat();split=!split;layoutPanes();
+    }
+    private void layoutPanes(){
+        if(paneHost==null||primary==null)return;
+        boolean wide=getResources().getConfiguration().screenWidthDp>=600;
+        paneHost.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){
+            w.setVisibility(split||w==browser?View.VISIBLE:View.GONE);
+            w.setLayoutParams(split?(wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1)):new LinearLayout.LayoutParams(-1,-1));
+        }
+        splitButton.setText(split?"Uma página":"Dividir");splitButton.setSelected(split);
+        primaryTab.setSelected(browser==primary);chatTab.setSelected(browser==chatPanel);
+        primaryTab.setTextColor(browser==primary?0xffe6ae62:0xfff0e4d0);chatTab.setTextColor(browser==chatPanel?0xffe6ae62:0xfff0e4d0);
+    }
+    @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);hideFavorites();layoutPanes();}
     private void button(LinearLayout row,String name,Runnable click){Button b=new Button(this);b.setText(name);b.setOnClickListener(v->click.run());row.addView(b);}
     private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}address.setText(url);browser.loadUrl(url);}
     private int dp(int value){return Math.round(getResources().getDisplayMetrics().density*value);}
@@ -135,8 +188,10 @@ public final class InternalBrowserActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        if(primary!=null)primary.onResume();if(chatPanel!=null)chatPanel.onResume();
         if(prepareButton!=null)prepareButton.setVisibility(Browser.isOperaDetected(this)?View.GONE:View.VISIBLE);
     }
+    @Override protected void onPause(){if(primary!=null)primary.onPause();if(chatPanel!=null)chatPanel.onPause();super.onPause();}
     private void prepareOpera(String target){
         if(operaSetup==null)return;
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Preparar Opera").setNegativeButton("Fechar",null);
@@ -191,5 +246,5 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void external(boolean chrome){String url=browser.getUrl();if(!valid(url))url=Policy.CHATGPT;final String target=url;new AlertDialog.Builder(this).setTitle(chrome?"Abrir no Chrome?":"Abrir no Opera?").setMessage("A sessão do navegador externo é separada. O site pode solicitar login novamente.").setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,w)->Browser.openExternal(this,target,chrome)).show();}
     @Override public void onBackPressed(){if(sidebar!=null&&sidebar.getVisibility()==View.VISIBLE){hideFavorites();return;}if(browser!=null&&browser.canGoBack())browser.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}if(browser!=null){browser.stopLoading();browser.destroy();browser=null;}super.onDestroy();}
+    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}browser=primary=chatPanel=null;super.onDestroy();}
 }

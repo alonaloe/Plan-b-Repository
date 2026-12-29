@@ -1,5 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.smoke">
-  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
-  <application android:label="Plan-B CI smoke"/>
-  <instrumentation android:name=".StartupSmoke" android:targetPackage="com.planb.personal" android:functionalTest="true"/>
-</manifest>

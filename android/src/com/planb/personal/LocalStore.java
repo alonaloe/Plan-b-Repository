@@ -19,7 +19,7 @@ final class LocalStore implements AutoCloseable {
     static final int MAX_BACKUP=24*1024*1024;
     private final SQLiteDatabase db;
     private final JSONObject schema,defaults;
-    private static final String VERSION="2.5-android-alpha.162";
+    private static final String VERSION="2.5-android-alpha.163";
     private static final Set<String> READ_ONLY=new HashSet<>(Arrays.asList("financeMovements","geoNetworks","conversationArchives","rateObservations","apps"));
     static class Failure extends Exception {final int status;Failure(int s,String m){super(m);status=s;}}
     static void check(boolean ok,int code,String msg)throws Failure{if(!ok)throw new Failure(code,msg);}
@@ -168,9 +168,38 @@ final class LocalStore implements AutoCloseable {
         catch(Exception e){try{return obj("status",400,"data",obj("error","Pedido inválido ou motor local indisponível")).toString();}catch(Exception ignored){}}
         return "{\"status\":500,\"data\":{\"error\":\"Motor local indisponível\"}}";
     }
+    // Only scan authorized local card fields; never return the whole database to the UI.
+    private JSONObject searchMemory(Uri u)throws Exception{
+        check(u.getQueryParameterNames().equals(new HashSet<>(Arrays.asList("q","kind")))&&u.getQueryParameters("q").size()==1&&u.getQueryParameters("kind").size()==1,400,"Consulta inválida");
+        String q=u.getQueryParameter("q"),kind=u.getQueryParameter("kind");
+        check(q!=null&&q.length()<=MemorySearch.MAX_QUERY&&MemorySearch.validKind(kind),400,"Consulta inválida");
+        List<String> terms=MemorySearch.terms(q);
+        check(!terms.isEmpty()&&terms.size()<=MemorySearch.MAX_TERMS,400,"Informe até 10 palavras de busca.");
+        long count=0;try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM records WHERE kind=?",new String[]{"cards"})){if(c.moveToFirst())count=c.getLong(0);}
+        int scanned=0,chars=0,total=0;List<MemorySearch.Hit> hits=new ArrayList<>();
+        try(Cursor c=db.rawQuery("SELECT id,data FROM records WHERE kind=? AND length(data)<=? ORDER BY id DESC LIMIT ?",new String[]{"cards",String.valueOf(MemorySearch.MAX_ROW),String.valueOf(MemorySearch.MAX_SCAN)})){
+            while(c.moveToNext()){
+                String raw=c.getString(1);if(raw.length()>MemorySearch.MAX_CHARS-chars)break;
+                chars+=raw.length();scanned++;
+                JSONObject card=new JSONObject(raw),data=card.optJSONObject("data");
+                String type=MemorySearch.kind(card.optString("type"),data!=null&&"pb-conversation-v1".equals(data.optString("conversationArchive")),data!=null&&"pb-spirituality-v1".equals(data.optString("spirituality")));
+                if(type.isEmpty()||!("all".equals(kind)||kind.equals(type)))continue;
+                String title=card.optString("title"),body=card.optString("body"),reference="spirituality".equals(type)&&data!=null?data.optString("spiritualReference"):"";
+                long id=c.getLong(0),space=card.optLong("spaceId");
+                if(id<=0||space<=0||id>9007199254740991L||space>9007199254740991L)continue;
+                int score=MemorySearch.score(title,body,reference,terms);if(score<0)continue;
+                total++;
+                MemorySearch.retain(hits,new MemorySearch.Hit(id,space,MemorySearch.cut(MemorySearch.clean(title),160),type,MemorySearch.excerpt(body,reference,terms),score));
+            }
+        }
+        JSONArray result=new JSONArray();
+        for(MemorySearch.Hit h:hits)result.put(obj("cardId",h.id,"spaceId",h.spaceId,"title",h.title,"kind",h.kind,"excerpt",h.excerpt));
+        return obj("total",total,"partial",count>scanned,"items",result,"scanned",scanned);
+    }
     private Object route(String method,Uri u,JSONObject b)throws Exception{
         List<String> p=u.getPathSegments();check(p.size()>=2&&p.get(0).equals("api")&&p.size()<=4,404,"Rota indisponível");
         String kind=p.get(1);boolean get=method.equals("GET");String action=p.size()>2?p.get(2):"";
+        if(kind.equals("nucleo-memory")){check(p.size()==2&&get&&b.length()==0,405,"Memória somente leitura");return searchMemory(u);}
         if(p.size()==2&&get){
             if(kind.equals("ping"))return obj("ok",true,"mode","local","version",VERSION,"instance",meta("instance"));
             if(kind.equals("status"))return obj("ok",true,"version",VERSION,"dbMs",0,"cards",list("cards").length(),"spaces",list("spaces").length(),"memories",list("memories").length(),"errors",0);

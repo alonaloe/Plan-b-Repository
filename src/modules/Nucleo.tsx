@@ -5,15 +5,16 @@ import "./NucleoDesktop.css";
 import AISetupPanel from "./AISetupPanel";
 import {DesktopModeBadge} from "./Autopilot";
 import PersonalRecall from "./PersonalRecall";
-import { api, OfflineError, type JobView, type Message } from "../api";
+import { api, OfflineError, type JobView, type Message, type Card } from "../api";
 import { MODEL_LABEL, useApp, type Nav } from "../store";
 import { listen, speak, stopSpeaking, voiceSupported } from "../voice";
 import { useToast } from "../ui";
 import { useNet, ping, isDesktop, isAndroid } from "../net";
 import { Markdown } from "../md";
-import { localNucleo } from "../localNucleo";
+import { localNucleo,type LocalReply } from "../localNucleo";
 import { parsePermission, type PermissionMode } from "../nucleoPermissions";
 import { consumeToolEvents, validatedNav, type ToolEvent } from "../nucleoEvents";
+import {validMemorySources,type MemorySource} from "../androidMemory";
 import { offlineChat } from "../offline";
 const desktopHost=isDesktop&&!isAndroid;
 
@@ -256,16 +257,19 @@ export async function followJob(id: string, onUpdate: (j: JobView) => void): Pro
   }
 }
 
-function Bubble({ m, onRate, onUndo, onSpeak }: { m: Message; onSpeak:(text:string)=>void; onRate: (m: Message, r: 1 | -1, comment?: string) => void; onUndo: (token: string) => Promise<void> }) {
+function Bubble({ m, onRate, onUndo, onSpeak, onOpenSource }: { m: Message; onOpenSource:(source:MemorySource)=>void; onSpeak:(text:string)=>void; onRate: (m: Message, r: 1 | -1, comment?: string) => void; onUndo: (token: string) => Promise<void> }) {
   const [undoing, setUndoing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [fix, setFix] = useState("");
   const [copied, setCopied] = useState(false);
   const rated = m.meta?.rating;
+  const memory=isAndroid&&m.role==="assistant"&&Array.isArray(m.meta?.memorySources);
+  const sources=memory?validMemorySources(m.meta?.memorySources):[];
   return (
     <div className={`bubble bubble-${m.role} ${m.meta?.offline ? "bubble-offline" : ""}`}>
       {m.meta?.files?.length ? <div className="bubble-files">{m.meta.files.map((f, i) => <span key={i} className="chip"><FileText size={12} /> {f.name}</span>)}</div> : null}
-      {m.role === "assistant" ? <Markdown text={m.content} /> : <div className="bubble-text">{m.content}</div>}
+      {m.role === "assistant" && !memory ? <Markdown text={m.content} /> : <div className="bubble-text" style={memory?{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}:undefined}>{m.content}</div>}
+      {sources.length>0&&<div className="nucleo-memory-sources" aria-label="Fontes locais">{sources.map((source,i)=><button type="button" className="chip" key={source.cardId+"-"+i} data-testid="memory-source" onClick={()=>onOpenSource(source)}>Abrir fonte {i+1}: {source.title||"Sem título"}</button>)}</div>}
       {m.actions?.length > 0 && !m.actions.every((a) => m.content.includes(a.summary)) && (
         <ul className="bubble-actions">
           {m.actions.map((a, i) => <li key={i}>{a.summary}</li>)}
@@ -301,7 +305,7 @@ function Bubble({ m, onRate, onUndo, onSpeak }: { m: Message; onSpeak:(text:stri
 }
 
 export default function Nucleo({ compact, central, prefill, onPrefillUsed, draftPrefill, onDraftUsed }: { compact?: boolean; central?:boolean; prefill?: string; onPrefillUsed?: () => void; draftPrefill?: string; onDraftUsed?: () => void }) {
-  const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings, openNucleo } = useApp();
+  const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings, openNucleo, closeNucleo } = useApp();
   const toast = useToast();
   const net = useNet();
   const [msgs, setMsgs] = useState<Message[] | null>(null);
@@ -491,8 +495,16 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
     },error=>toast(error,"erro"));
   }
 
+  async function openMemorySource(source:MemorySource){
+    try{
+      const card=await api.get<Card>("/api/cards/"+source.cardId);
+      if(card.id!==source.cardId||card.spaceId!==source.spaceId)throw Error("A fonte mudou de mapa ou não está disponível. Faça uma nova busca.");
+      stopSpeaking();closeNucleo();go({module:"mapas",spaceId:card.spaceId,cardId:card.id});
+    }catch(e){toast((e as Error).message,"erro");}
+  }
+
   async function sendLocal(t: string, selected: PermissionMode) {
-    let r = isAndroid&&/^(oi|olá|ola|bom dia|boa tarde|boa noite)[!.?]*$/i.test(t.trim())
+    let r:LocalReply = isAndroid&&/^(oi|olá|ola|bom dia|boa tarde|boa noite)[!.?]*$/i.test(t.trim())
       ? {text:"Olá! Estou aqui. Posso consultar seus registros, abrir módulos e ajudar a organizar o Plan-B.",actions:[],changed:false}
       : await localNucleo(t, spaces, selected);
     let usedModel: string | undefined, usedCloud=false, cloudUsage:AssistantAnswer["usage"];
@@ -512,7 +524,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
       }finally{if(!online)void refreshAssistant();}
     }
     const now = new Date().toISOString();
-    const meta={offline:!usedCloud,undoToken:r.undoToken,...(usedModel?{model:usedModel}:{}),...(usedCloud?{cloud:true,cloudUsage}:{})};
+    const meta={offline:!usedCloud,undoToken:r.undoToken,...(r.memorySources!==undefined?{memorySources:r.memorySources}:{}),...(usedModel?{model:usedModel}:{}),...(usedCloud?{cloud:true,cloudUsage}:{})};
     if (isDesktop) await api.post("/api/messages", {items: [{role:"user",content:t,meta:{offline:!usedCloud,...(usedCloud?{cloud:true}:{})}},{role:"assistant",content:r.text,actions:r.actions,meta}]});
     else { offlineChat.add({ role: "user", content: t, createdAt: now }); offlineChat.add({ role: "assistant", content: r.text, actions: r.actions, createdAt: now }); }
     finish({ id: -Date.now(), role: "assistant", content: r.text, actions: r.actions, meta, createdAt: now }, r.navigate, r.changed);
@@ -665,7 +677,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
           <div>
             <div className="kicker">{name} · inteligência central</div>
             <h1>{isAndroid?"Como posso ajudar?":"Fale, e o Plan-B faz."}</h1>
-            <p className="muted">{isAndroid?"Fale ou escreva. O Núcleo usa comandos e dados do telefone; perguntas gerais ainda dependem do ChatGPT no navegador.":isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
+            <p className="muted">{isAndroid?"Fale ou escreva. Experimente “buscar memória” seguido de um assunto. Perguntas gerais ainda dependem do ChatGPT no navegador.":isDesktop ? "Converse com a IA local ou com Claude online e organize seus registros no computador." : "Executa de verdade: mapas, contatos, tarefas, finanças, horas, cifras, painéis, apps que ele mesmo programa e até as configurações do sistema. Lê fotos e PDFs, pesquisa na internet, aprende com suas correções e se aprimora sozinho."}</p>
           </div>
         </div>
       )}
@@ -803,12 +815,12 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
         {msgs?.length === 0 && (
           <div className="suggestions">
             <div className="kicker">Experimente dizer</div>
-            {SUGGESTIONS.slice(0, compact ? 4 : 6).map((s) => (
+            {(isAndroid?["Olá","Buscar memória","O que conversamos sobre Plan-B?","Minhas tarefas"]:SUGGESTIONS).slice(0, compact ? 4 : 6).map((s) => (
               <button key={s} className="suggestion" disabled={state==="listening"||state==="thinking"} onClick={() => send(s)}><Wand2 size={14} /> {s}</button>
             ))}
           </div>
         )}
-        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} onUndo={undoLocal} onSpeak={playResponse} />)}
+        {msgs?.map((m) => <Bubble key={m.id} m={m} onRate={rate} onUndo={undoLocal} onSpeak={playResponse} onOpenSource={openMemorySource} />)}
         {confirmed.length > 0 && <div className="bubble bubble-assistant" aria-live="polite">
           <strong className="small">Ações da execução</strong>
           <ul className="live-events">{confirmed.map(e => <li key={e.seq} className={e.status !== "confirmed" ? "event-failed" : ""}>{e.status === "blocked" ? "Bloqueado" : e.status === "failed" ? "Falhou" : "Confirmado"} · {e.summary}</li>)}</ul>
@@ -857,6 +869,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
           </div>
         )}
         {isAndroid&&<p className="small muted voice-disclosure">Microfone: serviço de reconhecimento do Android (pode usar internet). Voz: síntese local em português, se instalada. A fala direta só consulta; para organizar, revise e envie.</p>}
+        {isAndroid&&<button type="button" className="chip" data-testid="memory-query-help" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("Buscar memória: ");permissionRef.current="consulta";setPermission("consulta");}}>Buscar na memória</button>}
         <form className="nucleo-form" onSubmit={(e) => { e.preventDefault(); send(text); }}>
           <button type="button" disabled={state==="thinking"} className={`mic ${state === "listening" ? "mic-on" : ""}`} onClick={toggleMic} aria-label={state === "listening" ? "Parar de ouvir" : "Falar"}>
             {state === "listening" ? <MicOff size={18} /> : <Mic size={18} />}

@@ -67,7 +67,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 162 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 163 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }

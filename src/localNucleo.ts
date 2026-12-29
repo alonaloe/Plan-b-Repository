@@ -4,10 +4,11 @@ import { canUseTool, type PermissionMode } from "./nucleoPermissions";
 import { api, type Card, type Overview, type Space } from "./api";
 import { cacheGet } from "./offline";
 import {parseRecall,formatRecall,type RecallResult} from "./personalRecall";
-import { isDesktop } from "./net";
+import { isDesktop, isAndroid } from "./net";
+import {parseAndroidMemory,memoryQueryPath,formatAndroidMemory,type MemorySource} from "./androidMemory";
 import type { ModuleId, Nav } from "./store";
 
-export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean; undoToken?: string; needsAssistant?: boolean };
+export type LocalReply = { text: string; actions: Array<{ tool: string; summary: string }>; navigate?: Nav; changed: boolean; undoToken?: string; needsAssistant?: boolean; memorySources?: MemorySource[] };
 
 const strip = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -104,43 +105,52 @@ export async function localNucleo(text: string, spaces: Space[], permission: Per
   const actions: LocalReply["actions"] = [];
   const firstSpace = spaces[0]?.id;
 
+  if(isAndroid){
+    const query=parseAndroidMemory(raw);
+    if(query){
+      if(!query.query.trim()||query.query.length>160)return {text:"Informe um assunto de até 160 caracteres. Por exemplo: buscar memória energia solar.",actions,changed:false,memorySources:[]};
+      const found=formatAndroidMemory(await api.get<unknown>(memoryQueryPath(query)));
+      return {text:found.text,actions:[{tool:"buscar",summary:"Memória do telefone consultada (somente leitura)"}],changed:false,memorySources:found.sources};
+    }
+  }
   if (/^(?:status|estado|resumo) (?:do )?(?:computador|pc|servidor local)[?.!]*$/.test(t)) {
-    if(!isDesktop)return {text:"A saúde do servidor local está disponível no Desktop.",actions,changed:false};
+    if(!isDesktop||isAndroid)return {text:"A saúde do servidor local está disponível no Desktop.",actions,changed:false};
     const h=await api.get<{host:{cores:number;cpuPercent:number|null;memoryFreeMiB:number;memoryTotalMiB:number;diskFreeMiB:number|null;serverRssMiB:number;pressure:string[]};networkMode:string;localAiBusy:boolean;autocontrol:{history:string;recent:{completed:number;blockedOrFailed:number;cancelled:number}}}>("/api/desktop-health");
     return {text:`Servidor local em modo ${h.networkMode}: ${h.host.cores} núcleos lógicos, CPU ${h.host.cpuPercent??"a medir"}%, RAM livre ${h.host.memoryFreeMiB} MiB de ${h.host.memoryTotalMiB} MiB, disco livre ${h.host.diskFreeMiB??"indisponível"} MiB. Processo Plan-B: ${h.host.serverRssMiB} MiB. IA local ${h.localAiBusy?"em consulta":"sem consulta em andamento"}. AutoControl: ${h.autocontrol.history==="available"?h.autocontrol.recent.completed+" operações concluídas no trecho recente":"sem histórico disponível"}. Abra o Autopilot para detalhes.`,actions:[{tool:"ler_diagnosticos",summary:"Saúde do servidor local consultada"}],changed:false};
   }
   if (/^(?:status|estado|resumo) (?:do )?autopilot[?.!]*$/.test(t)) {
-    if (!isDesktop) return {text:"Autopilot está disponível no Desktop.",actions,changed:false};
+    if (!isDesktop||isAndroid) return {text:"Autopilot está disponível no Desktop.",actions,changed:false};
     const [r,m]=await Promise.all([api.get<{enabled:boolean;nextAt:string|null;history:{at:string;counts:{overdue:number;pendingTransactions:number;vehiclesExpired:number}}[]}>("/api/autopilot/status"),api.get<{mode:string}>("/api/desktop-mode")]);
     const last=r.history[0];return {text:`Autopilot ${r.enabled?"ativo":"pausado"}; modo ${m.mode}. ${last?`Última verificação: ${last.counts.overdue} prazos vencidos, ${last.counts.pendingTransactions} lançamentos pendentes e ${last.counts.vehiclesExpired} registros de veículos vencidos.`:"Ainda não há verificação."} Abra Autopilot para controlar a rotina.`,actions:[{tool:"ler_diagnosticos",summary:"Resumo local do Autopilot consultado"}],changed:false};
   }
   // A leitura do resumo é uma consulta local, nunca um comando no Windows.
   if (/^(?:status|estado|diagnostico|resumo|como esta) (?:do )?autocontrol(?: ai)?[?.!]*$/.test(t) || /^autocontrol(?: ai)?[?.!]*$/.test(t)) {
-    if (!isDesktop) return { text: "O AutoControl está disponível somente no Plan-B Desktop. Não consultei seu computador.", actions, changed: false };
+    if (!isDesktop||isAndroid) return { text: "O AutoControl está disponível somente no Plan-B Desktop. Não consultei seu computador.", actions, changed: false };
     const r = await api.get<{history: string; windowsInventory: boolean; recent: {completed: number; blockedOrFailed: number; cancelled: number}}>( "/api/autocontrol/status");
     const history = r.history === "available" ? `No trecho recente do histórico: ${r.recent.completed} operações concluídas, ${r.recent.blockedOrFailed} bloqueadas ou com falha e ${r.recent.cancelled} canceladas.` : r.history === "empty" ? "Ainda não há histórico de operações." : "Histórico indisponível.";
     return { text: `AutoControl local — somente leitura. ${history} ${r.windowsInventory ? "Para consultar contagens de processos/janelas ou capturar o monitor principal, use o painel AutoControl e confirme a operação. A imagem fica no navegador local e pode ser analisada sob demanda por modelo Ollama com visão instalado." : "Inventário disponível somente no Windows."} O console AutoControl.cmd também oferece controle local de mouse, teclado e abertura de programas após ativação da sessão. Não posso confirmar se o console está aberto.`, actions: [{tool:"ler_diagnosticos", summary:"Resumo local do AutoControl consultado"}], changed:false };
   }
 
   const recall = parseRecall(raw);
-  if(recall && isDesktop){
+  if(recall && isAndroid&&!recall.query&&(recall.kind!=="task"||recall.period!=="all"||recall.category!=="all"))return {text:"Este filtro por período ou categoria ainda não está disponível no telefone. Diga: buscar memória seguido de um assunto, ou consulte os módulos.",actions,changed:false};
+  if(recall && isDesktop&&!isAndroid){
     const r=await api.post<RecallResult>("/api/personal-recall",recall);
     return {text:formatRecall(r),actions:[{tool:"buscar",summary:"Memória pessoal consultada localmente"}],changed:false};
   }
   const voiceQuery=raw.match(/^buscar transcri[cç][aã]o(?:es|ões)?\s*:\s*(.+)$/i)||raw.match(/^buscar transcri[cç][oõ]es\s*:\s*(.+)$/i);
   if(voiceQuery){
-    if(!isDesktop)return {text:"Transcrições locais estão disponíveis no Desktop.",actions,changed:false};
+    if(!isDesktop||isAndroid)return {text:"Transcrições locais estão disponíveis no Desktop.",actions,changed:false};
     const rows=await api.get<Array<{title:string;preview:string;reviewed:boolean}>>("/api/voice/search?q="+encodeURIComponent(voiceQuery[1].slice(0,200)));
     return {text:rows.length?"Transcrições encontradas (texto automático pode conter erros):\n"+rows.map(r=>r.title+" — "+r.preview+(r.reviewed?" (revisada)":" (automática)")).join("\n"):"Nenhuma transcrição corresponde à pesquisa.",actions:[{tool:"buscar",summary:"Transcrições locais consultadas"}],changed:false};
   }
   if(/^(?:status|estado|resumo) (?:da )?transcricao[?.!]*$/.test(t)){
-    if(!isDesktop)return {text:"Transcrição local está disponível no Desktop.",actions,changed:false};
+    if(!isDesktop||isAndroid)return {text:"Transcrição local está disponível no Desktop.",actions,changed:false};
     const r=await api.get<{engine:{ready:boolean};counts:Record<string,number>;config:{paused:boolean;automatic:boolean};deferred:string|null}>("/api/voice/status");
     return {text:`Motor local ${r.engine.ready?"encontrado":"não instalado"}. ${r.counts.queued??0} na fila, ${r.counts.running??0} em processamento, ${r.counts.done??0} concluídas. ${r.config.paused?"Fila pausada.":""} ${r.deferred??""} Abra Captura rápida para revisar e controlar.`,actions:[{tool:"ler_diagnosticos",summary:"Fila local de voz consultada"}],changed:false};
   }
   const archiveQuery = raw.match(/^buscar conversa(?:s)?\s*:\s*(.+)$/i);
   if (archiveQuery) {
-    if (!isDesktop) return { text: "A memória de conversas importadas está disponível no Desktop local.", actions, changed:false };
+    if (!isDesktop||isAndroid) return { text: "A memória de conversas importadas está disponível no Desktop local.", actions, changed:false };
     const items=await api.get<Array<{title:string;source:string}>>("/api/conversationArchives?q="+encodeURIComponent(archiveQuery[1].slice(0,200)));
     return {text:items.length? "Conversas encontradas (abra Memória central para consultar o conteúdo):\n"+items.map(i=>i.title+" — "+i.source).join("\n"):"Nenhuma conversa importada corresponde à pesquisa.",actions:[{tool:"buscar",summary:"Arquivo de conversas consultado localmente"}],changed:false};
   }

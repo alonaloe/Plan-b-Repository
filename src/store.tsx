@@ -13,6 +13,7 @@ export type AppState = {
   spaces: Space[];
   reloadSpaces: () => void;
   openNucleo: (prefill?: string) => void;
+  closeNucleo: () => void;
   openNucleoDraft: (text: string) => void;
   currency: string;
   setCurrency: (c: string) => void;

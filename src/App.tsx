@@ -297,6 +297,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
     if (p) setPrefill(p);
     setDrawer(true);
   }, []);
+  const closeNucleo = useCallback(() => setDrawer(false), []);
   const openNucleoDraft = useCallback((p: string) => { setDraftPrefill(p); setDrawer(true); }, []);
   const setCurrency = useCallback((c: string) => { localStorage.setItem("pb.moeda", c); setCurrencyState(c); }, []);
   localCtx = { go, openNucleo };
@@ -313,7 +314,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [nav.module]);
 
   const { data: panels } = useData<Panel[]>(booted ? "/api/panels" : null, pulse);
-  const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, openNucleoDraft, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, openNucleoDraft, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme]);
+  const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, closeNucleo, openNucleoDraft, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, closeNucleo, openNucleoDraft, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme]);
   const visible = MODULES.filter((m) => m.id === "central" || m.id === "nucleo" || m.id === "sistema" || !settings.hiddenModules.includes(m.id));
 
   if (!booted) return <Boot onReady={bootReady} />;

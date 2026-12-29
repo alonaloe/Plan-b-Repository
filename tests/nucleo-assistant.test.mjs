@@ -44,7 +44,7 @@ test("Parser real do Desktop: conversa não vira nota, comandos explícitos pres
  const {stripTypeScriptTypes}=await import("node:module");
  const source=await readFile(new URL("../src/localNucleo.ts",import.meta.url),"utf8");
  // Replace only module adapters, keeping the entire production parser.
- const stub=`const isDesktop=true;
+ const stub=`const isDesktop=true,isAndroid=false;
  const canUseTool=()=>true;
  const writes=[];
  const api={post:async(path,body)=>{writes.push({path,body});return {undoToken:"test"};},get:async()=>({tasks:[{title:"Tarefa teste"}],balanceCents:100,incomeCents:100,expenseCents:0})};

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen, BookOpen } from "lucide-react";
+import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen, BookOpen, MessagesSquare } from "lucide-react";
 import { api, androidBridge, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { readTheme, saveTheme, type VisualTheme } from "./tarot";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
@@ -19,6 +19,7 @@ import Contatos from "./modules/Contatos";
 import Obrigacoes from "./modules/Obrigacoes";
 import Financas from "./modules/Financas";
 import Trabalho from "./modules/Trabalho";
+import Conversas from "./modules/Conversas";
 import Espiritualidade from "./modules/Espiritualidade";
 import Musica from "./modules/Musica";
 import Paineis from "./modules/Paineis";
@@ -39,6 +40,7 @@ const MODULES: Array<{ id: ModuleId; label: string; icon: typeof Network; mobile
   { id: "obrigacoes", label: "Obrigações", icon: ListChecks },
   { id: "financas", label: "Finanças", icon: Wallet },
   { id: "trabalho", label: "Trabalho", icon: Briefcase },
+  { id: "conversas", label: "Conversas", icon: MessagesSquare },
   { id: "espiritualidade", label: "Espiritualidade", icon: BookOpen },
   { id: "musica", label: "Música", icon: Guitar },
   { id: "paineis", label: "Studio", icon: LayoutGrid },
@@ -224,6 +226,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [drawer, setDrawer] = useState(false);
   const [prefill, setPrefill] = useState<string | undefined>();
+  const [draftPrefill, setDraftPrefill] = useState<string | undefined>();
   const [palette, setPalette] = useState(false);
   const [more, setMore] = useState(false);
   const [currency, setCurrencyState] = useState(() => localStorage.getItem("pb.moeda") ?? "BRL");
@@ -294,6 +297,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
     if (p) setPrefill(p);
     setDrawer(true);
   }, []);
+  const openNucleoDraft = useCallback((p: string) => { setDraftPrefill(p); setDrawer(true); }, []);
   const setCurrency = useCallback((c: string) => { localStorage.setItem("pb.moeda", c); setCurrencyState(c); }, []);
   localCtx = { go, openNucleo };
 
@@ -309,7 +313,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [nav.module]);
 
   const { data: panels } = useData<Panel[]>(booted ? "/api/panels" : null, pulse);
-  const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme]);
+  const ctx = useMemo(() => ({ nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, openNucleoDraft, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme }), [nav, go, pulse, bump, spaces, reloadSpaces, openNucleo, openNucleoDraft, currency, setCurrency, settings, saveSettings, reloadSettings, theme, setTheme]);
   const visible = MODULES.filter((m) => m.id === "central" || m.id === "nucleo" || m.id === "sistema" || !settings.hiddenModules.includes(m.id));
 
   if (!booted) return <Boot onReady={bootReady} />;
@@ -327,6 +331,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
       case "obrigacoes": return <Obrigacoes />;
       case "financas": return <Financas />;
       case "trabalho": return <Trabalho />;
+      case "conversas": return <Conversas />;
       case "espiritualidade": return <Espiritualidade />;
       case "musica": return <Musica />;
       case "paineis": return <Paineis />;
@@ -385,7 +390,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
               <button className="icon-btn" onClick={() => { setDrawer(false); go({ module: "nucleo" }); }} title="Abrir em tela cheia"><ArrowRight size={16} /></button>
               <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Fechar"><X size={17} /></button>
             </header>}
-            <Nucleo key="chat" compact={nav.module !== "nucleo"} prefill={prefill} onPrefillUsed={() => setPrefill(undefined)} />
+            <Nucleo key="chat" compact={nav.module !== "nucleo"} draftPrefill={draftPrefill} onDraftUsed={() => setDraftPrefill(undefined)} prefill={prefill} onPrefillUsed={() => setPrefill(undefined)} />
           </div>
         </main>
 

@@ -1,11 +1,11 @@
-import { Sparkles, Compass, Scale, CircleDollarSign, Crown, BookOpen, HeartHandshake, Music2, LayoutGrid, Globe, Car, Sun, Bell, AppWindow, Settings, MoonStar, ArrowUpRight, LayoutDashboard } from "lucide-react";
+import { Sparkles, Compass, Scale, CircleDollarSign, Crown, BookOpen, HeartHandshake, Music2, LayoutGrid, Globe, Car, Sun, Bell, AppWindow, Settings, MoonStar, ArrowUpRight, LayoutDashboard, MessagesSquare } from "lucide-react";
 import { useApp, type ModuleId } from "../store";
 import { androidBridge } from "../api";
 import { isAndroid, isDesktop } from "../net";
 import { visibleArcana } from "../tarot";
 const symbols: Partial<Record<ModuleId, typeof Sparkles>> = {
   nucleo: Sparkles, mapas: Compass, obrigacoes: Scale, financas: CircleDollarSign,
-  trabalho: Crown, captura: BookOpen, contatos: HeartHandshake, espiritualidade: BookOpen, musica: Music2,
+  trabalho: Crown, captura: BookOpen, contatos: HeartHandshake, conversas: MessagesSquare, espiritualidade: BookOpen, musica: Music2,
   paineis: LayoutGrid, geografia: Globe, veiculos: Car, mamon: Sun,
   autopilot: Bell, apps: AppWindow, sistema: Settings,
 };

@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { VisualTheme } from "./tarot";
 import type { Settings, Space } from "./api";
 
-export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "mamon" | "autopilot" | "captura" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "espiritualidade" | "musica" | "paineis" | "apps" | "sistema";
+export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "mamon" | "autopilot" | "captura" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "conversas" | "espiritualidade" | "musica" | "paineis" | "apps" | "sistema";
 export type Nav = { module: ModuleId; spaceId?: number; panelId?: number; cardId?: number; appId?: number; triage?: boolean; voice?: boolean };
 
 export type AppState = {
@@ -13,6 +13,7 @@ export type AppState = {
   spaces: Space[];
   reloadSpaces: () => void;
   openNucleo: (prefill?: string) => void;
+  openNucleoDraft: (text: string) => void;
   currency: string;
   setCurrency: (c: string) => void;
   settings: Settings;

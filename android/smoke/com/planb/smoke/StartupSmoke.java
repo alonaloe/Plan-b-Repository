@@ -455,7 +455,7 @@ public final class StartupSmoke extends Instrumentation {
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 160"),"installed version from package manager");
+        must(has(a,"Versão instalada: Alpha 161"),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
@@ -501,13 +501,31 @@ public final class StartupSmoke extends Instrumentation {
             must(diaryInBackup,"spiritual note included in ordinary backup");
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after journal");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central ready again");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-module=conversas]').click();return true;})()")),"open conversations tarot card");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=conversation-form] select[required]')?.value==='100')")),"conversation map ready");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=conversation-json-mode]').click();return true;})()")),"JSON import mode");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=conversation-json]'))")),"JSON editor");
+            must("true".equals(js(a,"(()=>{const el=document.querySelector('[data-testid=conversation-json]');const sample=[{id:'pb161',title:'PB161 conversa fictícia',plan_b_copy:true,mapping:{text:{message:{content:{parts:['Trecho original fictício']}}}}}];Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,JSON.stringify(sample));el.dispatchEvent(new Event('input',{bubbles:true}));return true;})()")),"paste legacy JSON");
+            waitFor(()->"true".equals(js(a,"!document.querySelector('[data-testid=conversation-preview]').disabled")),"preview enabled");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=conversation-preview]').click();return true;})()")),"preview JSON");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=conversation-preview-result]')?.innerText.includes('PB161 conversa fictícia')&&!JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB161 conversa fictícia'))")),"preview has no SQLite side effect");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=conversation-save]').click();return true;})()")),"save reviewed conversation");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=conversation-draft]')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB161 conversa fictícia'&&x.body==='Trecho original fictício'&&x.data.conversationArchive==='pb-conversation-v1'))")),"archive in SQLite and UI");
+            must("true".equals(js(a,"(()=>{window.pb161MessageCount=JSON.parse(PlanBLocal.request('GET','/api/messages','')).data.length;document.querySelector('[data-testid=conversation-draft]').click();return true;})()")),"prepare draft without send");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('textarea[aria-label=\"Escrever mensagem ao Núcleo\"]')?.value.includes('Trecho original fictício')&&JSON.parse(PlanBLocal.request('GET','/api/messages','')).data.length===window.pb161MessageCount)")),"draft only, no message sent");
+            must("true".equals(js(a,"(()=>{document.querySelector('.nucleo-drawer header button[aria-label=Fechar]').click();return true;})()")),"close draft drawer");
+            JSONArray conversationCards=((JSONObject)export.invoke(store)).getJSONArray("cards");boolean conversationInBackup=false;
+            for(int i=0;i<conversationCards.length();i++){JSONObject c=conversationCards.getJSONObject(i);if("PB161 conversa fictícia".equals(c.optString("title"))&&"pb-conversation-v1".equals(c.optJSONObject("data").optString("conversationArchive")))conversationInBackup=true;}
+            must(conversationInBackup,"conversation included in normal backup");
+            must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after conversation");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central after archive ready");
             checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
             must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
             waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
         }else{
             // Both toggle directions were exercised in the normal phase. Verify the
             // persisted classic layout, real control and existing SQLite together.
-            waitFor(()->"true".equals(js(a,"Boolean(document.documentElement.dataset.pbTheme==='classic'&&localStorage.getItem('pb.visual-theme.v1')==='classic'&&!document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=theme-toggle]')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB160 diário fictício'&&x.data.spirituality==='pb-spirituality-v1'))")),"classic preference, diary and core SQLite survive process restart");
+            waitFor(()->"true".equals(js(a,"Boolean(document.documentElement.dataset.pbTheme==='classic'&&localStorage.getItem('pb.visual-theme.v1')==='classic'&&!document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=theme-toggle]')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB160 diário fictício'&&x.data.spirituality==='pb-spirituality-v1')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB161 conversa fictícia'&&x.data.conversationArchive==='pb-conversation-v1'))")),"classic preference, diary and core SQLite survive process restart");
             Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
         }
         close(a);
@@ -532,7 +550,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: classic theme, spiritual journal and core SQLite persist, device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: conversation archive persists, classic theme, spiritual journal and core SQLite persist, device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -552,7 +570,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

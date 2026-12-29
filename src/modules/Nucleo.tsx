@@ -298,7 +298,7 @@ function Bubble({ m, onRate, onUndo }: { m: Message; onRate: (m: Message, r: 1 |
   );
 }
 
-export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: boolean; prefill?: string; onPrefillUsed?: () => void }) {
+export default function Nucleo({ compact, prefill, onPrefillUsed, draftPrefill, onDraftUsed }: { compact?: boolean; prefill?: string; onPrefillUsed?: () => void; draftPrefill?: string; onDraftUsed?: () => void }) {
   const { nav, go, bump, reloadSpaces, spaces, settings, reloadSettings, openNucleo } = useApp();
   const toast = useToast();
   const net = useNet();
@@ -444,6 +444,19 @@ export default function Nucleo({ compact, prefill, onPrefillUsed }: { compact?: 
     if (prefill) { send(prefill); onPrefillUsed?.(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill]);
+
+  useEffect(() => {
+    if (!draftPrefill) return;
+    // Do not send, replace an existing draft or attach files from a previous request.
+    if (text.trim() || files.length || state === "thinking" || state === "listening" || handsFree) {
+      toast("Finalize o rascunho, anexos ou conversa em andamento antes de preparar outro trecho.", "erro");
+    } else {
+      permissionRef.current = "consulta"; setPermission("consulta"); setText(draftPrefill);
+      toast("Trecho preparado em modo consulta. Revise antes de enviar.");
+    }
+    onDraftUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPrefill]);
 
   async function addFiles(list: FileList | File[]) {
     const next = [...files];

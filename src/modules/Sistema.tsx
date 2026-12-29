@@ -12,7 +12,7 @@ import { isDesktop, useNet } from "../net";
 import { onOutbox, syncOutbox } from "../offline";
 import { followJob } from "./Nucleo";
 
-const MODULE_NAMES: Array<[string, string]> = [["mapas", "Mapas"], ["contatos", "Contatos"], ["obrigacoes", "Obrigações"], ["financas", "Finanças"], ["trabalho", "Trabalho"], ["espiritualidade", "Espiritualidade"], ["musica", "Música"], ["paineis", "Studio"], ["apps", "Apps"]];
+const MODULE_NAMES: Array<[string, string]> = [["mapas", "Mapas"], ["contatos", "Contatos"], ["obrigacoes", "Obrigações"], ["financas", "Finanças"], ["trabalho", "Trabalho"], ["conversas", "Conversas"], ["espiritualidade", "Espiritualidade"], ["musica", "Música"], ["paineis", "Studio"], ["apps", "Apps"]];
 const ACCENTS = ["#e0a458", "#6fb3a8", "#8fa8d6", "#c98bb9", "#d9826b", "#a3b86c", "#5fb4d9", "#e6c35c"];
 const USAGE_NAMES: Record<string, string> = { "nucleo:mensagem": "Mensagens ao Núcleo", "nucleo:resposta": "Respostas do Núcleo", "avaliacao:boa": "Respostas aprovadas", "avaliacao:ruim": "Respostas corrigidas" };
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.personal" android:versionCode="160" android:versionName="2.5-alpha.160">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.personal" android:versionCode="161" android:versionName="2.5-alpha.161">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <queries>

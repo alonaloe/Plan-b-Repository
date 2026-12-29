@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen } from "lucide-react";
+import { LayoutDashboard, Network, MapPin, Phone, ListChecks, Wallet, Briefcase, Guitar, LayoutGrid, Settings, Search, X, MoreHorizontal, ArrowRight, Sparkles, CornerDownLeft, AppWindow, WifiOff, RefreshCw, Car, ChartPie, Activity, NotebookPen, BookOpen } from "lucide-react";
 import { api, androidBridge, reportError, type Card, type Panel, type Settings as Cfg, type Space, type Status } from "./api";
 import { readTheme, saveTheme, type VisualTheme } from "./tarot";
 import { AppCtx, DEFAULT_SETTINGS, MODEL_LABEL, parseHash, toHash, type ModuleId, type Nav } from "./store";
@@ -19,6 +19,7 @@ import Contatos from "./modules/Contatos";
 import Obrigacoes from "./modules/Obrigacoes";
 import Financas from "./modules/Financas";
 import Trabalho from "./modules/Trabalho";
+import Espiritualidade from "./modules/Espiritualidade";
 import Musica from "./modules/Musica";
 import Paineis from "./modules/Paineis";
 import Apps from "./modules/Apps";
@@ -38,6 +39,7 @@ const MODULES: Array<{ id: ModuleId; label: string; icon: typeof Network; mobile
   { id: "obrigacoes", label: "Obrigações", icon: ListChecks },
   { id: "financas", label: "Finanças", icon: Wallet },
   { id: "trabalho", label: "Trabalho", icon: Briefcase },
+  { id: "espiritualidade", label: "Espiritualidade", icon: BookOpen },
   { id: "musica", label: "Música", icon: Guitar },
   { id: "paineis", label: "Studio", icon: LayoutGrid },
   { id: "apps", label: "Apps", icon: AppWindow },
@@ -325,6 +327,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
       case "obrigacoes": return <Obrigacoes />;
       case "financas": return <Financas />;
       case "trabalho": return <Trabalho />;
+      case "espiritualidade": return <Espiritualidade />;
       case "musica": return <Musica />;
       case "paineis": return <Paineis />;
       case "apps": return isAndroid ? <section className="panel"><h2>Apps</h2><p>Os registros de seus apps podem ser migrados; a execução de HTML de terceiros aguarda isolamento específico para Android.</p></section> : <Apps />;

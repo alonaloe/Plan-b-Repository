@@ -29,3 +29,23 @@
 .arcana-arrow { color:var(--card-ink); position:absolute; right:10px; top:10px; opacity:.85; }
 @media(max-width:600px) { .arcana-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; } .arcana-card { min-height:180px; padding:12px 9px; } .arcana-name { font-size:13px; } .arcana-card strong { font-size:14px; } }
 @media(max-width:280px) { .arcana-grid { grid-template-columns:1fr; } }
+
+/* Diary shared by Android and the desktop/web workspace. */
+.spiritual-page { display:grid; gap:16px; max-width:1020px; margin-inline:auto; }
+.spiritual-intro { display:flex; align-items:flex-start; gap:14px; padding:18px; }
+.spiritual-intro>svg { color:var(--accent); flex-shrink:0; margin-top:4px; }
+.spiritual-intro h2 { font-size:1.1rem; margin-bottom:6px; }
+.spiritual-intro p+p { margin-top:8px; }
+.spiritual-form,.spiritual-journal { padding:18px; display:grid; gap:14px; }
+.spiritual-form h3 { display:flex; align-items:center; gap:8px; }
+.spiritual-form label,.spiritual-journal label { display:grid; gap:6px; min-width:0; }
+.spiritual-form .input,.spiritual-journal .input { width:100%; min-width:0; }
+.spiritual-form textarea { resize:vertical; min-height:130px; }
+.spiritual-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.spiritual-actions { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+.spiritual-entries { display:grid; gap:12px; }
+.spiritual-entry { padding:15px; border:1px solid var(--line-2); border-radius:12px; display:grid; gap:8px; min-width:0; }
+.spiritual-entry h3,.spiritual-entry p { overflow-wrap:anywhere; }
+.spiritual-topic { color:var(--accent-2); font-size:0.8rem; }
+.spiritual-body { white-space:pre-wrap; }
+@media(max-width:520px){.spiritual-fields{grid-template-columns:1fr}.spiritual-form,.spiritual-journal{padding:13px}}

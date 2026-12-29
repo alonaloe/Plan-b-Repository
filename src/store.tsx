@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { VisualTheme } from "./tarot";
 import type { Settings, Space } from "./api";
 
-export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "mamon" | "autopilot" | "captura" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "musica" | "paineis" | "apps" | "sistema";
+export type ModuleId = "central" | "nucleo" | "mapas" | "geografia" | "veiculos" | "mamon" | "autopilot" | "captura" | "contatos" | "obrigacoes" | "financas" | "trabalho" | "espiritualidade" | "musica" | "paineis" | "apps" | "sistema";
 export type Nav = { module: ModuleId; spaceId?: number; panelId?: number; cardId?: number; appId?: number; triage?: boolean; voice?: boolean };
 
 export type AppState = {

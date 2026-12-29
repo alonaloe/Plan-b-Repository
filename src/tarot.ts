@@ -17,6 +17,7 @@ export const ARCANA: readonly ArcanaCard[] = [
   { module: "trabalho", arcana: "O Imperador", label: "Trabalho", detail: "Horas e pagamentos", tone: "gold" },
   { module: "captura", arcana: "O Eremita", label: "Captura rápida", detail: "Anotações e registros", tone: "blue", local: true },
   { module: "contatos", arcana: "Os Enamorados", label: "Contatos", detail: "Pessoas e relações", tone: "wine" },
+  { module: "espiritualidade", arcana: "A Sacerdotisa", label: "Espiritualidade", detail: "Diário, estudos e referências", tone: "blue" },
   { module: "musica", arcana: "A Temperança", label: "Música", detail: "Ideias e projetos musicais", tone: "jade" },
   { module: "paineis", arcana: "A Imperatriz", label: "Studio", detail: "Painéis e criação", tone: "gold" },
   { module: "geografia", arcana: "O Mundo", label: "Geografia e Google", detail: "Localizações e serviços", tone: "blue", local: true },

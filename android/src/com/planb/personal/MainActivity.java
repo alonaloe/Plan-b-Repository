@@ -102,7 +102,7 @@ public final class MainActivity extends Activity {
             }else scroll.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
             return insets;
         });
-        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 159 · Android",13,MUTED,false));
+        root.addView(label("Plan-B",30,ACCENT,true));root.addView(label("Alpha 160 · Android",13,MUTED,false));
         LinearLayout dashboard=panel(root,"Painel compartilhado");
         dashboard.addView(label("O painel central agora funciona no próprio telefone, sem PC. O painel legado do Windows continua opcional.",14,MUTED,false));
         button(dashboard,"Abrir Plan-B completo",true,()->startActivity(new Intent(this,LocalWorkspaceActivity.class)));

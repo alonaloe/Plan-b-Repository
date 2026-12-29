@@ -5,7 +5,7 @@ import { isAndroid, isDesktop } from "../net";
 import { visibleArcana } from "../tarot";
 const symbols: Partial<Record<ModuleId, typeof Sparkles>> = {
   nucleo: Sparkles, mapas: Compass, obrigacoes: Scale, financas: CircleDollarSign,
-  trabalho: Crown, captura: BookOpen, contatos: HeartHandshake, musica: Music2,
+  trabalho: Crown, captura: BookOpen, contatos: HeartHandshake, espiritualidade: BookOpen, musica: Music2,
   paineis: LayoutGrid, geografia: Globe, veiculos: Car, mamon: Sun,
   autopilot: Bell, apps: AppWindow, sistema: Settings,
 };

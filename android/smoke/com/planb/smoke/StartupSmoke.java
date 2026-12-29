@@ -455,7 +455,7 @@ public final class StartupSmoke extends Instrumentation {
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 159"),"installed version from package manager");
+        must(has(a,"Versão instalada: Alpha 160"),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
@@ -487,13 +487,27 @@ public final class StartupSmoke extends Instrumentation {
             try{imp.invoke(store,backup);throw new AssertionError("overwriting modified DB allowed");}catch(java.lang.reflect.InvocationTargetException expected){}
             must("true".equals(js(a,"JSON.parse(PlanBLocal.request('GET','/api/overview','')).data.recent.some(x=>x.title==='PB150 core')")),"overview same SQLite");
             must("true".equals(js(a,"(()=>{const x=JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/record',JSON.stringify({kind:'cards',permission:'organizar',data:{spaceId:100,title:'Undo fixture'}}))); if(x.status!==200)return false; return JSON.parse(PlanBLocal.request('POST','/api/nucleo-local/undo',JSON.stringify({token:x.data.undoToken}))).status===200;})()")),"local assistant record and undo");
+            // Real React form against the imported Android SQLite, never fixtures in production data.
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-module=espiritualidade]').click();return true;})()")),"open spiritual card");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=spiritual-form]')&&document.querySelector('[data-testid=spiritual-form] select[required]')?.value==='100')")),"spiritual journal opens with valid map");
+            must("true".equals(js(a,"(()=>{for(const [id,value] of [['spiritual-title','PB160 diário fictício'],['spiritual-body','Reflexão de teste'],['spiritual-reference','Referência fictícia']]){const el=document.querySelector('[data-testid='+id+']');Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));}return true;})()")),"fill spiritual form");
+            waitFor(()->"true".equals(js(a,"Boolean(!document.querySelector('[data-testid=spiritual-save]').disabled)")),"spiritual save enabled");
+            must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=spiritual-save]').click();return true;})()")),"save journal from UI");
+            waitFor(()->"true".equals(js(a,"Boolean([...document.querySelectorAll('[data-testid=spiritual-entry]')].some(x=>x.innerText.includes('PB160 diário fictício'))&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB160 diário fictício'&&x.body==='Reflexão de teste'&&x.data.spirituality==='pb-spirituality-v1'&&x.data.spiritualReference==='Referência fictícia'))")),"journal stored in SQLite and shown");
+            java.lang.reflect.Method export=store.getClass().getDeclaredMethod("exportData");export.setAccessible(true);
+            JSONObject journalBackup=(JSONObject)export.invoke(store);
+            JSONArray journalCards=journalBackup.getJSONArray("cards");boolean diaryInBackup=false;
+            for(int i=0;i<journalCards.length();i++){JSONObject c=journalCards.getJSONObject(i);if("PB160 diário fictício".equals(c.optString("title"))&&"pb-spirituality-v1".equals(c.optJSONObject("data").optString("spirituality")))diaryInBackup=true;}
+            must(diaryInBackup,"spiritual note included in ordinary backup");
+            must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after journal");
+            waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central ready again");
             checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
             must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
             waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
         }else{
             // Both toggle directions were exercised in the normal phase. Verify the
             // persisted classic layout, real control and existing SQLite together.
-            waitFor(()->"true".equals(js(a,"Boolean(document.documentElement.dataset.pbTheme==='classic'&&localStorage.getItem('pb.visual-theme.v1')==='classic'&&!document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=theme-toggle]')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core'))")),"classic preference and core SQLite survive process restart");
+            waitFor(()->"true".equals(js(a,"Boolean(document.documentElement.dataset.pbTheme==='classic'&&localStorage.getItem('pb.visual-theme.v1')==='classic'&&!document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=theme-toggle]')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB160 diário fictício'&&x.data.spirituality==='pb-spirituality-v1'))")),"classic preference, diary and core SQLite survive process restart");
             Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
         }
         close(a);
@@ -518,7 +532,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: classic theme and core SQLite persist, device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: classic theme, spiritual journal and core SQLite persist, device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -538,7 +552,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

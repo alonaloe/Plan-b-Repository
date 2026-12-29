@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ARCANA, visibleArcana, readTheme, saveTheme, THEME_KEY } from "../src/tarot.ts";
 test("cartas abrem módulos únicos e respeitam contexto e preferências", () => {
   assert.equal(new Set(ARCANA.map(c => c.module)).size, ARCANA.length);
-  assert.equal(visibleArcana(true, []).length, 15);
+  assert.equal(visibleArcana(true, []).length, 16);
   assert.equal(visibleArcana(false, []).some(c => c.local), false);
   assert.equal(visibleArcana(true, ["mapas", "nucleo", "sistema"]).some(c => c.module === "mapas"), false);
   assert.ok(visibleArcana(true, ["nucleo", "sistema"]).some(c => c.module === "nucleo"));

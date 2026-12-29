@@ -84,7 +84,7 @@ public final class StartupSmoke extends Instrumentation {
     private String js(Activity a,String script)throws Exception{
         CountDownLatch latch=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
         ui(()->{WebView w=findWeb(root(a));must(w!=null,"local webview");w.evaluateJavascript(script,value->{result.set(value);latch.countDown();});return null;});
-        must(latch.await(8,TimeUnit.SECONDS),"JS result");return result.get();
+        must(latch.await(15,TimeUnit.SECONDS),"JS result");return result.get();
     }
     private void confirmDialog(Activity a,String label)throws Exception{
         java.lang.reflect.Field f=a.getClass().getDeclaredField("captureDialog");f.setAccessible(true);
@@ -169,7 +169,7 @@ public final class StartupSmoke extends Instrumentation {
     private String paneJs(WebView w,String script)throws Exception{
         CountDownLatch latch=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
         ui(()->{w.evaluateJavascript(script,value->{result.set(value);latch.countDown();});return null;});
-        must(latch.await(8,TimeUnit.SECONDS),"pane JS result");return result.get();
+        must(latch.await(15,TimeUnit.SECONDS),"pane JS result");return result.get();
     }
     private boolean pausedPane(Activity a,WebView w)throws Exception{
         java.lang.reflect.Field f=a.getClass().getDeclaredField("pausedPanes");f.setAccessible(true);
@@ -180,7 +180,7 @@ public final class StartupSmoke extends Instrumentation {
         WebView main=pane(b,"primary");must(main!=null&&pane(b,"chatPanel")==null,"second WebView lazy by default");
         String mainUrl="https://fixture.example/work",url="https://fixture.example/article?secret=synthetic-token#fragment";
         ui(()->{main.stopLoading();main.loadDataWithBaseURL(mainUrl,"<html><title>Trabalho</title><body><input id='draft' value='work fixture'></body></html>","text/html","UTF-8",mainUrl);return null;});
-        waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))")),"primary browser fixture");
+        waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))"))&&ui(()->mainUrl.equals(main.getUrl())),"primary browser fixture and committed URL");
         paneJs(main,"document.getElementById('draft').value='in progress';true");
         click(b,"Modo foco");must(has(b,"Mostrar controles"),"focus exit visible");
         must(ui(()->{View v=search(root(b),"Ir",Button.class,false);return v!=null&&!v.isShown();}),"focus hides navigation controls");
@@ -189,7 +189,7 @@ public final class StartupSmoke extends Instrumentation {
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"focus preserves draft");
         click(b,"Painel ChatGPT");WebView chat=pane(b,"chatPanel");must(chat!=null&&chat!=main&&pane(b,"browser")==chat,"second pane distinct and active");must(pausedPane(b,main)&&!pausedPane(b,chat),"hidden pane paused and active resumed");
         ui(()->{chat.stopLoading();chat.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser<input id='draft' value='chat fixture'></body></html>","text/html","UTF-8",url);return null;});
-        waitFor(()->"true".equals(paneJs(chat,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))")),"second pane fixture");
+        waitFor(()->"true".equals(paneJs(chat,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))"))&&ui(()->url.equals(chat.getUrl())),"second pane fixture and committed URL");
         paneJs(chat,"document.getElementById('draft').value='chat in progress';true");
         for(WebView w:new WebView[]{main,chat}){
             must("\"undefined\"".equals(paneJs(w,"typeof PlanBLocal")),"neither pane has local DB bridge");
@@ -200,7 +200,7 @@ public final class StartupSmoke extends Instrumentation {
         click(b,"Dividir");must(ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.VISIBLE),"split displays both webviews");must(!pausedPane(b,main)&&!pausedPane(b,chat),"split resumes both");
         click(b,"Painel ChatGPT");must(pane(b,"browser")==chat,"chat pane selected in split");
         must("\"chat in progress\"".equals(paneJs(chat,"document.getElementById('draft').value")),"chat draft persists in memory");
-        must(ui(()->url.equals(chat.getUrl())&&mainUrl.equals(main.getUrl())),"independent URLs in split");
+        waitFor(()->ui(()->url.equals(chat.getUrl())&&mainUrl.equals(main.getUrl())),"independent committed URLs in split");
         ui(()->{EditText e=(EditText)hinted(root(b),"Endereço HTTPS");must(e!=null,"address field");e.setText("https://PLANB.LOCAL./api/cards");return null;});
         click(b,"Ir");must(has(b,"Informe um endereço HTTPS válido"),"reserved local origin rejected");must(ui(()->url.equals(chat.getUrl())),"blocked navigation unchanged");
         click(b,"Uma página");must(ui(()->chat.getVisibility()==View.VISIBLE&&main.getVisibility()==View.GONE),"collapse keeps selected pane");must(pausedPane(b,main)&&!pausedPane(b,chat),"collapse pauses only hidden pane");

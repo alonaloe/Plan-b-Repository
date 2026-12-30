@@ -19,3 +19,14 @@ test("preferência de tema só grava uma chave local e não exige armazenamento 
   assert.equal(readTheme({getItem(){throw Error("blocked")}}), "tarot");
   assert.equal(saveTheme({setItem(){throw Error("blocked")}}, "classic"), false);
 });
+
+test("cada carta mantém sua identidade e recebe uma das seis gravuras locais", async () => {
+  const { ARCANA_ART, arcanaArt } = await import("../src/tarot.ts");
+  assert.equal(Object.keys(ARCANA_ART).length, ARCANA.length);
+  assert.equal(new Set(Object.values(ARCANA_ART)).size, 6);
+  for (const card of ARCANA) {
+    assert.ok(Object.hasOwn(ARCANA_ART, card.module));
+    assert.ok(Number.isInteger(arcanaArt(card.module)) && arcanaArt(card.module) >= 0 && arcanaArt(card.module) < 6);
+  }
+  assert.equal(arcanaArt("chatgpt"), 1);
+});

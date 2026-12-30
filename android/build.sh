@@ -19,6 +19,8 @@ javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/MemorySearch
 java -cp "$out/test" com.planb.personal.MemorySearchTest
 javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/LocalModelPolicy.java android/tests/com/planb/personal/LocalModelPolicyTest.java
 java -cp "$out/test" com.planb.personal.LocalModelPolicyTest
+javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/ModelDepot.java android/tests/com/planb/personal/ModelDepotTest.java
+java -cp "$out/test" com.planb.personal.ModelDepotTest
 "$tools/aapt2" compile --dir android/res -o "$out/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" --java "$out/generated" -o "$out/resources.apk" "$out/resources.zip"
 mapfile -t sources < <(find android/src "$out/generated" -name '*.java' -type f)

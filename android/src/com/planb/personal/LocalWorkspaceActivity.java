@@ -33,7 +33,7 @@ public final class LocalWorkspaceActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
         HorizontalScrollView sc=new HorizontalScrollView(this);sc.setHorizontalScrollBarEnabled(false);
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);sc.addView(bar);
-        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Desenvolvimento",()->startActivity(new Intent(this,ReleaseControlActivity.class)));root.addView(sc);
+        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Preparar IA",()->startActivity(new Intent(this,ModelPreparationActivity.class)));addButton(bar,"Desenvolvimento",()->startActivity(new Intent(this,ReleaseControlActivity.class)));root.addView(sc);
         status=new TextView(this);status.setTextColor(0xffe6ae62);status.setPadding(12,7,12,7);status.setText("Preparando Plan-B no telefone…");root.addView(status);
         voice=new NativeVoice(this,this::voiceEvent);model=new NativeLocalModel(this,this::modelEvent);
         web=new WebView(this);web.setBackgroundColor(0xff151310);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
@@ -68,7 +68,7 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
-            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 164 · SQLite do telefone");}
+            @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha 165 · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");
     }

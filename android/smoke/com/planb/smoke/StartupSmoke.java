@@ -495,11 +495,29 @@ public final class StartupSmoke extends Instrumentation {
             must("true".equals(js(a,"window.pb163Cards===JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data)")),"generation did not modify cards");
         }
     }
+    private void checkPreparedModels(Activity panel,boolean reopen)throws Exception{
+        Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ModelPreparationActivity",null,false);
+        click(panel,"Preparar IA");Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"model preparation activity");
+        must(has(a,"RAM total:")&&has(a,"Armazenamento livre:")&&has(a,"motor embarcado ainda não está disponível"),"diagnostics and clear limitation");
+        waitFor(()->has(a,reopen?"Modelos preparados: 1":"Modelos preparados: 0"),"safe model inventory");
+        if(!reopen){
+            // Header fixture only, never infer or load the data. Invoke actual private depot.
+            java.lang.reflect.Field f=a.getClass().getDeclaredField("depot");f.setAccessible(true);Object d=f.get(a);
+            Class<?> stop=Class.forName(PKG+".ModelDepot$Stop"),progress=Class.forName(PKG+".ModelDepot$Progress");
+            Object noStop=java.lang.reflect.Proxy.newProxyInstance(stop.getClassLoader(),new Class<?>[]{stop},(p,m,args)->false);
+            Object noProgress=java.lang.reflect.Proxy.newProxyInstance(progress.getClassLoader(),new Class<?>[]{progress},(p,m,args)->null);
+            byte[] bytes=java.nio.ByteBuffer.allocate(512).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(new byte[]{'G','G','U','F'}).putInt(3).putLong(1).putLong(1).array();
+            java.lang.reflect.Method stage=d.getClass().getDeclaredMethod("stage",java.io.InputStream.class,long.class,String.class,stop,progress);stage.setAccessible(true);
+            stage.invoke(d,new java.io.ByteArrayInputStream(bytes),512L,"",noStop,noProgress);
+            click(a,"Atualizar diagnóstico");waitFor(()->has(a,"Modelos preparados: 1"),"private model visible after stage");
+        }
+        close(a);
+    }
     private void checkReleaseControl(Activity panel)throws Exception{
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 164"),"installed version from package manager");
+        must(has(a,"Versão instalada: Alpha 165"),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
@@ -511,6 +529,11 @@ public final class StartupSmoke extends Instrumentation {
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
         if(!reopen){
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.documentElement.dataset.pbTheme==='tarot')")),"tarot default");
+            must("true".equals(js(a,"(()=>{const cards=[...document.querySelectorAll('.arcana-card')];return cards.length>0&&cards.every(c=>{const art=c.querySelector('.arcana-art');return art&&/^[0-5]$/.test(art.dataset.art)&&getComputedStyle(art).backgroundImage.includes('tarot-engravings');});})()")),"local tarot engravings applied to all cards");
+            must("true".equals(js(a,"(()=>{const bg=getComputedStyle(document.querySelector('.arcana-art')).backgroundImage;const image=new Image();window.pbSmokeTarotImage=false;image.onload=()=>{window.pbSmokeTarotImage=image.naturalWidth===768&&image.naturalHeight===512;};image.src=bg.slice(4,-1).split(String.fromCharCode(34)).join('');return true;})()")),"load bundled engraving atlas");
+            waitFor(()->"true".equals(js(a,"window.pbSmokeTarotImage===true")),"bundled engraving image decoded");
+
+
             must("true".equals(js(a,"(()=>{document.querySelector('[data-module=mapas]').click();return true;})()")),"tap Mapas card");
             waitFor(()->"true".equals(js(a,"Boolean(location.hash.startsWith('#/mapas')&&document.querySelector('.mod-mapas'))")),"card opens real module");
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"return to Central");
@@ -587,7 +610,7 @@ public final class StartupSmoke extends Instrumentation {
             waitFor(()->"true".equals(js(a,"Boolean(location.hash.startsWith('#/mapas?')&&location.hash.includes('cartao=')&&document.querySelector('.drawer .title-input')?.value==='PB161 conversa fictícia')")),"original card opened");
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after recall source");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=memory-source]'))")),"retained reply and Central");
-            checkModel(a);checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
+            checkModel(a);checkPreparedModels(a,false);checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
             must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
             waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
         }else{
@@ -595,7 +618,7 @@ public final class StartupSmoke extends Instrumentation {
             // persisted classic layout, real control and existing SQLite together.
             waitFor(()->"true".equals(js(a,"Boolean(document.documentElement.dataset.pbTheme==='classic'&&localStorage.getItem('pb.visual-theme.v1')==='classic'&&!document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=theme-toggle]')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB160 diário fictício'&&x.data.spirituality==='pb-spirituality-v1')&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB161 conversa fictícia'&&x.data.conversationArchive==='pb-conversation-v1'))")),"classic preference, diary and core SQLite survive process restart");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=memory-source]')&&JSON.parse(PlanBLocal.request('GET','/api/messages','')).data.some(x=>x.meta?.memorySources?.some(s=>s.title==='PB161 conversa fictícia')))")),"memory source remains after restart");
-            Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
+            checkPreparedModels(a,true);Activity b=openBrowser(a);checkFavorites(b,true);click(b,"Meus apps");must(has(b,"PB153 backup"),"restored favorite survives process restart");click(b,"Fechar aplicativos");close(b);checkPairing(a,true);
         }
         close(a);
     }
@@ -619,7 +642,7 @@ public final class StartupSmoke extends Instrumentation {
                 click(b,"Tentar novamente");waitFor(()->ready(b),"retry opens restored storage");
                 must(has(b,NOTE)&&has(b,SECOND),"original data recovered");
                 close(b);
-                result.putString("stream","PASS: memory source persists, conversation archive persists, classic theme, spiritual journal and core SQLite persist, device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
+                result.putString("stream","PASS: prepared model persists, memory source persists, conversation archive persists, classic theme, spiritual journal and core SQLite persist, device identity and approved key persist, revoke trust, restored favorite and engine persist, SQLite core persists, corruption bytes preserved and recovered, process restart, encrypted notes, corrupt storage preserved, manual retry restored data\n");
             }else{
                 checkPanel(false);
                 Activity a=open();waitFor(()->ready(a),"cold startup");
@@ -639,7 +662,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

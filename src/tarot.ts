@@ -31,3 +31,15 @@ export const ARCANA: readonly ArcanaCard[] = [
 export function visibleArcana(local: boolean, hidden: readonly string[]) {
   return ARCANA.filter(c => (!c.local || local) && (c.module === "nucleo" || c.module === "sistema" || !hidden.includes(c.module)));
 }
+
+/** Local illustration atlas: six original engravings; the module symbol remains unique. */
+export const ARCANA_ART = {
+  nucleo: 0, mapas: 2, obrigacoes: 3, financas: 5, trabalho: 0,
+  captura: 4, contatos: 4, conversas: 3, espiritualidade: 4, musica: 1,
+  paineis: 4, geografia: 2, veiculos: 2, mamon: 5, autopilot: 0, apps: 1, sistema: 3,
+} as const;
+
+export function arcanaArt(module: ModuleId | "chatgpt"): number {
+  if (module === "chatgpt") return 1;
+  return ARCANA_ART[module as keyof typeof ARCANA_ART] ?? 0;
+}

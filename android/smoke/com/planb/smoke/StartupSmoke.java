@@ -175,6 +175,40 @@ public final class StartupSmoke extends Instrumentation {
         java.lang.reflect.Field f=a.getClass().getDeclaredField("pausedPanes");f.setAccessible(true);
         return ui(()->((java.util.Set<?>)f.get(a)).contains(w));
     }
+    private void checkAttachmentPicker(Activity activity,WebView pane,boolean multiple,boolean malicious)throws Exception{
+        AtomicReference<Intent> launched=new AtomicReference<>();
+        CountDownLatch done=new CountDownLatch(1);
+        AtomicReference<android.net.Uri[]> selected=new AtomicReference<>();
+        Instrumentation.ActivityMonitor monitor=new Instrumentation.ActivityMonitor(){
+            @Override public Instrumentation.ActivityResult onStartActivity(Intent intent){
+                if(!Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()))return null;
+                launched.set(new Intent(intent));
+                return malicious?new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("file:///data/local/tmp/private.pdf"))):new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null);
+            }
+        };
+        addMonitor(monitor);
+        try{
+            ui(()->{
+                android.webkit.WebChromeClient.FileChooserParams params=new android.webkit.WebChromeClient.FileChooserParams(){
+                    @Override public int getMode(){return multiple?MODE_OPEN_MULTIPLE:MODE_OPEN;}
+                    @Override public String[] getAcceptTypes(){return new String[]{"image/*,application/pdf"};}
+                    @Override public boolean isCaptureEnabled(){return false;}
+                    @Override public CharSequence getTitle(){return null;}
+                    @Override public String getFilenameHint(){return null;}
+                    @Override public Intent createIntent(){throw new AssertionError("explicit SAF intent expected");}
+                };
+                must(pane.getWebChromeClient().onShowFileChooser(pane,uris->{selected.set(uris);done.countDown();},params),"native upload request handled");
+                return null;
+            });
+            must(done.await(15,TimeUnit.SECONDS),"attachment callback resolves");
+            Intent request=launched.get();
+            must(request!=null&&request.hasCategory(Intent.CATEGORY_OPENABLE)&&"*/*".equals(request.getType()),"system document picker invoked");
+            must(Arrays.equals(request.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),new String[]{"image/*","application/pdf"}),"both image and PDF filters preserved");
+            must(request.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false)==multiple,"selection cardinality preserved");
+            must((request.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0&&(request.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0,"read-only selection");
+            must(selected.get()==null,"cancel or unsafe file URI returns null");
+        }finally{removeMonitor(monitor);}
+    }
     private void checkChatReuse(Activity panel)throws Exception{
         Activity b=openBrowser(panel);
         try{
@@ -208,6 +242,7 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{main.stopLoading();main.loadDataWithBaseURL(mainUrl,"<html><title>Trabalho</title><body><input id='draft' value='work fixture'></body></html>","text/html","UTF-8",mainUrl);return null;});
         waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))"))&&ui(()->mainUrl.equals(main.getUrl())),"primary browser fixture and committed URL");
         paneJs(main,"document.getElementById('draft').value='in progress';true");
+        checkAttachmentPicker(b,main,true,false);
         click(b,"Modo foco");must(has(b,"Mostrar controles")&&has(b,"Recuperar conexão"),"focus exit and recovery visible");
         must(ui(()->{View v=search(root(b),"Ir",Button.class,false);return v!=null&&!v.isShown();}),"focus hides navigation controls");
         must(!pausedPane(b,main),"focus keeps active pane resumed");
@@ -217,6 +252,8 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{chat.stopLoading();chat.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser<input id='draft' value='chat fixture'></body></html>","text/html","UTF-8",url);return null;});
         waitFor(()->"true".equals(paneJs(chat,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))"))&&ui(()->url.equals(chat.getUrl())),"second pane fixture and committed URL");
         paneJs(chat,"document.getElementById('draft').value='chat in progress';true");
+        checkAttachmentPicker(b,chat,false,true);
+        android.util.Log.i("PlanBSmoke","PASS: both panes invoke photo/document selector, MIME filters, single/multiple, cancellation and unsafe URI rejection");
         for(WebView w:new WebView[]{main,chat}){
             must("\"undefined\"".equals(paneJs(w,"typeof PlanBLocal")),"neither pane has local DB bridge");
             must(ui(()->!w.getSettings().getAllowFileAccess()&&!w.getSettings().getAllowContentAccess()&&w.getSettings().getMixedContentMode()==android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW&&!w.getSettings().supportMultipleWindows()),"both panes enforce WebView policy");
@@ -787,7 +824,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

@@ -96,17 +96,85 @@ public final class InternalBrowserActivity extends Activity {
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();applyFocus();startNetworkMonitor();
     }
+    private static final int ATTACHMENT_REQUEST=1728;
+    private boolean attachmentPickerOpen;
+    private WebView attachmentOwner;
+    private String attachmentPage;
+    private ValueCallback<Uri[]> attachmentCallback;
+    private boolean attachmentMultiple;
+    private void cancelAttachment(WebView owner){
+        if(attachmentCallback==null||(owner!=null&&owner!=attachmentOwner))return;
+        ValueCallback<Uri[]> cb=attachmentCallback;
+        attachmentCallback=null;attachmentOwner=null;attachmentPage=null;
+        cb.onReceiveValue(null);
+        // Keep the request reserved until Android returns, even if its page was destroyed.
+    }
+    private boolean chooseAttachments(WebView view,ValueCallback<Uri[]> cb,WebChromeClient.FileChooserParams params){
+        if(cb==null)return true;
+        if(destroyed||attachmentPickerOpen||view!=browser||!view.isShown()||!valid(view.getUrl())||
+          (params.getMode()!=WebChromeClient.FileChooserParams.MODE_OPEN&&params.getMode()!=WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)){
+            cb.onReceiveValue(null);return true;
+        }
+        java.util.LinkedHashSet<String> types=new java.util.LinkedHashSet<>();
+        String[] accepted=params.getAcceptTypes();
+        if(accepted!=null)for(String group:accepted)if(group!=null)for(String token:group.split(",")){
+            String type=token.trim().toLowerCase(java.util.Locale.ROOT);
+            if(type.startsWith("."))type=MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.substring(1));
+            if(type!=null&&type.matches("(?:[a-z0-9!#$&^_.+-]+|\\*)/(?:[a-z0-9!#$&^_.+-]+|\\*)"))types.add(type);
+        }
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if(types.isEmpty()||types.contains("*/*"))picker.setType("*/*");
+        else if(types.size()==1)picker.setType(types.iterator().next());
+        else {picker.setType("*/*");picker.putExtra(Intent.EXTRA_MIME_TYPES,types.toArray(new String[0]));}
+        attachmentMultiple=params.getMode()==WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,attachmentMultiple);
+        attachmentPickerOpen=true;attachmentOwner=view;attachmentPage=view.getUrl();attachmentCallback=cb;
+        try{startActivityForResult(picker,ATTACHMENT_REQUEST);}
+        catch(RuntimeException failure){attachmentPickerOpen=false;cancelAttachment(view);Toast.makeText(this,"Seletor de arquivos indisponível no Android.",Toast.LENGTH_LONG).show();}
+        return true;
+    }
+    private boolean validAttachment(Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme())||uri.getAuthority()==null||uri.getAuthority().contains("@"))return false;
+        try{
+            android.content.pm.ProviderInfo provider=getPackageManager().resolveContentProvider(uri.getAuthority(),0);
+            return provider!=null&&provider.applicationInfo!=null&&provider.applicationInfo.uid!=android.os.Process.myUid()
+                &&checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)==android.content.pm.PackageManager.PERMISSION_GRANTED;
+        }catch(RuntimeException failure){return false;}
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=ATTACHMENT_REQUEST||!attachmentPickerOpen)return;
+        attachmentPickerOpen=false;
+        ValueCallback<Uri[]> cb=attachmentCallback;WebView owner=attachmentOwner;String page=attachmentPage;
+        attachmentCallback=null;attachmentOwner=null;attachmentPage=null;
+        if(cb==null)return;
+        Uri[] selected=null;
+        if(!destroyed&&owner==browser&&owner.isShown()&&page!=null&&page.equals(owner.getUrl())&&resultCode==RESULT_OK&&data!=null){
+            java.util.LinkedHashSet<Uri> uris=new java.util.LinkedHashSet<>();
+            android.content.ClipData clip=data.getClipData();
+            if(clip!=null&&clip.getItemCount()<=20&&(attachmentMultiple||clip.getItemCount()==1)){
+                for(int i=0;i<clip.getItemCount();i++)uris.add(clip.getItemAt(i).getUri());
+            }else if(clip==null&&data.getData()!=null)uris.add(data.getData());
+            if(!uris.isEmpty()&&uris.stream().allMatch(this::validAttachment))selected=uris.toArray(new Uri[0]);
+            else Toast.makeText(this,"Anexo não selecionado ou sem acesso autorizado. Tente novamente.",Toast.LENGTH_LONG).show();
+        }
+        cb.onReceiveValue(selected);
+    }
     private WebView createPane(){
         WebView view=new WebView(this);
         WebSettings s=view.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(view,false);
-        view.setWebChromeClient(new WebChromeClient(){@Override public void onPermissionRequest(PermissionRequest request){request.deny();}});
+        view.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest request){request.deny();}
+            @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params){return chooseAttachments(v,cb,params);}
+        });
         view.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(valid(r.getUrl().toString()))return false;if(v==browser&&r.isForMainFrame())notice.setText("Abertura de aplicativo externo bloqueada. Use Opera ou Chrome explicitamente.");return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){String host=r.getUrl().getHost();if(reservedHost(host))return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",new java.util.HashMap<>(),new java.io.ByteArrayInputStream(new byte[0]));return null;}
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();if(v==browser)notice.setText("Certificado HTTPS inválido. Conexão bloqueada.");}
-            @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){rememberThread(v,url);updatePaneLifecycle();}
-            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){paneErrors.remove(v);rememberThread(v,url);updatePaneLifecycle();refreshNetworkNotice();}
+            @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){if(v==attachmentOwner&&!java.util.Objects.equals(url,attachmentPage))cancelAttachment(v);rememberThread(v,url);updatePaneLifecycle();}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){cancelAttachment(v);paneErrors.remove(v);rememberThread(v,url);updatePaneLifecycle();refreshNetworkNotice();}
             @Override public void onPageFinished(WebView v,String url){rememberThread(v,url);if(v==browser&&valid(url)&&!address.hasFocus())setAddress(url);refreshNetworkNotice();}
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){paneErrors.put(v,"Falha ao abrir a página. Recupere a conexão quando estiver pronto.");refreshNetworkNotice();}}
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame()&&e.getStatusCode()>=500){paneErrors.put(v,"Servidor indisponível. Aguarde ou recupere a conexão.");refreshNetworkNotice();}}
@@ -147,7 +215,7 @@ public final class InternalBrowserActivity extends Activity {
         if(destroyed||work!=primary||work==chatPanel||chatPanel==null||(BrowserContinuity.isChatUrl(work.getUrl())||BrowserContinuity.isChatUrl(lastSafePage.get(work))))return;
         WebView free;
         try{free=createPane();}catch(RuntimeException e){notice.setText("Não foi possível liberar a página. A sessão atual permanece.");return;}
-        paneHost.removeView(work);work.stopLoading();work.destroy();
+        cancelAttachment(work);paneHost.removeView(work);work.stopLoading();work.destroy();
         pausedPanes.remove(work);lastThread.remove(work);lastSafePage.remove(work);paneErrors.remove(work);recoveryTargets.remove(work);
         primary=free;paneHost.addView(primary,0,new LinearLayout.LayoutParams(-1,-1));
         split=false;activate(chatPanel);layoutPanes();
@@ -157,7 +225,7 @@ public final class InternalBrowserActivity extends Activity {
         if(!android.text.TextUtils.equals(address.getText(),value))address.setText(value);
     }
     private void activate(WebView selected){
-        browser=selected;String url=selected.getUrl();
+        if(attachmentOwner!=null&&attachmentOwner!=selected)cancelAttachment(attachmentOwner);browser=selected;String url=selected.getUrl();
         String pending=lastSafePage.get(selected);
         setAddress(valid(url)?url:(valid(pending)?pending:(selected==chatPanel?(linkedChat==null?Policy.CHATGPT:linkedChat):"")));
         if(selected==primary&&!valid(url)&&!valid(pending)&&!recoveryTargets.containsKey(selected)&&focused){focused=false;applyFocus();}
@@ -270,7 +338,7 @@ public final class InternalBrowserActivity extends Activity {
         String lastPage=lastSafePage.remove(dead);
         if(target==null)target=lastPage;
         paneErrors.remove(dead);recoveryTargets.remove(dead);pausedPanes.remove(dead);
-        int index=paneHost.indexOfChild(dead);paneHost.removeView(dead);dead.destroy();
+        cancelAttachment(dead);int index=paneHost.indexOfChild(dead);paneHost.removeView(dead);dead.destroy();
         WebView replacement;
         try{replacement=createPane();}catch(RuntimeException failure){
             if(wasChat)chatPanel=null;else primary=null;
@@ -423,5 +491,5 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void external(boolean chrome){String url=browser.getUrl();if(!valid(url))url=Policy.CHATGPT;final String target=url;new AlertDialog.Builder(this).setTitle(chrome?"Abrir no Chrome?":"Abrir no Opera?").setMessage("A sessão do navegador externo é separada. O site pode solicitar login novamente.").setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,w)->Browser.openExternal(this,target,chrome)).show();}
     @Override public void onBackPressed(){if(sidebar!=null&&sidebar.getVisibility()==View.VISIBLE){hideFavorites();return;}if(browser!=null&&browser.canGoBack())browser.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){destroyed=true;networkHandler.removeCallbacks(networkRefresh);if(connectivity!=null&&networkCallback!=null){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}if(releasePageDialog!=null){releasePageDialog.dismiss();releasePageDialog=null;}if(recoveryDialog!=null){recoveryDialog.dismiss();recoveryDialog=null;}if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();lastThread.clear();lastSafePage.clear();paneErrors.clear();recoveryTargets.clear();browser=primary=chatPanel=null;super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;cancelAttachment(null);networkHandler.removeCallbacks(networkRefresh);if(connectivity!=null&&networkCallback!=null){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}if(releasePageDialog!=null){releasePageDialog.dismiss();releasePageDialog=null;}if(recoveryDialog!=null){recoveryDialog.dismiss();recoveryDialog=null;}if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();lastThread.clear();lastSafePage.clear();paneErrors.clear();recoveryTargets.clear();browser=primary=chatPanel=null;super.onDestroy();}
 }

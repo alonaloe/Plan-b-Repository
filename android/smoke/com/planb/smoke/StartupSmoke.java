@@ -229,19 +229,22 @@ public final class StartupSmoke extends Instrumentation {
             return null;
         });
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"cancel recovery preserves page draft");
-        // A pending navigation changed after the dialog opened: refuse stale recovery.
+        // AlertDialog button dispatch is asynchronous. Keep the synthetic changed
+        // destination until the actual click listener has completed.
         click(b,"Recuperar conexão");
-        ui(()->{
-            AlertDialog d=dialog(b,"recoveryDialog");
-            must(d!=null&&d.isShowing(),"stale recovery confirmation");
-            java.lang.reflect.Field f=b.getClass().getDeclaredField("lastSafePage");f.setAccessible(true);
-            @SuppressWarnings("unchecked") java.util.Map<WebView,String> pages=(java.util.Map<WebView,String>)f.get(b);
-            String saved=pages.put(main,"https://fixture.example/changed");
-            try{must(d.getButton(DialogInterface.BUTTON_POSITIVE).performClick(),"confirm stale recovery");}
-            finally{if(saved==null)pages.remove(main);else pages.put(main,saved);}
-            return null;
-        });
-        must(has(b,"A página mudou enquanto você aguardava"),"stale recovery refused");
+        java.lang.reflect.Field recoveryPages=b.getClass().getDeclaredField("lastSafePage");
+        recoveryPages.setAccessible(true);
+        @SuppressWarnings("unchecked") java.util.Map<WebView,String> pendingPages=(java.util.Map<WebView,String>)recoveryPages.get(b);
+        String previousPage=ui(()->pendingPages.put(main,"https://fixture.example/changed"));
+        try{
+            ui(()->{
+                AlertDialog d=dialog(b,"recoveryDialog");
+                must(d!=null&&d.isShowing(),"stale recovery confirmation");
+                must(d.getButton(DialogInterface.BUTTON_POSITIVE).performClick(),"confirm stale recovery");
+                return null;
+            });
+            waitFor(()->has(b,"A página mudou enquanto você aguardava"),"stale recovery refused");
+        }finally{ui(()->{if(previousPage==null)pendingPages.remove(main);else pendingPages.put(main,previousPage);return null;});}
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"work draft persists in memory");
         click(b,"Dividir");must(ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.VISIBLE),"split displays both webviews");must(!pausedPane(b,main)&&!pausedPane(b,chat),"split resumes both");
         click(b,"Painel ChatGPT");must(pane(b,"browser")==chat,"chat pane selected in split");

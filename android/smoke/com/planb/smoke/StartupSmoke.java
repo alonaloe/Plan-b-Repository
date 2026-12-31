@@ -179,6 +179,7 @@ public final class StartupSmoke extends Instrumentation {
         Activity b=openBrowser(panel);
         try{
             WebView initial=pane(b,"primary");
+            waitFor(()->ui(()->initial.getUrl()!=null&&initial.getProgress()==100),"initial offline navigation settled");
             String thread="https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
             ui(()->{initial.stopLoading();initial.loadDataWithBaseURL(thread,"<html><body><input id='draft' value=''><output id='chunks'>0</output></body></html>","text/html","UTF-8",thread);return null;});
             waitFor(()->"true".equals(paneJs(initial,"Boolean(document.getElementById('draft'))"))&&ui(()->thread.equals(initial.getUrl())),"same-origin chat fixture ready");
@@ -706,7 +707,7 @@ public final class StartupSmoke extends Instrumentation {
             waitFor(()->"true".equals(js(a,"Boolean(location.hash.startsWith('#/mapas?')&&location.hash.includes('cartao=')&&document.querySelector('.drawer .title-input')?.value==='PB161 conversa fictícia')")),"original card opened");
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after recall source");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=memory-source]'))")),"retained reply and Central");
-            checkModel(a);checkPreparedModels(a,false);checkReleaseControl(a);checkPerformance(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
+            checkModel(a);checkPreparedModels(a,false);checkReleaseControl(a);checkBrowser(a);checkPerformance(a);checkFavoriteBackup(a);checkPairing(a,false);
             must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
             waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
             checkSystemHome(a);

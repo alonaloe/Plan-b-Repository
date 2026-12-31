@@ -134,7 +134,7 @@ public final class LocalWorkspaceActivity extends Activity {
         }).show();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(request==NativeVoice.REQUEST){if(voice!=null)voice.result(result,data);return;}if(result!=RESULT_OK||data==null||dead)return;
+        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||dead)return;
         if(request==FAVORITES_IMPORT||request==FAVORITES_EXPORT){
             Uri uri=data.getData();if(uri!=null)worker.execute(()->favoriteBackup(request,uri));return;
         }
@@ -181,7 +181,12 @@ public final class LocalWorkspaceActivity extends Activity {
         }catch(Exception e){message("Backup de favoritos inválido, grande demais ou incompatível com a lista atual. Nenhum favorito foi importado.",false);}
     }
     private void message(String text,boolean reload){runOnUiThread(()->{if(dead)return;status.setText(text);if(reload&&web!=null)web.reload();});}
-    @Override protected void onPause(){resumed=false;if(model!=null)model.pause();if(voice!=null)voice.stopSpeech();if(web!=null)web.onPause();super.onPause();}
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(request,permissions,grants);
+        if(request==NativeVoice.MICROPHONE_PERMISSION&&voice!=null)voice.permissionResult(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
+    @Override protected void onStop(){if(voice!=null)voice.stopListening();super.onStop();}
+    @Override protected void onPause(){resumed=false;if(model!=null)model.pause();if(voice!=null){voice.pause();voice.stopSpeech();}if(web!=null)web.onPause();super.onPause();}
     @Override protected void onResume(){super.onResume();resumed=true;if(web!=null)web.onResume();}
     @Override protected void onDestroy(){dead=true;if(model!=null){model.close();model=null;}if(voice!=null){voice.close();voice=null;}if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
 }

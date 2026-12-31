@@ -64,7 +64,7 @@ function applyAccent(hex: string) {
 
 /** Indicador de conexão: sempre visível. */
 export function NetBadge({ compact }: { compact?: boolean }) {
-  return isAndroid?<span className="net-badge">Android · local</span>:remoteWorkspace?<span className="net-badge">PC · privado</span>:isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
+  return isAndroid?<span className="net-badge" title="Android · banco local">{compact?"Local":"Android · local"}</span>:remoteWorkspace?<span className="net-badge">PC · privado</span>:isDesktop?<DesktopModeBadge compact={compact}/>:<CloudNetBadge compact={compact}/>;
 }
 function CloudNetBadge({compact}:{compact?:boolean}){
   const net = useNet();
@@ -346,7 +346,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
 
   return (
     <AppCtx.Provider value={ctx}>
-      <div className={`shell mod-${nav.module}`}>
+      <div className={`shell mod-${nav.module}${isAndroid?" android-shell":""}`}>
         <aside className="rail">
           <button className="brand" onClick={() => go({ module: "central" })}>
             <div className="logo-mark">B</div>
@@ -379,7 +379,7 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
           <div className="topbar-mobile">
             <button className="brand" onClick={() => go({ module: "central" })}><div className="logo-mark">B</div><strong className="display">{current.label}</strong></button>
             <div className="spacer" />
-            {ownerButton}<NetBadge compact />
+            {!isAndroid&&ownerButton}<NetBadge compact />
             <button className="icon-btn" onClick={() => setPalette(true)} aria-label="Buscar"><Search size={19} /></button>
           </div>
           <div key="persistent-nucleo" className={centralVoice?"central-voice-wrap":nav.module === "nucleo" ? "page" : "nucleo-drawer"} data-testid={centralVoice?"central-nucleo":undefined} style={nav.module !== "nucleo" && !drawer && !centralVoice ? {display:"none"} : undefined}>
@@ -404,10 +404,10 @@ export default function App({ownerButton}:{ownerButton?:ReactNode}={}) {
           </button>
         )}
 
-        <nav className="bottom-nav">
+        <nav className="bottom-nav" style={isAndroid?{gridTemplateColumns:`repeat(${visible.filter(m=>m.mobile).length+1}, minmax(0, 1fr))`}:undefined}>
           {visible.filter((m) => m.mobile).map((m) => (
             <button key={m.id} className={nav.module === m.id ? "on" : ""} onClick={() => go({ module: m.id })}>
-              {m.id === "nucleo" ? <Orb state="idle" size={20} offline={!net.online} /> : <m.icon size={20} strokeWidth={1.7} />}<span>{m.id === "nucleo" ? settings.assistantName || m.label : m.label}</span>
+              {m.id === "nucleo" ? <Orb state="idle" size={20} offline={!net.online} /> : <m.icon size={20} strokeWidth={1.7} />}<span>{m.id === "nucleo" ? settings.assistantName || m.label : isAndroid&&m.id==="captura"?"Captura":m.label}</span>
             </button>
           ))}
           <button className={more ? "on" : ""} onClick={() => setMore((x) => !x)}><MoreHorizontal size={20} /><span>Mais</span></button>

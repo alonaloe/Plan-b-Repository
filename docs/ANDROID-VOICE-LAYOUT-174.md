@@ -1,0 +1,5 @@
+# Alpha 174 — layout e voz
+Relato no G75 (Alpha 171): controles do Núcleo sobrepostos à saudação/cartas; Google Voice Search indisponível em pt-BR. Base 173 conserva atualizador e anexos.
+- Painel do Núcleo sem altura rígida; lista tem altura máxima e rolagem. Cabeçalho reduzido, barra inferior usa faixa separada e número real de botões. Página do Núcleo pode rolar em telas curtas. Cartas preservadas.
+- SpeechRecognizer integrado ao painel, permissão RECORD_AUDIO em tempo de execução, inicia por toque, pt-BR, sem preferência obrigatória offline. O motor de voz do aparelho pode usar internet. Mensagens específicas, prazo de 45 s, cancelamento e destruição do reconhecimento ao pausar/fechar. Sem gravação permanente, sem captura no navegador externo, sem transcrição automática para operações de escrita.
+- Smoke verifica geometria de conteúdo, ausência de sobreposição e mensagens de erros de idioma/permissão. Aceitação física: G75, testar orientação, zoom do sistema, scroll até cartas, teclado e microfone, negar/conceder, falar, cancelar e sair, testar offline/online e verificar a transcrição. Serviço de reconhecimento e idioma instalado continuam necessários.

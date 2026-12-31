@@ -108,3 +108,33 @@
 @media(max-width:520px){.central-voice-wrap {padding:12px;margin-top:12px;}.central-voice-wrap .nucleo{height:520px;}.central-voice-wrap .nucleo-hero p{font-size:.74rem;}.central-voice-wrap .net-strip{font-size:.72rem;}}
 .nucleo-memory-sources{display:grid;gap:5px;margin-top:8px}
 .nucleo-memory-sources .chip{text-align:left;white-space:normal;overflow-wrap:anywhere;justify-content:flex-start}
+
+/* Android: the header, central assistant, cards and bottom navigation use distinct layout tracks. */
+.android-shell {grid-template-rows:minmax(0,1fr);grid-template-columns:var(--rail) minmax(0,1fr);}
+.android-shell .main {min-width:0;min-height:0;}
+.android-shell .central-voice-wrap {min-width:0;}
+.android-shell .central-voice-wrap .nucleo {height:auto;min-height:0;}
+.android-shell .central-voice-wrap .nucleo-list {flex:0 1 auto;min-height:75px;max-height:260px;overflow:auto;}
+.android-shell .nucleo-input {flex-shrink:0;min-width:0;display:flex;flex-direction:column;gap:6px;}
+.android-shell .nucleo-form textarea {min-width:0;}
+.android-shell .nucleo-status > * {max-width:100%;overflow-wrap:anywhere;}
+.android-shell .voice-disclosure {overflow-wrap:anywhere;}
+.android-shell .central-voice-expand {max-width:100%;white-space:normal;}
+@media(max-width:860px){
+  .android-shell {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;}
+  .android-shell .main,.android-shell.mod-nucleo .main {height:auto;overflow-y:auto;padding-bottom:0;}
+  .android-shell .topbar-mobile {gap:6px;padding:8px 10px;min-height:0;}
+  .android-shell .topbar-mobile .brand {min-width:0;flex:1;}
+  .android-shell .topbar-mobile .brand strong {min-width:0;overflow-wrap:anywhere;}
+  .android-shell .topbar-mobile .spacer {display:none;}
+  .android-shell .topbar-mobile .net-badge,.android-shell .topbar-mobile .icon-btn {flex:none;}
+  .android-shell .bottom-nav {position:relative;inset:auto;grid-row:2;gap:2px;padding:4px 2px;z-index:30;}
+  .android-shell .bottom-nav button {min-width:0;min-height:42px;font-size:clamp(9px,2.7vw,11px);line-height:1.15;text-align:center;}
+  .android-shell .bottom-nav button span {max-width:100%;overflow-wrap:anywhere;}
+  .android-shell .page {padding-bottom:24px;}
+  .android-shell.mod-nucleo .page {height:auto;min-height:0;}
+  .android-shell.mod-nucleo .nucleo {height:auto;}
+  .android-shell.mod-nucleo .nucleo-list {flex:0 1 auto;min-height:100px;max-height:45vh;}
+  .android-shell .nucleo-form textarea {min-height:44px;}
+  .android-shell .more-grid {bottom:calc(84px + env(safe-area-inset-bottom));max-height:65vh;overflow-y:auto;}
+}

@@ -330,6 +330,7 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
   const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem("pb.voz") !== "0");
   const [handsFree, setHandsFree] = useState(false);
   const [voiceDirect,setVoiceDirect]=useState(false);
+  const [voiceError,setVoiceError]=useState("");
   const voiceOnRef=useRef(voiceOn);voiceOnRef.current=voiceOn;
   const [drag, setDrag] = useState(false);
   const stopRef = useRef<() => void>(() => {});
@@ -638,13 +639,14 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
     if(sendLock.current||state==="thinking")return;
     if(isAndroid&&(text.trim()||files.length))return toast("Envie ou limpe o rascunho atual antes de falar.","erro");
     if (!voiceSupported()) return toast(isAndroid?"Serviço de voz do Android indisponível. Digite a mensagem.":"Use Chrome ou Edge para comandos de voz.", "erro");
+    setVoiceError("");
     stopSpeaking();
     setState("listening");
     stopRef.current = listen({
       onPartial: (p) => setText(p),
       onFinal: (f) => {if(isAndroid){if(voiceDirect){permissionRef.current="consulta";setPermission("consulta");void send(f,true);}else {setText(f);toast("Fala transcrita. Revise e envie.");}}else void send(f);},
       onEnd: () => setState((s) => (s === "listening" ? "idle" : s)),
-      onError: (e) => toast(e, "erro"),
+      onError: (e) => {if(isAndroid)setVoiceError(e);toast(e, "erro");},
     });
   }
   function toggleMic() {
@@ -879,7 +881,8 @@ export default function Nucleo({ compact, central, prefill, onPrefillUsed, draft
             ))}
           </div>
         )}
-        {isAndroid&&<p className="small muted voice-disclosure">Microfone: serviço de reconhecimento do Android (pode usar internet). Voz: síntese local em português, se instalada. A fala direta só consulta; para organizar, revise e envie.</p>}
+        {isAndroid&&voiceError&&<p role="alert" className="small danger voice-disclosure">{voiceError}</p>}
+        {isAndroid&&<p className="small muted voice-disclosure">Microfone: reconhecimento do Android, que pode usar internet. Permita o microfone ao tocar. Voz: síntese local em português, se instalada. A fala direta só consulta; para organizar, revise e envie.</p>}
         {isAndroid&&<details className="small" data-testid="android-model-panel"><summary>IA generativa experimental</summary><p className="muted">Requer serviço compatível com Ollama no próprio Android (127.0.0.1:11434) e modelo instalado. Não vem com modelo; não usa o PC. Confirme a consulta e revise todo o contexto antes de enviar. Só confie em um motor que não encaminhe dados à nuvem.</p><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button type="button" className="chip" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("IA local: modelo:tag | ");permissionRef.current="consulta";setPermission("consulta");}}>Perguntar ao modelo</button><button type="button" className="chip" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("IA local com memória: modelo:tag | assunto | ");permissionRef.current="consulta";setPermission("consulta");}}>Consultar com memória</button></div></details>}
         {isAndroid&&state==="thinking"&&modelAbort.current&&<button type="button" className="chip" onClick={()=>modelAbort.current?.abort()}>Cancelar consulta IA</button>}
         {isAndroid&&<button type="button" className="chip" data-testid="memory-query-help" disabled={state==="thinking"||state==="listening"||!!text.trim()} onClick={()=>{setText("Buscar memória: ");permissionRef.current="consulta";setPermission("consulta");}}>Buscar na memória</button>}

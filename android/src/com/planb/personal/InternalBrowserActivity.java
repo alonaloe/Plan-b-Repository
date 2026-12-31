@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.content.res.Configuration;
 import android.view.WindowInsets;
@@ -24,8 +27,15 @@ public final class InternalBrowserActivity extends Activity {
     private View topActions,navControls,captureControls;
     private Button focusButton;
     private EditText address;
-    private TextView notice;
-    private AlertDialog captureDialog,favoriteDialog,providerDialog,setupDialog;
+    private TextView notice,networkNotice;
+    private ConnectivityManager connectivity;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean destroyed;
+    private final java.util.Map<WebView,String> lastThread=new java.util.IdentityHashMap<>();
+    private final java.util.Map<WebView,String> lastSafePage=new java.util.IdentityHashMap<>();
+    private final java.util.Map<WebView,String> paneErrors=new java.util.IdentityHashMap<>();
+    private final java.util.Map<WebView,String> recoveryTargets=new java.util.IdentityHashMap<>();
+    private AlertDialog captureDialog,favoriteDialog,providerDialog,setupDialog,recoveryDialog;
     private Button prepareButton;
     private OperaSetup operaSetup;
     private FavoriteApps favorites;
@@ -45,13 +55,13 @@ public final class InternalBrowserActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff151310);
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
         HorizontalScrollView sc=new HorizontalScrollView(this);LinearLayout actions=new LinearLayout(this);sc.addView(actions);root.addView(sc);topActions=sc;
-        button(actions,"Plan-B",this::finish);button(actions,"Voltar",()->{if(browser.canGoBack())browser.goBack();});button(actions,"Recarregar",()->browser.reload());
+        button(actions,"Plan-B",this::finish);button(actions,"Voltar",()->{if(browser.canGoBack())browser.goBack();});button(actions,"Recarregar",this::confirmRecovery);
         button(actions,"Opera integrado",()->openOpera(currentUrl(),true));button(actions,"Opera completo",()->openOpera(currentUrl(),false));button(actions,"Chrome",()->external(true));
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(LinearLayout.HORIZONTAL);
         primaryTab=paneButton(panes,"Página",()->selectPane(false));
         chatTab=paneButton(panes,"Painel ChatGPT",()->selectPane(true));
         splitButton=paneButton(panes,"Dividir",this::toggleSplit);root.addView(panes);
-        LinearLayout focusRow=new LinearLayout(this);focusButton=paneButton(focusRow,"Modo foco",()->{focused=!focused;applyFocus();});root.addView(focusRow);
+        LinearLayout focusRow=new LinearLayout(this);focusButton=paneButton(focusRow,"Modo foco",()->{focused=!focused;applyFocus();});paneButton(focusRow,"Recuperar conexão",this::confirmRecovery);root.addView(focusRow);
         LinearLayout nav=new LinearLayout(this);address=new EditText(this);address.setSingleLine(true);address.setHint("Endereço HTTPS");address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);nav.addView(address,new LinearLayout.LayoutParams(0,-2,1));button(nav,"Ir",()->navigate(address.getText().toString().trim()));root.addView(nav);navControls=nav;
         LinearLayout capture=new LinearLayout(this);button(capture,"Meus apps",this::toggleFavorites);button(capture,"Guardar página",this::capturePage);root.addView(capture);captureControls=capture;
         operaSetup=new OperaSetup(this);
@@ -59,6 +69,7 @@ public final class InternalBrowserActivity extends Activity {
         root.addView(prepareButton,new LinearLayout.LayoutParams(-1,-2));
         prepareButton.setVisibility(Browser.isOperaDetected(this)?View.GONE:View.VISIBLE);
         notice=new TextView(this);notice.setTextColor(0xffe6ae62);notice.setPadding(12,6,12,6);notice.setText("Plan-B Browser · páginas independentes, sessão WebView compartilhada; sem acesso direto ao banco");root.addView(notice);
+        networkNotice=new TextView(this);networkNotice.setTextColor(0xffc1b19b);networkNotice.setTextSize(12);networkNotice.setPadding(12,2,12,4);root.addView(networkNotice);
         favorites=new FavoriteApps(this);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.HORIZONTAL);
         sidebar=new ScrollView(this);sidebar.setFillViewport(true);sidebar.setBackgroundColor(0xff26211b);
@@ -67,7 +78,7 @@ public final class InternalBrowserActivity extends Activity {
         paneHost=new LinearLayout(this);content.addView(paneHost,new LinearLayout.LayoutParams(0,-1,1));
         primary=createPane();browser=primary;paneHost.addView(primary,new LinearLayout.LayoutParams(-1,-1));
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
-        String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();applyFocus();
+        String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();applyFocus();startNetworkMonitor();
     }
     private WebView createPane(){
         WebView view=new WebView(this);
@@ -78,7 +89,12 @@ public final class InternalBrowserActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(valid(r.getUrl().toString()))return false;if(v==browser&&r.isForMainFrame())notice.setText("Abertura de aplicativo externo bloqueada. Use Opera ou Chrome explicitamente.");return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){String host=r.getUrl().getHost();if(reservedHost(host))return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",new java.util.HashMap<>(),new java.io.ByteArrayInputStream(new byte[0]));return null;}
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();if(v==browser)notice.setText("Certificado HTTPS inválido. Conexão bloqueada.");}
-            @Override public void onPageFinished(WebView v,String url){if(v==browser&&valid(url))address.setText(url);}
+            @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){rememberThread(v,url);updatePaneLifecycle();}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){paneErrors.remove(v);rememberThread(v,url);updatePaneLifecycle();refreshNetworkNotice();}
+            @Override public void onPageFinished(WebView v,String url){rememberThread(v,url);if(v==browser&&valid(url))address.setText(url);refreshNetworkNotice();}
+            @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){paneErrors.put(v,"Falha ao abrir a página. Recupere a conexão quando estiver pronto.");refreshNetworkNotice();}}
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame()&&e.getStatusCode()>=500){paneErrors.put(v,"Servidor indisponível. Aguarde ou recupere a conexão.");refreshNetworkNotice();}}
+            @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){return replaceDeadPane(v);}
         });
         // Touch or focus selects the pane without consuming the webpage's event.
         view.setOnTouchListener((v,e)->{if(e.getAction()==android.view.MotionEvent.ACTION_DOWN&&split&&browser!=view)activate(view);return false;});
@@ -96,6 +112,7 @@ public final class InternalBrowserActivity extends Activity {
         browser=selected;String url=selected.getUrl();address.setText(valid(url)?url:(selected==chatPanel?(linkedChat==null?Policy.CHATGPT:linkedChat):""));
         primaryTab.setSelected(selected==primary);chatTab.setSelected(selected==chatPanel);
         primaryTab.setTextColor(selected==primary?0xffe6ae62:0xfff0e4d0);chatTab.setTextColor(selected==chatPanel?0xffe6ae62:0xfff0e4d0);
+        refreshNetworkNotice();
         notice.setText(selected==chatPanel?"Painel ChatGPT ativo · sessão WebView compartilhada; sem acesso direto ao banco":"Página ativa · sessão WebView compartilhada; sem acesso direto ao banco");
     }
     private void selectPane(boolean chat){
@@ -126,14 +143,87 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void updatePaneLifecycle(){
         for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){
-            boolean visible=foreground&&w.getVisibility()==View.VISIBLE;
+            // A streaming ChatGPT conversation must not be explicitly suspended
+            // merely because a second pane or a transient Android overlay takes focus.
+            boolean visible=BrowserContinuity.keepResumed(w==chatPanel,w.getUrl(),lastThread.get(w),foreground,w.getVisibility()==View.VISIBLE);
             if(visible&&pausedPanes.remove(w))w.onResume();
             else if(!visible&&pausedPanes.add(w))w.onPause();
         }
     }
+    private void rememberThread(WebView view,String url){
+        String thread=Policy.thread(url);
+        if(thread!=null)lastThread.put(view,thread);
+        else if(url!=null&&valid(url))lastThread.remove(view);
+        String safe=captureUrl(url);if(safe!=null)lastSafePage.put(view,safe);
+    }
+    private void startNetworkMonitor(){
+        connectivity=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        if(connectivity!=null){
+            networkCallback=new ConnectivityManager.NetworkCallback(){
+                private void changed(){runOnUiThread(()->{if(!destroyed)refreshNetworkNotice();});}
+                @Override public void onAvailable(Network network){changed();}
+                @Override public void onLost(Network network){changed();}
+                @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities caps){changed();}
+            };
+            try{connectivity.registerDefaultNetworkCallback(networkCallback);}catch(RuntimeException e){networkCallback=null;}
+        }
+        refreshNetworkNotice();
+    }
+    private void refreshNetworkNotice(){
+        if(networkNotice==null||destroyed)return;
+        String error=paneErrors.get(browser);
+        if(error!=null){networkNotice.setText(error);networkNotice.setVisibility(View.VISIBLE);return;}
+        String state=null;
+        try{
+            if(connectivity!=null){
+                Network n=connectivity.getActiveNetwork();
+                NetworkCapabilities c=n==null?null:connectivity.getNetworkCapabilities(n);
+                if(n==null)state="Sem rede detectada. A página e a sessão serão preservadas.";
+                else if(c==null||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))state="Internet não confirmada pelo Android. Aguarde a conexão.";
+            }
+        }catch(RuntimeException ignored){}
+        networkNotice.setText(state==null?"":state);
+        networkNotice.setVisibility(state==null?View.GONE:View.VISIBLE);
+    }
+    private void confirmRecovery(){
+        final WebView selected=browser;
+        if(selected==null)return;
+        final String deadTarget=recoveryTargets.get(selected);
+        final String target=BrowserContinuity.recoveryThread(selected.getUrl(),lastThread.get(selected));
+        recoveryDialog=new AlertDialog.Builder(this).setTitle("Recuperar conexão?")
+            .setMessage("Primeiro aguarde a resposta se o ChatGPT ainda estiver processando. Reabrir poderá interromper a resposta atual ou apagar um rascunho não enviado. O Plan-B não reenviará mensagens, não limpará a sessão e não fará isso automaticamente.")
+            .setNegativeButton("Aguardar",null).setPositiveButton("Reabrir página",(d,w)->{
+                if(destroyed||selected!=browser)return;
+                paneErrors.remove(selected);recoveryTargets.remove(selected);
+                if(deadTarget!=null)selected.loadUrl(deadTarget);
+                else if(target!=null)selected.loadUrl(target);
+                else if(valid(selected.getUrl()))selected.loadUrl(selected.getUrl());
+                else selected.loadUrl(Policy.CHATGPT);
+                refreshNetworkNotice();
+            }).show();
+    }
+    private boolean replaceDeadPane(WebView dead){
+        if(dead!=primary&&dead!=chatPanel)return false;
+        boolean wasActive=dead==browser,wasChat=dead==chatPanel;
+        String target=lastThread.remove(dead);
+        String lastPage=lastSafePage.remove(dead);
+        if(target==null)target=lastPage;
+        paneErrors.remove(dead);recoveryTargets.remove(dead);pausedPanes.remove(dead);
+        int index=paneHost.indexOfChild(dead);paneHost.removeView(dead);dead.destroy();
+        WebView replacement=createPane();
+        if(wasChat)chatPanel=replacement;else primary=replacement;
+        if(wasActive)browser=replacement;
+        paneHost.addView(replacement,Math.max(0,index),new LinearLayout.LayoutParams(-1,-1));
+        recoveryTargets.put(replacement,target==null?Policy.CHATGPT:target);
+        if(Policy.thread(target)!=null)lastThread.put(replacement,target);
+        paneErrors.put(replacement,"Página interrompida pelo Android. Toque em Recuperar conexão para reabrir.");
+        // Other panes may share the failed renderer. Wait until its callbacks finish.
+        paneHost.post(()->{if(!destroyed){layoutPanes();if(browser!=null)activate(browser);refreshNetworkNotice();}});
+        return true;
+    }
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);hideFavorites();layoutPanes();}
     private void button(LinearLayout row,String name,Runnable click){Button b=new Button(this);b.setText(name);b.setOnClickListener(v->click.run());row.addView(b);}
-    private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}address.setText(url);browser.loadUrl(url);}
+    private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}recoveryTargets.remove(browser);paneErrors.remove(browser);rememberThread(browser,url);address.setText(url);browser.loadUrl(url);refreshNetworkNotice();}
     private int dp(int value){return Math.round(getResources().getDisplayMetrics().density*value);}
     private String currentUrl(){String url=browser.getUrl();return valid(url)?url:Policy.CHATGPT;}
     private void hideFavorites(){sidebar.setVisibility(View.GONE);}
@@ -206,7 +296,7 @@ public final class InternalBrowserActivity extends Activity {
         providerDialog=b.show();
     }
     @Override protected void onResume(){
-        super.onResume();foreground=true;updatePaneLifecycle();applyFocus();
+        super.onResume();foreground=true;updatePaneLifecycle();applyFocus();refreshNetworkNotice();
     }
     @Override protected void onPause(){foreground=false;updatePaneLifecycle();super.onPause();}
     private void prepareOpera(String target){
@@ -263,5 +353,5 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void external(boolean chrome){String url=browser.getUrl();if(!valid(url))url=Policy.CHATGPT;final String target=url;new AlertDialog.Builder(this).setTitle(chrome?"Abrir no Chrome?":"Abrir no Opera?").setMessage("A sessão do navegador externo é separada. O site pode solicitar login novamente.").setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,w)->Browser.openExternal(this,target,chrome)).show();}
     @Override public void onBackPressed(){if(sidebar!=null&&sidebar.getVisibility()==View.VISIBLE){hideFavorites();return;}if(browser!=null&&browser.canGoBack())browser.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();browser=primary=chatPanel=null;super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;if(connectivity!=null&&networkCallback!=null){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}if(recoveryDialog!=null){recoveryDialog.dismiss();recoveryDialog=null;}if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();lastThread.clear();lastSafePage.clear();paneErrors.clear();recoveryTargets.clear();browser=primary=chatPanel=null;super.onDestroy();}
 }

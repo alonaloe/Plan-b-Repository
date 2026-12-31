@@ -182,7 +182,7 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{main.stopLoading();main.loadDataWithBaseURL(mainUrl,"<html><title>Trabalho</title><body><input id='draft' value='work fixture'></body></html>","text/html","UTF-8",mainUrl);return null;});
         waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))"))&&ui(()->mainUrl.equals(main.getUrl())),"primary browser fixture and committed URL");
         paneJs(main,"document.getElementById('draft').value='in progress';true");
-        click(b,"Modo foco");must(has(b,"Mostrar controles"),"focus exit visible");
+        click(b,"Modo foco");must(has(b,"Mostrar controles")&&has(b,"Recuperar conexão"),"focus exit and recovery visible");
         must(ui(()->{View v=search(root(b),"Ir",Button.class,false);return v!=null&&!v.isShown();}),"focus hides navigation controls");
         must(!pausedPane(b,main),"focus keeps active pane resumed");
         click(b,"Mostrar controles");must(ui(()->search(root(b),"Ir",Button.class,false).isShown()),"focus restores controls");
@@ -196,6 +196,13 @@ public final class StartupSmoke extends Instrumentation {
             must(ui(()->!w.getSettings().getAllowFileAccess()&&!w.getSettings().getAllowContentAccess()&&w.getSettings().getMixedContentMode()==android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW&&!w.getSettings().supportMultipleWindows()),"both panes enforce WebView policy");
         }
         click(b,"Página");must(pane(b,"browser")==main&&ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.GONE),"single workspace pane");
+        must(!pausedPane(b,chat),"hidden ChatGPT panel not explicitly paused");
+        click(b,"Recuperar conexão");ui(()->{
+            AlertDialog d=dialog(b,"recoveryDialog");must(d!=null&&d.isShowing(),"recovery confirmation shown");
+            Button wait=d.getButton(DialogInterface.BUTTON_NEGATIVE);must("Aguardar".contentEquals(wait.getText())&&wait.performClick(),"cancel recovery");
+            return null;
+        });
+        must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"cancel recovery preserves page draft");
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"work draft persists in memory");
         click(b,"Dividir");must(ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.VISIBLE),"split displays both webviews");must(!pausedPane(b,main)&&!pausedPane(b,chat),"split resumes both");
         click(b,"Painel ChatGPT");must(pane(b,"browser")==chat,"chat pane selected in split");
@@ -204,11 +211,19 @@ public final class StartupSmoke extends Instrumentation {
         ui(()->{EditText e=(EditText)hinted(root(b),"Endereço HTTPS");must(e!=null,"address field");e.setText("https://PLANB.LOCAL./api/cards");return null;});
         click(b,"Ir");must(has(b,"Informe um endereço HTTPS válido"),"reserved local origin rejected");must(ui(()->url.equals(chat.getUrl())),"blocked navigation unchanged");
         click(b,"Uma página");must(ui(()->chat.getVisibility()==View.VISIBLE&&main.getVisibility()==View.GONE),"collapse keeps selected pane");must(pausedPane(b,main)&&!pausedPane(b,chat),"collapse pauses only hidden pane");
+        // A ChatGPT conversation opened in the primary pane is also kept resumed.
+        String thread="https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+        click(b,"Página");
+        ui(()->{main.stopLoading();main.loadDataWithBaseURL(thread,"<html><body><input id='draft' value='stream fixture'></body></html>","text/html","UTF-8",thread);return null;});
+        waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))"))&&ui(()->thread.equals(main.getUrl())),"ChatGPT primary conversation fixture");
+        click(b,"Painel ChatGPT");
+        must(!pausedPane(b,main),"hidden primary ChatGPT conversation not explicitly paused");
+        must("\"stream fixture\"".equals(paneJs(main,"document.getElementById('draft').value")),"primary conversation draft preserved");
         // Capture must use active pane, not the first WebView in the tree.
         click(b,"Guardar página");confirmDialog(b,"Guardar e voltar");
         waitFor(()->"true".equals(js(panel,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.body==='https://fixture.example/article'))")),"active pane confirmed page in central DB");
         must("true".equals(js(panel,"!JSON.stringify(JSON.parse(PlanBLocal.request('GET','/api/cards','')).data).includes('synthetic-token')")),"query secret not stored");
-        android.util.Log.i("PlanBSmoke","PASS: browser focus and paused hidden pane, multitasking, independent drafts, split and collapse, both panes isolated, active pane capture");
+        android.util.Log.i("PlanBSmoke","PASS: browser focus, explicit recovery cancellation, streaming continuity, multitasking, independent drafts, split and collapse, both panes isolated, active pane capture");
     }
     private void favoriteResult(Activity panel,int request,File file)throws Exception{
         java.lang.reflect.Method m=panel.getClass().getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);

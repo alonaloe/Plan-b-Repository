@@ -2,6 +2,11 @@ package com.planb.personal;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.ClipData;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.view.WindowInsets;
 import android.widget.*;
@@ -9,12 +14,14 @@ import java.io.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Fetches a fixed public signed manifest or checks local documents. Does not install APKs. */
+/** Downloads only signed releases, verifies them and hands confirmed requests to the Android installer. */
 public final class ReleaseControlActivity extends Activity {
-    private static final int MANIFEST=171,APK=172,EXPORT=173;
+    private static final int MANIFEST=171,APK=172,EXPORT=173,INSTALL=174,ALLOW_INSTALL=175;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,details;
-    private Button importManifest,verifyApk,openBuild,checkChannel,exportApk;
+    private Button importManifest,verifyApk,openBuild,checkChannel,exportApk,downloadApk,installApk;
+    private ProgressBar bar;
+    private boolean handedOff;
     private CheckBox autoCheck;
     private ReleaseManifest selected;
     private long installed;
@@ -23,13 +30,14 @@ public final class ReleaseControlActivity extends Activity {
     private boolean working;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        ReleaseFileProvider.cleanOld(this);
         try{installed=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;}catch(Exception e){installed=0;}
         ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(22,20,22,22);scroll.addView(root);
         scroll.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
         setContentView(scroll);
         label(root,"Central de desenvolvimento",24,true);
         label(root,"Versão instalada: "+(installed>0?"Alpha "+installed:"não identificada"),18,true);
-        label(root,"Acompanhe o projeto e confira arquivos de atualização assinados. Consulte o canal público assinado ou selecione arquivos locais. Nenhum APK é instalado automaticamente.",15,false);
+        label(root,"Consulte o canal assinado e atualize por aqui. O Android sempre confirma a instalação; não é necessário abrir um navegador.",15,false);
         label(root,"Verificação de atualização",20,true);
         checkChannel=button(root,"Buscar atualização",this::checkOnline);
         autoCheck=new CheckBox(this);autoCheck.setText("Consultar ao abrir esta central");autoCheck.setTextColor(0xffded6ca);
@@ -38,14 +46,17 @@ public final class ReleaseControlActivity extends Activity {
         importManifest=button(root,"Selecionar manifesto assinado",()->pick(MANIFEST));
         details=label(root,"Nenhum manifesto selecionado.",15,false);
         openBuild=button(root,"Abrir compilação do manifesto",()->{if(selected!=null)browse(selected.ciUrl());});openBuild.setEnabled(false);
+        downloadApk=button(root,"Atualizar agora",this::download);downloadApk.setEnabled(false);
+        installApk=button(root,"Instalar APK verificado",this::confirmInstall);installApk.setEnabled(false);
+        bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);bar.setVisibility(android.view.View.GONE);root.addView(bar);
         verifyApk=button(root,"Conferir arquivo APK",()->pick(APK));verifyApk.setEnabled(false);
         exportApk=button(root,"Salvar APK verificado",this::pickExport);exportApk.setEnabled(false);
         status=label(root,"Nenhuma atualização instalada por esta central.",15,true);
-        label(root,"O arquivo conferido será preparado numa cópia privada temporária. Salve essa cópia em Downloads após verificar. A instalação continua manual, com confirmação do Android.",15,false);
+        label(root,"O APK é baixado para uma pasta privada e verificado antes da instalação. Você também pode importar ou salvar um APK verificado manualmente.",15,false);
         label(root,"Obter o APK assinado",20,true);
         button(root,"Abrir biblioteca fora do Plan-B",()->HomeMode.openLibrary(this));
         button(root,"Copiar endereço da biblioteca",()->HomeMode.copyLibrary(this));
-        label(root,"A biblioteca exige sua conta para baixar os APKs assinados. Se a conversa não carregar, abra a biblioteca em outro aplicativo. Os artefatos brutos do GitHub não são o APK assinado recomendado.",15,false);
+        label(root,"A Biblioteca é uma alternativa se o canal falhar. Os artefatos brutos das compilações do GitHub não são APKs assinados.",15,false);
         button(root,"Repositório GitHub (código)",()->browse("https://github.com/alonaloe/Plan-b-Repository"));
         button(root,"Compilações GitHub (diagnóstico)",()->browse("https://github.com/alonaloe/Plan-b-Repository/actions"));
         button(root,"Desempenho do telefone",()->startActivity(new Intent(this,PerformanceActivity.class)));
@@ -68,9 +79,16 @@ public final class ReleaseControlActivity extends Activity {
                 catch(Exception e){status.setText("Seletor de arquivos indisponível.");}
             }).show();
     }
-    private void discardStage(){if(staged!=null){staged.delete();staged=null;}if(exportApk!=null)exportApk.setEnabled(false);}
+    private void discardStage(){
+        if(staged!=null){if(!handedOff)staged.delete();staged=null;}handedOff=false;
+        if(exportApk!=null)exportApk.setEnabled(false);
+        if(installApk!=null)installApk.setEnabled(false);
+    }
     private void busy(boolean busy){
         working=busy;
+        if(!busy)bar.setVisibility(android.view.View.GONE);
+        downloadApk.setEnabled(!busy&&selected!=null&&installed>0&&selected.newerThan(installed));
+        installApk.setEnabled(!busy&&staged!=null&&selected!=null&&installed>0&&selected.newerThan(installed));
         checkChannel.setEnabled(!busy);autoCheck.setEnabled(!busy);importManifest.setEnabled(!busy);
         openBuild.setEnabled(!busy&&selected!=null);
         verifyApk.setEnabled(!busy&&selected!=null&&installed>0&&selected.newerThan(installed));
@@ -78,7 +96,7 @@ public final class ReleaseControlActivity extends Activity {
     }
     private void showManifest(ReleaseManifest valid){
         selected=valid;details.setText("Manifesto assinado · Alpha "+valid.version+"\nCommit: "+valid.commit+"\nCompilação: "+valid.run+"\nArquivo: "+valid.filename()+"\nSHA-256: "+valid.sha256+"\nTamanho: "+valid.size+" bytes");
-        status.setText(installed==0?"Versão instalada desconhecida; atualização bloqueada.":valid.newerThan(installed)?"Versão mais recente assinada. Selecione o APK para preparar e verificar pacote, versão e assinatura.":"Esta versão não é mais recente. Atualização bloqueada.");
+        status.setText(installed==0?"Versão instalada desconhecida; atualização bloqueada.":valid.newerThan(installed)?"Nova versão assinada. Toque em Atualizar agora para baixar e verificar.":"Esta versão não é mais recente. Atualização bloqueada.");
     }
     private void checkOnline(){
         if(working)return;clear();busy(true);status.setText("Consultando canal assinado…");
@@ -94,10 +112,15 @@ public final class ReleaseControlActivity extends Activity {
     }
     private void clear(){discardStage();selected=null;details.setText("Nenhum manifesto validado.");openBuild.setEnabled(false);verifyApk.setEnabled(false);}
     private void progress(String title,long bytes,long total){
-        runOnUiThread(()->{if(!dead&&working)status.setText(title+" "+(bytes*100/total)+"%");});
+        runOnUiThread(()->{if(!dead&&working){int percentage=(int)(bytes*100/total);bar.setVisibility(android.view.View.VISIBLE);bar.setProgress(percentage);status.setText(title+" "+percentage+"%");}});
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==ALLOW_INSTALL){if(!dead)status.setText(getPackageManager().canRequestPackageInstalls()?"Permissão concedida. Toque em Instalar APK verificado.":"Permissão não concedida. Nenhuma instalação iniciada.");return;}
+        if(request==INSTALL){
+            if(!dead){handedOff=false;status.setText(result==RESULT_OK?"Instalação informada como concluída pelo Android.":"Instalação cancelada ou não concluída. Você pode tentar novamente.");busy(false);}
+            return;
+        }
         if(dead||working||result!=RESULT_OK||data==null||data.getData()==null||(request!=MANIFEST&&request!=APK&&request!=EXPORT))return;
         final android.net.Uri uri=data.getData();if(!"content".equals(uri.getScheme())){clear();status.setText("Arquivo não permitido.");return;}
         final ReleaseManifest prior=selected;
@@ -111,7 +134,7 @@ public final class ReleaseControlActivity extends Activity {
                 if(in==null)throw new IOException("file");
                 if(request==MANIFEST)found=ReleaseManifest.verify(ReleaseManifest.readBounded(in));
                 else{
-                    candidate=ReleaseStage.prepare(getCacheDir(),prior,in,n->progress("Preparando APK",n,prior.size));
+                    candidate=ReleaseStage.prepare(ReleaseFileProvider.directory(this),prior,in,n->progress("Preparando APK",n,prior.size));
                     if(!ReleaseArchive.compatible(getPackageManager(),getPackageName(),candidate,prior.version))throw new IOException("archive identity");
                 }
             }catch(Exception e){
@@ -127,6 +150,65 @@ public final class ReleaseControlActivity extends Activity {
                 }else if(prepared!=null){staged=prepared;status.setText("APK preparado: SHA-256, tamanho, pacote, versão e certificado conferidos. Nada foi instalado.");}
                 else status.setText(failure);
                 busy(false);
+            });
+        });
+    }
+    private void download(){
+        if(working||selected==null||installed<=0||!selected.newerThan(installed))return;
+        final ReleaseManifest manifest=selected;discardStage();busy(true);bar.setProgress(0);bar.setVisibility(android.view.View.VISIBLE);
+        status.setText("Baixando APK assinado…");
+        worker.execute(()->{
+            File candidate=null;
+            try{
+                candidate=ReleaseChannel.download(ReleaseFileProvider.directory(this),manifest,installed,n->progress("Baixando e verificando",n,manifest.size));
+                if(!ReleaseArchive.compatible(getPackageManager(),getPackageName(),candidate,manifest.version))throw new IOException("archive identity");
+            }catch(Exception e){if(candidate!=null)candidate.delete();candidate=null;}
+            final File ready=candidate;
+            runOnUiThread(()->{
+                if(dead){if(ready!=null)ready.delete();return;}
+                staged=ready;busy(false);
+                if(ready==null){status.setText("Download indisponível ou arquivo inválido. Nada foi instalado. Você pode tentar novamente.");return;}
+                status.setText("Download concluído. SHA-256, pacote, versão e certificado verificados.");
+                confirmInstall();
+            });
+        });
+    }
+    private void confirmInstall(){
+        if(dead||working||staged==null||selected==null||installed<=0||!selected.newerThan(installed))return;
+        new android.app.AlertDialog.Builder(this).setTitle("Instalar Alpha "+selected.version+"?")
+            .setMessage("A atualização preserva a identidade do Plan-B. Antes de continuar, faça backup dos seus dados e favoritos; esta central não faz backup integral. O Android vai pedir a sua confirmação.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Continuar",(d,w)->prepareInstall()).show();
+    }
+    private void prepareInstall(){
+        if(dead||working||staged==null||selected==null||!selected.newerThan(installed))return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            try{startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),ALLOW_INSTALL);}
+            catch(Exception e){status.setText("Não foi possível abrir a permissão do Android. Nenhum APK instalado.");}
+            return;
+        }
+        final File source=staged;final ReleaseManifest manifest=selected;busy(true);status.setText("Revalidando APK antes de instalar…");
+        worker.execute(()->{
+            boolean valid=false;
+            try(InputStream in=new FileInputStream(source)){
+                long current=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
+                valid=manifest.newerThan(current)&&manifest.matchesApk(in)&&ReleaseArchive.compatible(getPackageManager(),getPackageName(),source,manifest.version);
+            }catch(Exception ignored){}
+            final boolean ok=valid;
+            runOnUiThread(()->{
+                if(dead)return;
+                if(!ok){discardStage();busy(false);status.setText("APK recusado na verificação final.");return;}
+                busy(false);
+                try{
+                    Uri uri=ReleaseFileProvider.uri(source);
+                    Intent intent=new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        .putExtra(Intent.EXTRA_RETURN_RESULT,true);
+                    intent.setClipData(ClipData.newRawUri("Plan-B",uri));
+                    ResolveInfo resolved=getPackageManager().resolveActivity(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                    if(resolved==null||resolved.activityInfo==null||(resolved.activityInfo.applicationInfo.flags&(ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0)throw new IOException("system installer");
+                    intent.setPackage(resolved.activityInfo.packageName);
+                    handedOff=true;status.setText("Confirme a instalação na tela do Android. Se o aplicativo fechar, abra novamente.");
+                    startActivityForResult(intent,INSTALL);
+                }catch(Exception e){handedOff=false;status.setText("Instalador do Android indisponível. APK preservado para nova tentativa.");}
             });
         });
     }

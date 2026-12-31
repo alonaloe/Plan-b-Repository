@@ -42,8 +42,15 @@ public final class ReleaseManifestTest {
         must(!sample.matchesApk(new ByteArrayInputStream(bytes("abcd"))),"extra bytes");
         reject(()->ReleaseManifest.verify(sign(payload.replace("size=3","size=536870913"),kp.getPrivate()),kp.getPublic()));
         reject(()->ReleaseManifest.verify(sign(payload.replace("run=123","run=https://evil.example"),kp.getPrivate()),kp.getPublic()));
+        must(ReleaseChannel.apkUrl(sample).equals("https://raw.githubusercontent.com/alonaloe/Plan-b-Repository/refs/heads/chatgpt/android-release-channel/android/release/Plan-B-Android-Alpha-158.apk"),"fixed versioned APK URL");
         Path staging=Files.createTempDirectory("planb-release-test");
         try{
+            reject(()->ReleaseChannel.download(staging.toFile(),sample,158,null));
+            reject(()->ReleaseChannel.prepareResponse(staging.toFile(),sample,302,3,new ByteArrayInputStream(bytes("abc")),null));
+            reject(()->ReleaseChannel.prepareResponse(staging.toFile(),sample,200,2,new ByteArrayInputStream(bytes("abc")),null));
+            reject(()->ReleaseChannel.prepareResponse(staging.toFile(),sample,200,3,new ByteArrayInputStream(bytes("abd")),null));
+            File fromChannel=ReleaseChannel.prepareResponse(staging.toFile(),sample,200,-1,new ByteArrayInputStream(bytes("abc")),null);
+            must(java.util.Arrays.equals(Files.readAllBytes(fromChannel.toPath()),bytes("abc")),"download from verified stream");Files.delete(fromChannel.toPath());
             long[] progress={0};
             File apk=ReleaseStage.prepare(staging.toFile(),sample,new ByteArrayInputStream(bytes("abc")),n->progress[0]=n);
             must(progress[0]==3&&java.util.Arrays.equals(Files.readAllBytes(apk.toPath()),bytes("abc")),"exact staged copy and progress");

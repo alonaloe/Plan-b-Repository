@@ -36,6 +36,7 @@ public final class DevicePairingActivity extends Activity {
         button(root,"Responder a convite de outro aparelho",()->openFile(INVITE_IN));
         label(root,"Aparelhos autorizados neste telefone",18);peers=new LinearLayout(this);peers.setOrientation(LinearLayout.VERTICAL);root.addView(peers);
         button(root,"Teste de conexão (TLS)",()->startActivity(new Intent(this,ConnectionTestActivity.class)));
+        button(root,"Transferir backup protegido",()->startActivity(new Intent(this,BackupTransferActivity.class)));
         button(root,"Voltar ao Plan-B",this::finish);
         run(()->refresh(""));
     }

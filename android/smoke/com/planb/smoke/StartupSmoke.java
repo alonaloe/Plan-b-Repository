@@ -459,6 +459,51 @@ public final class StartupSmoke extends Instrumentation {
         catch(java.lang.reflect.InvocationTargetException e){if(accepted)throw new Exception("authorized TLS probe failed",e.getCause());}
         finally{((java.io.Closeable)probe).close();}
     }
+    private void checkBackupLink(Activity pairingScreen,Object p,Object hubMaterial,Object client,java.net.InetAddress loop,String hub,String peer)throws Exception{
+        Class<?> portable=Class.forName(PKG+".PortableBackup"),serverType=Class.forName(PKG+".AuthenticatedLink$BackupServer"),
+            receiveType=Class.forName(PKG+".AuthenticatedLink$BackupReceive"),sinkType=Class.forName(PKG+".AuthenticatedLink$BackupSink");
+        char[] password="synthetic wireless backup".toCharArray();
+        byte[] packed=(byte[])archiveMethod(portable,"seal",byte[].class,char[].class).invoke(null,new byte[]{9,8,7},password);
+        Arrays.fill(password,'\0');
+        java.lang.reflect.Constructor<?> sc=serverType.getDeclaredConstructor(hubMaterial.getClass(),p.getClass(),java.net.InetAddress.class,String.class,byte[].class),
+            rc=receiveType.getDeclaredConstructor(client.getClass(),java.net.InetAddress.class,int.class,String.class);
+        sc.setAccessible(true);rc.setAccessible(true);
+        Object server=sc.newInstance(hubMaterial,p,loop,peer,packed);
+        File dest=File.createTempFile("pb-backup-received",".pbbak",getTargetContext().getCacheDir());AtomicReference<Integer> writes=new AtomicReference<>(0);
+        Object sink=java.lang.reflect.Proxy.newProxyInstance(sinkType.getClassLoader(),new Class<?>[]{sinkType},(proxy,method,args)->{
+            if(!method.getName().equals("saveVerified"))throw new UnsupportedOperationException();
+            byte[] received=(byte[])args[0];must(Arrays.equals(received,packed),"TLS protected bytes exact");
+            Files.write(dest.toPath(),received);must(Arrays.equals(Files.readAllBytes(dest.toPath()),packed),"destination readback exact");writes.set(writes.get()+1);return null;
+        });
+        try{
+            int port=(Integer)pairingCall(server,"port",new Class<?>[0]);
+            String wrong=(hub.startsWith("0")?"1":"0")+hub.substring(1);Object bad=rc.newInstance(client,loop,port,wrong);
+            try{pairingCall(bad,"run",new Class<?>[]{sinkType},sink);throw new AssertionError("wrong pin transferred backup");}catch(java.lang.reflect.InvocationTargetException expected){}finally{((java.io.Closeable)bad).close();}
+            Object unknown=probeMaterial("pb155-ci-untrusted"),badPeer=rc.newInstance(unknown,loop,port,hub);
+            try{pairingCall(badPeer,"run",new Class<?>[]{sinkType},sink);throw new AssertionError("unapproved peer transferred backup");}catch(java.lang.reflect.InvocationTargetException expected){}finally{((java.io.Closeable)badPeer).close();}
+            must(writes.get()==0,"no file written by unauthorized attempts");
+            Object receive=rc.newInstance(client,loop,port,hub);
+            try{pairingCall(receive,"run",new Class<?>[]{sinkType},sink);}finally{((java.io.Closeable)receive).close();}
+            waitFor(()->(Boolean)pairingCall(server,"confirmed",new Class<?>[0]),"receiver acknowledgement after exact readback");
+            waitFor(()->!(Boolean)pairingCall(server,"running",new Class<?>[0]),"one-shot transfer listener closes");
+            must(writes.get()==1,"exactly one confirmed file");
+            Object again=rc.newInstance(client,loop,port,hub);
+            try{pairingCall(again,"run",new Class<?>[]{sinkType},sink);throw new AssertionError("second transfer unexpectedly allowed");}catch(java.lang.reflect.InvocationTargetException expected){}finally{((java.io.Closeable)again).close();}
+            Object failedServer=sc.newInstance(hubMaterial,p,loop,peer,packed);
+            int failedPort=(Integer)pairingCall(failedServer,"port",new Class<?>[0]);
+            Object failedReceive=rc.newInstance(client,loop,failedPort,hub);
+            Object badSink=java.lang.reflect.Proxy.newProxyInstance(sinkType.getClassLoader(),new Class<?>[]{sinkType},(proxy,method,args)->{throw new java.io.IOException("synthetic destination failure");});
+            try{
+                try{pairingCall(failedReceive,"run",new Class<?>[]{sinkType},badSink);throw new AssertionError("failed destination acknowledged");}catch(java.lang.reflect.InvocationTargetException expected){}
+                waitFor(()->!(Boolean)pairingCall(failedServer,"running",new Class<?>[0]),"failed sink closes one-shot listener");
+                must(!(Boolean)pairingCall(failedServer,"confirmed",new Class<?>[0]),"no success without verified destination");
+            }finally{((java.io.Closeable)failedReceive).close();((java.io.Closeable)failedServer).close();}
+        }finally{((java.io.Closeable)server).close();dest.delete();Arrays.fill(packed,(byte)0);}
+        Instrumentation.ActivityMonitor m=addMonitor(PKG+".BackupTransferActivity",null,false);
+        click(pairingScreen,"Transferir backup protegido");Activity screen=waitForMonitorWithTimeout(m,15000);removeMonitor(m);
+        must(screen!=null&&has(screen,"Nenhuma transferência iniciada."),"backup transfer idle by default");close(screen);
+        android.util.Log.i("PlanBSmoke","PASS: mutual TLS protected backup transfer, wrong pin, unapproved peer, exact readback, one-shot acknowledgement, idle screen");
+    }
     private void checkAuthLink(Activity pairingScreen,Object p,String hub,boolean revoke,String peer)throws Exception{
         Class<?> auth=Class.forName(PKG+".AuthenticatedLink");
         java.lang.reflect.Method parse=auth.getDeclaredMethod("parseAddress",String.class);parse.setAccessible(true);
@@ -495,6 +540,7 @@ public final class StartupSmoke extends Instrumentation {
             Instrumentation.ActivityMonitor m=addMonitor(PKG+".ConnectionTestActivity",null,false);
             click(pairingScreen,"Teste de conexão (TLS)");Activity a=waitForMonitorWithTimeout(m,15000);removeMonitor(m);
             must(a!=null&&has(a,"Nenhuma conexão iniciada."),"connection screen idle by default");close(a);
+            checkBackupLink(pairingScreen,p,hubMaterial,client,loop,hub,peer);
         }
         android.util.Log.i("PlanBSmoke","PASS: mutual TLS probe, "+(revoke?"revoked peer refused":"unapproved peer and wrong pin refused")+", listener closed");
     }
@@ -558,7 +604,7 @@ public final class StartupSmoke extends Instrumentation {
             must(approved.getJSONArray("peers").length()==1&&!approved.getBoolean("pending"),"trust registered and invite consumed");
             mustReject(p,"preview",json,finalResponse);
             must(fixture.edit().putString("hub",approved.getString("hub")).putString("peer",fingerprint(client.getPublic())).commit(),"persist CI fixture");
-            checkAuthLink(a,p,approved.getString("hub"),false,"");
+            checkAuthLink(a,p,approved.getString("hub"),false,fingerprint(client.getPublic()));
         }finally{inviteFile.delete();responseFile.delete();}
         close(a);must("true".equals(js(panel,"JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.title==='PB150 core')")),"pairing does not alter local records");
     }
@@ -972,7 +1018,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant layout geometry, real text reply, native voice actionable errors and invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and single launcher entry and internal updates, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic Opera download, only user-confirmed install permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share, protected archive recovery and selective merge\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant layout geometry, real text reply, native voice actionable errors and invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and single launcher entry and internal updates, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic Opera download, only user-confirmed install permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share, protected archive recovery, selective merge and authenticated one-shot backup transfer\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

@@ -145,6 +145,75 @@ final class AuthenticatedLink {
         }
         @Override public synchronized void close(){if(closed)return;closed=true;quiet(listener);quiet(current);timer.shutdownNow();}
     }
+    // Explicit one-file transfer; only a single selected, still-authorized peer may receive it.
+    interface BackupSink {void saveVerified(byte[] packed)throws Exception;}
+    static final class BackupServer implements Closeable {
+        private static final int TRANSFER_TIMEOUT=90000;
+        private final SSLServerSocket listener;private final Trust trust;private final ScheduledExecutorService timer;
+        private final long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(TTL);
+        private final byte[] packed;
+        private volatile boolean closed,offered,confirmed;private SSLSocket current;
+        BackupServer(Material material,DevicePairing pairing,InetAddress bind,String peerId,byte[] protectedBackup)throws Exception{
+            if(!allowed(bind)||peerId==null||!peerId.matches("[0-9a-f]{64}")||!BackupFrame.protectedEnvelope(protectedBackup))throw new IllegalArgumentException("Invalid transfer target or backup");
+            boolean known=false;org.json.JSONArray peers=pairing.status().getJSONArray("peers");
+            for(int i=0;i<peers.length();i++)if(peerId.equals(peers.getJSONObject(i).getString("id")))known=true;
+            if(!known)throw new GeneralSecurityException("Selected device is not authorized");
+            packed=protectedBackup.clone();
+            trust=new Trust(key->peerId.equals(DevicePairing.fingerprint(key))&&pairing.authorized(key));
+            SSLServerSocket s=(SSLServerSocket)context(material,trust).getServerSocketFactory().createServerSocket();
+            try{s.setEnabledProtocols(protocols(s.getSupportedProtocols()));s.setNeedClientAuth(true);s.bind(new InetSocketAddress(bind,0),4);s.setSoTimeout(1000);}
+            catch(Exception e){quiet(s);throw e;}
+            listener=s;timer=timer();timer.schedule(this::close,TTL,TimeUnit.MILLISECONDS);
+            Thread thread=new Thread(this::serve,"planb-backup-transfer");thread.setDaemon(true);thread.start();
+        }
+        int port(){return listener.getLocalPort();}
+        boolean running(){return !closed;}
+        boolean offered(){return offered;}
+        boolean confirmed(){return confirmed;}
+        long remainingSeconds(){return closed?0:Math.max(0,TimeUnit.NANOSECONDS.toSeconds(end-System.nanoTime()));}
+        private void serve(){
+            try{int attempts=0;while(!closed&&!offered&&attempts<LIMIT&&System.nanoTime()<end){
+                SSLSocket socket;try{socket=(SSLSocket)listener.accept();}catch(SocketTimeoutException e){continue;}attempts++;
+                synchronized(this){if(closed){quiet(socket);break;}current=socket;}
+                ScheduledFuture<?> deadline=null;
+                try{
+                    deadline=timer.schedule(()->quiet(socket),TRANSFER_TIMEOUT,TimeUnit.MILLISECONDS);
+                    socket.setSoTimeout(TIMEOUT);socket.setUseClientMode(false);socket.setNeedClientAuth(true);socket.startHandshake();trust.recheck(socket);
+                    byte[] nonce=BackupFrame.readRequest(socket.getInputStream());trust.recheck(socket);
+                    synchronized(this){if(closed)continue;offered=true;}
+                    // Once transmission starts, never automatically send the same file again.
+                    BackupFrame.send(socket.getOutputStream(),nonce,packed);
+                    socket.setSoTimeout(TRANSFER_TIMEOUT);BackupFrame.verifyAcknowledgement(socket.getInputStream(),nonce,packed);
+                    if(!closed){trust.recheck(socket);confirmed=true;}
+                }catch(Exception ignored){}finally{if(deadline!=null)deadline.cancel(false);quiet(socket);synchronized(this){if(current==socket)current=null;}}
+            }}catch(Exception ignored){}finally{close();Arrays.fill(packed,(byte)0);}
+        }
+        @Override public synchronized void close(){if(closed)return;closed=true;quiet(listener);quiet(current);timer.shutdownNow();}
+    }
+    static final class BackupReceive implements Closeable {
+        private final Material material;private final InetAddress address;private final int port;private final String pin;
+        private volatile boolean cancelled;private SSLSocket socket;
+        BackupReceive(Material material,InetAddress address,int port,String pin){
+            if(!allowed(address)||port<1||port>65535||pin==null||!pin.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid backup transfer target");
+            this.material=material;this.address=address;this.port=port;this.pin=pin;
+        }
+        void run(BackupSink sink)throws Exception{
+            if(sink==null)throw new IllegalArgumentException("Missing destination");
+            Trust trust=new Trust(key->pin.equals(DevicePairing.fingerprint(key)));SSLSocket s=(SSLSocket)context(material,trust).getSocketFactory().createSocket();
+            ScheduledExecutorService timer=timer();
+            byte[] packed=null;
+            try{
+                synchronized(this){if(cancelled)throw new IOException("Cancelled");socket=s;}
+                timer.schedule(this::close,90000,TimeUnit.MILLISECONDS);
+                s.setUseClientMode(true);s.setEnabledProtocols(protocols(s.getSupportedProtocols()));s.setSoTimeout(TIMEOUT);s.connect(new InetSocketAddress(address,port),4000);s.startHandshake();trust.recheck(s);
+                byte[] nonce=BackupFrame.nonce();BackupFrame.request(s.getOutputStream(),nonce);
+                s.setSoTimeout(90000);packed=BackupFrame.receive(s.getInputStream(),nonce);
+                if(cancelled)throw new IOException("Cancelled");trust.recheck(s);sink.saveVerified(packed);
+                if(cancelled)throw new IOException("Cancelled");BackupFrame.acknowledge(s.getOutputStream(),nonce,packed);
+            }finally{if(packed!=null)Arrays.fill(packed,(byte)0);quiet(s);timer.shutdownNow();synchronized(this){socket=null;}}
+        }
+        @Override public synchronized void close(){cancelled=true;quiet(socket);}
+    }
     static final class Probe implements Closeable {
         private final Material material;private final InetAddress address;private final int port;private final String pin;
         private volatile boolean cancelled;private SSLSocket socket;

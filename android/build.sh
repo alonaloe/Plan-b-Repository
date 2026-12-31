@@ -31,6 +31,8 @@ javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/PortableBack
 java -cp "$out/test" com.planb.personal.PortableBackupTest
 javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/ArchiveBlob.java android/tests/com/planb/personal/ArchiveBlobTest.java
 java -cp "$out/test" com.planb.personal.ArchiveBlobTest
+javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/PortableBackup.java android/src/com/planb/personal/BackupFrame.java android/tests/com/planb/personal/BackupFrameTest.java
+java -cp "$out/test" com.planb.personal.BackupFrameTest
 "$tools/aapt2" compile --dir android/res -o "$out/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" --java "$out/generated" -o "$out/resources.apk" "$out/resources.zip"
 mapfile -t sources < <(find android/src "$out/generated" -name '*.java' -type f)

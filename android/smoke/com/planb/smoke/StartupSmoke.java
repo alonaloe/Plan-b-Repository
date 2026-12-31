@@ -628,7 +628,18 @@ public final class StartupSmoke extends Instrumentation {
         must(Integer.toString(getTargetContext().getPackageManager().getPackageInfo(PKG,0).versionCode).equals(expectedVersion),"installed package version matches manifest");
         must(has(a,"Versão instalada: Alpha "+expectedVersion),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
-        must(has(a,"Abrir biblioteca fora do Plan-B")&&has(a,"Copiar endereço da biblioteca"),"fallback download address without relying on chat");
+        must(!has(a,"Abrir biblioteca fora do Plan-B")&&!has(a,"Copiar endereço da biblioteca"),"no external library dependency");
+        must(a.getTaskId()==panel.getTaskId(),"native updates stay in same Plan-B task");
+        must(has(a,"Voltar ao Plan-B")&&has(a,"Opções avançadas"),"simple internal update screen");
+        must(ui(()->!search(root(a),"Selecionar manifesto assinado",Button.class,false).isShown()),"manual controls hidden by default");
+        click(a,"Opções avançadas");
+        must(ui(()->search(root(a),"Selecionar manifesto assinado",Button.class,false).isShown()),"manual recovery controls preserved");
+        click(a,"Ocultar opções avançadas");
+        java.lang.reflect.Method available=a.getClass().getDeclaredMethod("availabilityText",long.class,long.class);available.setAccessible(true);
+        must(((String)available.invoke(null,175L,175L)).contains("já está atualizado"),"same version has a clear success status");
+        must(((String)available.invoke(null,175L,176L)).contains("disponível"),"newer version available");
+        must(((String)available.invoke(null,175L,174L)).contains("mais recente"),"older channel does not downgrade");
+        must(((String)available.invoke(null,0L,175L)).contains("Nenhum APK"),"unknown installation fails closed");
         must(ui(()->findWeb(root(a))==null),"native update control has no WebView");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
@@ -675,8 +686,9 @@ public final class StartupSmoke extends Instrumentation {
         android.content.pm.ResolveInfo before=pm.resolveActivity(homeIntent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
         String original=before==null||before.activityInfo==null?"":before.activityInfo.packageName+"/"+before.activityInfo.name;
         must(pm.queryIntentActivities(homeIntent,0).stream().anyMatch(r->r.activityInfo!=null&&PKG.equals(r.activityInfo.packageName)&&r.activityInfo.name.endsWith(".SystemHomeActivity")),"Plan-B is an eligible Android home");
-        android.content.pm.ActivityInfo alias=pm.getActivityInfo(new ComponentName(PKG,PKG+".RecoveryShortcut"),0);
-        must(alias.exported&&alias.targetActivity.endsWith(".ReleaseControlActivity"),"independent update launcher alias");
+        Intent launchIntent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(PKG);
+        java.util.List<android.content.pm.ResolveInfo> entries=pm.queryIntentActivities(launchIntent,0);
+        must(entries.size()==1&&entries.get(0).activityInfo.name.endsWith(".LocalWorkspaceActivity"),"one Plan-B launcher icon");
         must(ui(()->search(root(panel),"Modo sistema",Button.class,false).isShown()&&search(root(panel),"Atualizações",Button.class,false).isShown()),"system and update buttons immediately visible");
         Intent h=new Intent(homeIntent).setComponent(new ComponentName(PKG,PKG+".SystemHomeActivity")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity home=startActivitySync(h);
@@ -693,12 +705,7 @@ public final class StartupSmoke extends Instrumentation {
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(home,"Atualizações");Activity r=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);
         must(r!=null&&has(r,"Buscar atualização")&&ui(()->findWeb(root(r))==null),"native home launches independent signed update control");close(r);close(home);
-        // Launch the backup entry without touching the web workspace or SQLite.
-        Intent recovery=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(PKG,PKG+".RecoveryShortcut")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Activity rescue=startActivitySync(recovery);
-        must(rescue!=null&&has(rescue,"Versão instalada: Alpha "+expectedVersion)&&has(rescue,"Buscar atualização"),"standalone shortcut actually opens recovery");
-        close(rescue);
-        android.util.Log.i("PlanBSmoke","PASS: native optional home, default unchanged by preview, escape controls, app drawer, independent update alias");
+        android.util.Log.i("PlanBSmoke","PASS: native optional home, default unchanged by preview, escape controls, app drawer, single launcher entry and internal update screen");
     }
     private void checkPanel(boolean reopen)throws Exception{
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
@@ -842,7 +849,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant layout geometry, real text reply, native voice actionable errors and invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic Opera download, only user-confirmed install permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant layout geometry, real text reply, native voice actionable errors and invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and single launcher entry and internal updates, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic Opera download, only user-confirmed install permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

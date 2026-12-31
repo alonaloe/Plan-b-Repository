@@ -1,0 +1,6 @@
+# Alpha 175 — um único Plan-B
+Relato: Alpha 173 mostra "Esta versão não é mais recente" e aparece outro ícone Plan-B Atualizações. Essa mensagem indica que não há versão mais nova assinada, não uma falha no download.
+- Remove alias RecoveryShortcut e afinidade de tarefa separada; a atividade nativa de atualização é aberta no mesmo fluxo do painel, navegador ou Modo sistema, acessível mesmo se o WebView não carregar. Voltar fecha apenas a página. Único ícone LAUNCHER do pacote.
+- Status prioritário diferencia versão igual, anterior, nova e desconhecida. Botões principais buscar/atualizar/instalar, sem links para Biblioteca externa; manifesto, importação/exportação e diagnóstico permanecem recolhidos em Opções avançadas. Verificações criptográficas e de identidade preservadas.
+- Após confirmação explícita anterior e retorno da permissão do Android, retoma a verificação e a instalação sem pedir repetição do botão, se o APK e manifesto continuarem presentes. Android ainda exige confirmação do instalador; não há instalação silenciosa.
+- Testes de aceitação: único ícone; acesso nativo por Atualizações sem sair da tarefa; sem dependência externa; status igualdade e downgrade; botão indisponível sem versão nova; detalhes avançados; retorno; teste positivo de atualização assinada e permissão no G75 ainda necessário.

@@ -2,18 +2,14 @@ package com.planb.personal;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.net.Uri;
 import android.provider.Settings;
 import android.widget.Toast;
 
 /** Reversible Android home selection. No elevated privileges, background services or changes to the default on our own. */
 final class HomeMode {
-    static final String LIBRARY="https://chatgpt.com/library";
     private HomeMode(){}
     static boolean isSelected(Activity a){
         try{
@@ -36,17 +32,7 @@ final class HomeMode {
         }
     }
     static void openRecovery(Activity a){
-        // A separate task so opening recovery never clears an active browser conversation.
-        a.startActivity(new Intent(a,ReleaseControlActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-    }
-    static void openLibrary(Activity a){
-        try{
-            Intent url=new Intent(Intent.ACTION_VIEW,Uri.parse(LIBRARY)).addCategory(Intent.CATEGORY_BROWSABLE);
-            a.startActivity(Intent.createChooser(url,"Abrir biblioteca fora do Plan-B"));
-        }catch(RuntimeException e){Toast.makeText(a,"Nenhum aplicativo disponível. Copie o endereço da biblioteca.",Toast.LENGTH_LONG).show();}
-    }
-    static void copyLibrary(Activity a){
-        ClipboardManager clipboard=(ClipboardManager)a.getSystemService(Activity.CLIPBOARD_SERVICE);
-        if(clipboard!=null){clipboard.setPrimaryClip(ClipData.newPlainText("Biblioteca do Plan-B",LIBRARY));Toast.makeText(a,"Endereço copiado.",Toast.LENGTH_SHORT).show();}
+        // Native page in the current Plan-B task: Back returns to the original panel.
+        a.startActivity(new Intent(a,ReleaseControlActivity.class));
     }
 }

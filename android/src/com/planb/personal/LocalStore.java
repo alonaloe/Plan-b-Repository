@@ -345,8 +345,11 @@ final class LocalStore implements AutoCloseable {
         records.put("formato","plan-b-backup-v2");return records;
     }
     private byte[] checkedArchiveEntry(JSONObject item)throws Exception{
+        for(String key:new String[]{"digest","name","mime","content","created"})check(item.opt(key) instanceof String,400,"Campo do acervo inválido");
+        check(item.opt("bytes") instanceof Number&&item.optDouble("bytes")==item.optInt("bytes"),400,"Tamanho de arquivo inválido");
         String digest=item.getString("digest"),name=item.getString("name"),mime=item.getString("mime"),encoded=item.getString("content");
         int size=item.getInt("bytes");String created=item.getString("created");
+        check(created.length()<=64,400,"Data do arquivo inválida");
         check(ArchiveBlob.validDigest(digest)&&name.equals(ArchiveBlob.name(name))&&mime.equals(ArchiveBlob.mime(mime)),400,"Metadados do acervo inválidos");
         check(size>0&&size<=ArchiveBlob.MAX_FILE&&encoded.length()==4*((size+2)/3),413,"Tamanho de arquivo inválido");
         Instant.parse(created);
@@ -366,6 +369,52 @@ final class LocalStore implements AutoCloseable {
             }
         }
         return count;
+    }
+    // Selective import of new files only. No records or existing files are replaced.
+    synchronized JSONArray previewArchiveMerge(JSONObject backup)throws Exception{
+        check("plan-b-protected-v3".equals(backup.optString("formato")),400,"Este backup não contém o formato de acervo");
+        validateProtected(backup,false);
+        JSONArray incoming=backup.getJSONArray("androidArchive"),result=new JSONArray();
+        Set<String> existing=new HashSet<>();
+        JSONArray local=archiveList();
+        for(int i=0;i<local.length();i++)existing.add(local.getJSONObject(i).getString("digest"));
+        for(int i=0;i<incoming.length();i++){
+            JSONObject item=incoming.getJSONObject(i);String digest=item.getString("digest");
+            if(existing.contains(digest)){
+                byte[] verified=archiveGet(digest);try{check(verified.length==item.getInt("bytes"),409,"Arquivo existente inconsistente");}finally{Arrays.fill(verified,(byte)0);}
+            }
+            result.put(obj("digest",digest,"name",item.getString("name"),"mime",item.getString("mime"),"bytes",item.getInt("bytes"),"duplicate",existing.contains(digest)));
+        }
+        return result;
+    }
+    synchronized JSONObject mergeArchive(JSONObject backup,Set<String> selected)throws Exception{
+        check(selected!=null&&!selected.isEmpty()&&selected.size()<=ArchiveBlob.MAX_ITEMS,400,"Selecione arquivos");
+        db.beginTransaction();
+        try{
+            JSONArray plan=previewArchiveMerge(backup);JSONArray incoming=backup.getJSONArray("androidArchive");
+            Set<String> found=new HashSet<>();long additional=0;int newCount=0;
+            for(int i=0;i<plan.length();i++){
+                JSONObject entry=plan.getJSONObject(i);String digest=entry.getString("digest");
+                if(!selected.contains(digest))continue;
+                found.add(digest);if(!entry.getBoolean("duplicate")){additional+=entry.getInt("bytes");newCount++;}
+            }
+            check(found.equals(selected),400,"Seleção contém arquivo ausente");
+            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM archive_files",null)){
+                check(c.moveToFirst()&&c.getInt(0)+newCount<=ArchiveBlob.MAX_ITEMS&&c.getLong(1)+additional<=ArchiveBlob.MAX_TOTAL,413,"Seleção excede o espaço do acervo");
+            }
+            int added=0,skipped=0;
+            for(int i=0;i<incoming.length();i++){
+                JSONObject item=incoming.getJSONObject(i);String digest=item.getString("digest");
+                if(!selected.contains(digest))continue;
+                byte[] data=checkedArchiveEntry(item);
+                try{
+                    JSONObject imported=archivePut(item.getString("name"),item.getString("mime"),data);
+                    if(imported.optBoolean("duplicate"))skipped++;
+                    else{added++;ContentValues v=new ContentValues();v.put("created",item.getString("created"));db.update("archive_files",v,"digest=?",new String[]{digest});}
+                }finally{Arrays.fill(data,(byte)0);}
+            }
+            db.setTransactionSuccessful();return obj("added",added,"skipped",skipped);
+        }finally{db.endTransaction();}
     }
     synchronized int importProtected(JSONObject backup)throws Exception{
         db.beginTransaction();

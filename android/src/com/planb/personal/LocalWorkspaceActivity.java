@@ -18,7 +18,7 @@ import org.json.*;
 
 public final class LocalWorkspaceActivity extends Activity {
     static final String ORIGIN="https://planb.local";
-    private static final int IMPORT=120,EXPORT=121,BROWSER=122,FAVORITES_IMPORT=123,FAVORITES_EXPORT=124,PROTECTED_EXPORT=180,PROTECTED_IMPORT=181,ARCHIVE_ADD=182,ARCHIVE_SAVE=183;
+    private static final int IMPORT=120,EXPORT=121,BROWSER=122,FAVORITES_IMPORT=123,FAVORITES_EXPORT=124,PROTECTED_EXPORT=180,PROTECTED_IMPORT=181,ARCHIVE_ADD=182,ARCHIVE_SAVE=183,PROTECTED_MERGE=184;
     private volatile LocalStore store;
     private WebView web;
     private NativeVoice voice;
@@ -122,7 +122,7 @@ public final class LocalWorkspaceActivity extends Activity {
     private void openCapture(){if(!dead)startActivity(new Intent(this,MainActivity.class).setAction("com.planb.OPEN_CAPTURE"));}
     private void openBrowser(){if(dead)return;String url=Policy.CHATGPT;try{String s=new Vault(this).load().optString("thread");if(Policy.thread(s)!=null)url=Policy.thread(s);}catch(Exception ignored){}startActivityForResult(new Intent(this,InternalBrowserActivity.class).putExtra("url",url),BROWSER);}
     private void dataMenu(){
-        new AlertDialog.Builder(this).setTitle("Armazenamento Plan-B").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel","Exportar favoritos e navegador","Importar / restaurar favoritos","Criar backup protegido","Restaurar backup protegido","Mapa do armazenamento","Adicionar arquivo ao acervo","Consultar acervo"},(d,w)->{
+        new AlertDialog.Builder(this).setTitle("Armazenamento Plan-B").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel","Exportar favoritos e navegador","Importar / restaurar favoritos","Criar backup protegido","Restaurar backup protegido","Mapa do armazenamento","Adicionar arquivo ao acervo","Consultar acervo","Importar arquivos de backup protegido"},(d,w)->{
             if(w==3){
                 new AlertDialog.Builder(this).setTitle("Exportar favoritos?").setMessage("O JSON contém nomes, URLs e o navegador preferido de cada atalho. Não inclui cookies, senhas, sessões ou a conversa vinculada da captura. Proteja o arquivo: caminhos de URLs podem conter informações privadas.").setNegativeButton("Cancelar",null).setPositiveButton("Exportar",(a,b)->{
                     Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"plan-b-android-favoritos.json");startActivityForResult(i,FAVORITES_EXPORT);
@@ -134,6 +134,7 @@ public final class LocalWorkspaceActivity extends Activity {
             if(w==7){storageMap();return;}
             if(w==8){pickArchive();return;}
             if(w==9){showArchive();return;}
+            if(w==10){pickArchiveMerge();return;}
             if(w==0){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
             if(w==1)new AlertDialog.Builder(this).setTitle("Exportar dados privados?").setMessage("O JSON contém registros pessoais em texto. Escolha um destino privado. Anexos e credenciais não estão incluídos.").setNegativeButton("Cancelar",null).setPositiveButton("Exportar",(a,b)->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"plan-b-android-registros.json");startActivityForResult(i,EXPORT);}).show();
             if(w==2)new AlertDialog.Builder(this).setTitle("Copiar notas antigas?").setMessage("As notas protegidas anteriores serão copiadas para cartões no banco do telefone, sem apagar a origem. IDs já copiados serão ignorados. Importe o backup do PC primeiro, se necessário.").setNegativeButton("Cancelar",null).setPositiveButton("Copiar",(a,b)->worker.execute(()->{try{JSONObject old=new Vault(getApplicationContext()).load();int n=store.copyNotes(old.getJSONArray("notes"));message(n+" notas copiadas. A origem foi preservada.",true);}catch(Exception e){message("Não foi possível copiar as notas.",false);}})).show();
@@ -151,7 +152,7 @@ public final class LocalWorkspaceActivity extends Activity {
             return;
         }
         if(data.getData()==null)return;Uri uri=data.getData();
-        if(request==PROTECTED_EXPORT||request==PROTECTED_IMPORT){protectedPassword(uri,request==PROTECTED_EXPORT);return;}
+        if(request==PROTECTED_EXPORT||request==PROTECTED_IMPORT||request==PROTECTED_MERGE){protectedPassword(uri,request==PROTECTED_EXPORT,request==PROTECTED_MERGE);return;}
         if(request==ARCHIVE_ADD){if("content".equals(uri.getScheme())){final LocalStore target=store;worker.execute(()->archiveAdd(target,uri));}return;}
         if(request==ARCHIVE_SAVE){String digest=archivePending;archivePending=null;if(digest!=null&&"content".equals(uri.getScheme())){final LocalStore target=store;worker.execute(()->archiveSave(target,digest,uri));}return;}
         if(request==IMPORT)worker.execute(()->{
@@ -249,7 +250,35 @@ public final class LocalWorkspaceActivity extends Activity {
         return field;
     }
     private static char[] passwordChars(EditText e){char[] chars=new char[e.length()];e.getText().getChars(0,e.length(),chars,0);return chars;}
-    private void protectedPassword(Uri uri,boolean export){
+    private void pickArchiveMerge(){
+        if(protectedBusy){status.setText("Aguarde a operação de backup.");return;}
+        new AlertDialog.Builder(this).setTitle("Importar arquivos de backup").setMessage("Escolha um backup protegido produzido pelo Plan-B com acervo. Apenas arquivos selecionados poderão ser copiados. Registros, configurações e arquivos já existentes serão preservados. Nenhum conteúdo será enviado pela rede.").setNegativeButton("Cancelar",null).setPositiveButton("Escolher backup",(d,w)->{
+            try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),PROTECTED_MERGE);}
+            catch(Exception e){message("Seletor de documentos indisponível.",false);}
+        }).show();
+    }
+    private void showArchiveMerge(LocalStore target,JSONObject backup,JSONArray plan){
+        ArrayList<String> labels=new ArrayList<>(),digests=new ArrayList<>();int duplicates=0;
+        for(int i=0;i<plan.length();i++){JSONObject item=plan.optJSONObject(i);if(item==null)continue;if(item.optBoolean("duplicate")){duplicates++;continue;}
+            labels.add(item.optString("name")+" • "+item.optInt("bytes")+" bytes");digests.add(item.optString("digest"));
+        }
+        if(labels.isEmpty()){message("Nenhum arquivo novo no backup. "+duplicates+" arquivo(s) já existente(s).",false);return;}
+        final Set<String> selection=new HashSet<>();
+        if(protectedDialog!=null)protectedDialog.dismiss();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Selecionar "+labels.size()+" arquivos novos • "+duplicates+" iguais")
+            .setMultiChoiceItems(labels.toArray(new String[0]),new boolean[labels.size()],(d,pos,checked)->{if(checked)selection.add(digests.get(pos));else selection.remove(digests.get(pos));})
+            .setNegativeButton("Cancelar",null).setPositiveButton("Importar selecionados",null).create();
+        protectedDialog=dialog;
+        dialog.setOnDismissListener(d->{if(protectedDialog==dialog)protectedDialog=null;});
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(selection.isEmpty()){Toast.makeText(this,"Selecione pelo menos um arquivo.",Toast.LENGTH_SHORT).show();return;}
+            Set<String> chosen=new HashSet<>(selection);dialog.dismiss();
+            worker.execute(()->{try{JSONObject result=target.mergeArchive(backup,chosen);message(result.getInt("added")+" arquivo(s) importado(s); "+result.getInt("skipped")+" já existente(s). Registros preservados.",false);}
+            catch(Exception e){message(e instanceof LocalStore.Failure?e.getMessage():"Importação cancelada; acervo anterior preservado.",false);}});
+        }));
+        dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void protectedPassword(Uri uri,boolean export,boolean merge){
         if(protectedBusy||!"content".equals(uri.getScheme())||store==null)return;
         if(protectedDialog!=null)protectedDialog.dismiss();
         LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(20,0,20,0);
@@ -263,10 +292,10 @@ public final class LocalWorkspaceActivity extends Activity {
             boolean match=repeat==null||Arrays.equals(secret,repeat);if(repeat!=null)Arrays.fill(repeat,'\0');
             if(!PortableBackup.validPassword(secret)||!match){Arrays.fill(secret,'\0');password.setError(match?"Use de 12 a 256 caracteres":"As senhas não coincidem");return;}
             protectedBusy=true;final LocalStore target=store;dialog.dismiss();status.setText("Verificando backup protegido…");
-            worker.execute(()->protectedBackup(target,uri,export,secret));
+            worker.execute(()->protectedBackup(target,uri,export,merge,secret));
         }));dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
     }
-    private void protectedBackup(LocalStore target,Uri uri,boolean export,char[] secret){
+    private void protectedBackup(LocalStore target,Uri uri,boolean export,boolean merge,char[] secret){
         byte[] plain=null;
         try{
             if(export){
@@ -279,12 +308,16 @@ public final class LocalWorkspaceActivity extends Activity {
                 message("Backup protegido salvo e conferido. Guarde a senha separadamente.",false);
             }else{
                 plain=PortableBackup.open(PortableBackup.read(getContentResolver().openInputStream(uri)),secret);
-                JSONObject backup=new JSONObject(new String(plain,StandardCharsets.UTF_8));int count=target.validateProtected(backup,true);JSONArray files=backup.optJSONArray("androidArchive");int fileCount=files==null?0:files.length();
+                JSONObject backup=new JSONObject(new String(plain,StandardCharsets.UTF_8));
+                if(merge){JSONArray plan=target.previewArchiveMerge(backup);runOnUiThread(()->{if(!dead)showArchiveMerge(target,backup,plan);});return;}
+                int count=target.validateProtected(backup,true);JSONArray files=backup.optJSONArray("androidArchive");int fileCount=files==null?0:files.length();
                 runOnUiThread(()->{if(dead)return;
                     if(protectedDialog!=null)protectedDialog.dismiss();
-                    protectedDialog=new AlertDialog.Builder(this).setTitle("Restaurar "+count+" registros e "+fileCount+" arquivos?").setMessage(BACKUP_SCOPE+"\n\nA restauração só é permitida em banco novo e sem alterações. Nenhum registro existente será sobrescrito.").setNegativeButton("Cancelar",null).setPositiveButton("Restaurar",(d,w)->worker.execute(()->{
+                    AlertDialog restoreDialog=new AlertDialog.Builder(this).setTitle("Restaurar "+count+" registros e "+fileCount+" arquivos?").setMessage(BACKUP_SCOPE+"\n\nA restauração só é permitida em banco novo e sem alterações. Nenhum registro existente será sobrescrito.").setNegativeButton("Cancelar",null).setPositiveButton("Restaurar",(d,w)->worker.execute(()->{
                         try{message(target.importProtected(backup)+" registros restaurados, incluindo o acervo disponível.",true);}catch(Exception e){message("Restauração cancelada; registros preservados.",false);}
-                    })).show();
+                    })).create();
+                    protectedDialog=restoreDialog;restoreDialog.setOnDismissListener(d->{if(protectedDialog==restoreDialog)protectedDialog=null;});restoreDialog.show();
+                    if(restoreDialog.getWindow()!=null)restoreDialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
                 });
             }
         }catch(Exception e){message(export?"Backup não conferido. Não use o arquivo parcial; tente outro destino.":e instanceof LocalStore.Failure?e.getMessage():"Senha incorreta, backup inválido ou indisponível. Registros preservados.",false);}

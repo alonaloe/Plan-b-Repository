@@ -1,0 +1,5 @@
+# Alpha 179 — Importação seletiva do acervo
+
+Uma segunda operação de backup protegido, separada da restauração integral para banco novo, permite selecionar arquivos de um backup v3 em um banco que já está em uso. Decriptar e validar esquema e acervo, apresentar somente arquivos novos, seleção inicial vazia, aplicar somente a seleção explícita. Sem alteração dos registros SQLite, configurações, nomes dos arquivos anteriores ou credenciais. Revalidação transacional da seleção, digest e limites; duplicatas surgidas após a prévia são ignoradas, nunca sobrescritas. Acervo corrompido ou seleção inválida é recusada. Operação manual de transferência por arquivo ainda não é sincronização em tempo real.
+
+A capacidade de arquivo permanece 5 MiB/item, 12 MiB total, 200 itens. O backup precisa ser criado pela Alpha 178 ou posterior. Backup v2 sem acervo continua disponível para recuperação integral por separado. Testes: importar em banco usado, duplicatas na prévia, repetição idempotente, hash alterado, digest ausente e preservação dos registros e bytes.

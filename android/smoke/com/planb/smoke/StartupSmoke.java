@@ -735,7 +735,7 @@ public final class StartupSmoke extends Instrumentation {
         };
         java.lang.reflect.Constructor<?> c=Class.forName(PKG+".LocalStore").getDeclaredConstructor(android.content.Context.class);c.setAccessible(true);return c.newInstance(context);
     }
-    private void checkArchive(Object store)throws Exception{
+    private void checkArchive(Activity panel,Object store)throws Exception{
         Class<?> type=store.getClass();
         java.lang.reflect.Method put=archiveMethod(type,"archivePut",String.class,String.class,byte[].class),get=archiveMethod(type,"archiveGet",String.class),list=archiveMethod(type,"archiveList"),
             protectedExport=archiveMethod(type,"exportProtectedData"),plainExport=archiveMethod(type,"exportData"),validate=archiveMethod(type,"validateProtected",JSONObject.class,boolean.class),
@@ -776,11 +776,46 @@ public final class StartupSmoke extends Instrumentation {
             try{restore.invoke(invalid,badRef);throw new AssertionError("invalid record reference accepted");}catch(java.lang.reflect.InvocationTargetException expected){}
             must(((JSONObject)plainExport.invoke(invalid)).getJSONArray("spaces").length()==3&&((JSONArray)list.invoke(invalid)).length()==0,"transaction rolls back invalid links");
             must(((Integer)restore.invoke(invalid,recovered))>0,"failed restore does not dirty pristine DB");
+            java.lang.reflect.Method mergePreview=archiveMethod(type,"previewArchiveMerge",JSONObject.class),merge=archiveMethod(type,"mergeArchive",JSONObject.class,java.util.Set.class);
+            must(((JSONArray)mergePreview.invoke(fresh,recovered)).getJSONObject(0).getBoolean("duplicate"),"merge preview recognizes existing file");
+            String recordsBefore=((JSONObject)plainExport.invoke(legacy)).getJSONArray("cards").toString();
+            byte[] second="segundo documento fictício".getBytes(StandardCharsets.UTF_8);
+            String secondDigest=((JSONObject)put.invoke(store,"segundo.txt","text/plain",second)).getString("digest");
+            JSONObject expanded=(JSONObject)protectedExport.invoke(store);
+            must(((JSONArray)mergePreview.invoke(legacy,expanded)).length()==2,"merge preview shows both candidate files");
+            final Object previewTarget=legacy;final JSONArray previewItems=(JSONArray)mergePreview.invoke(legacy,expanded);
+            java.lang.reflect.Method show=archiveMethod(panel.getClass(),"showArchiveMerge",type,JSONObject.class,JSONArray.class);
+            ui(()->{show.invoke(panel,previewTarget,expanded,previewItems);return null;});
+            ui(()->{
+                AlertDialog choice=dialog(panel,"protectedDialog");must(choice!=null&&choice.isShowing()&&choice.getListView().getCount()==2,"native selective preview opens");
+                must(!choice.getListView().isItemChecked(0)&&!choice.getListView().isItemChecked(1),"selection initially empty");
+                must(choice.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"cancel selective preview");
+                return null;
+            });
+            waitForIdleSync();must(((JSONArray)list.invoke(legacy)).length()==0,"cancelled selection leaves archive untouched");
+
+            java.util.Set<String> only=new java.util.HashSet<>();only.add(digest);
+            must(((JSONObject)merge.invoke(legacy,expanded,only)).getInt("added")==1,"selective merge allowed on modified DB");
+            must(((JSONArray)list.invoke(legacy)).length()==1,"unselected file not imported");
+            try{get.invoke(legacy,secondDigest);throw new AssertionError("unselected file accessible");}catch(java.lang.reflect.InvocationTargetException expected){}
+            must(((JSONObject)plainExport.invoke(legacy)).getJSONArray("cards").toString().equals(recordsBefore),"merge does not alter records");
+            must(Arrays.equals(data,(byte[])get.invoke(legacy,digest)),"merged exact bytes");
+            must(((JSONObject)merge.invoke(legacy,recovered,only)).getInt("skipped")==1,"merge retry idempotent");
+            java.util.Set<String> absent=new java.util.HashSet<>();absent.add("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+            try{merge.invoke(legacy,recovered,absent);throw new AssertionError("absent digest accepted");}catch(java.lang.reflect.InvocationTargetException expected){}
+            try{merge.invoke(legacy,tampered,only);throw new AssertionError("tampered merge accepted");}catch(java.lang.reflect.InvocationTargetException expected){}
+            must(((JSONArray)list.invoke(legacy)).length()==1&&Arrays.equals(data,(byte[])get.invoke(legacy,digest)),"bad merge leaves previous file intact");
+            java.util.Set<String> both=new java.util.HashSet<>(only);both.add(secondDigest);
+            JSONObject mergeResult=(JSONObject)merge.invoke(legacy,expanded,both);
+            must(mergeResult.getInt("added")==1&&mergeResult.getInt("skipped")==1&&Arrays.equals(second,(byte[])get.invoke(legacy,secondDigest)),"new selected file merged, existing duplicate skipped");
+            must(((JSONObject)plainExport.invoke(legacy)).getJSONArray("cards").toString().equals(recordsBefore),"records preserved after multiple merges");
+
+
         }finally{
             if(fresh!=null)close.invoke(fresh);if(legacy!=null)close.invoke(legacy);if(invalid!=null)close.invoke(invalid);
             for(File f:temp.listFiles())f.delete();temp.delete();
         }
-        android.util.Log.i("PlanBSmoke","PASS: private archive deduplication, chunked integrity, encrypted backup, clean restore, legacy compatibility, tamper rejection, atomic rollback and persistence");
+        android.util.Log.i("PlanBSmoke","PASS: private archive deduplication, chunked integrity, encrypted backup, clean restore, legacy compatibility, tamper rejection, atomic rollback, persistence and selective merge");
     }
     private void checkPanel(boolean reopen)throws Exception{
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
@@ -833,7 +868,7 @@ public final class StartupSmoke extends Instrumentation {
             try{preview.invoke(store,new JSONObject(new String(restored,java.nio.charset.StandardCharsets.UTF_8)));throw new AssertionError("protected backup overwrites modified DB");}catch(java.lang.reflect.InvocationTargetException expected){}
             java.util.Arrays.fill(password,'\0');java.util.Arrays.fill(snapshot,(byte)0);java.util.Arrays.fill(restored,(byte)0);
             android.util.Log.i("PlanBSmoke","PASS: Android cryptography, real SQLite protected snapshot, counts, non-destructive guard");
-            checkArchive(store);
+            checkArchive(a,store);
 
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after journal");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central ready again");
@@ -937,7 +972,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant layout geometry, real text reply, native voice actionable errors and invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and single launcher entry and internal updates, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic Opera download, only user-confirmed install permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant layout geometry, real text reply, native voice actionable errors and invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and single launcher entry and internal updates, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, export disabled, real archive identity and wrong-version rejection, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic Opera download, only user-confirmed install permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated, photo/document picker filters and cancellation, unsafe URI rejected, and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share, protected archive recovery and selective merge\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

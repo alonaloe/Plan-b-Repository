@@ -37,7 +37,7 @@ public final class LocalWorkspaceActivity extends Activity {
         root.addView(primaryActions,new LinearLayout.LayoutParams(-1,-2));
         HorizontalScrollView sc=new HorizontalScrollView(this);sc.setHorizontalScrollBarEnabled(false);
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);sc.addView(bar);
-        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Preparar IA",()->startActivity(new Intent(this,ModelPreparationActivity.class)));root.addView(sc);
+        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Desempenho",()->startActivity(new Intent(this,PerformanceActivity.class)));addButton(bar,"Preparar IA",()->startActivity(new Intent(this,ModelPreparationActivity.class)));root.addView(sc);
         status=new TextView(this);status.setTextColor(0xffe6ae62);status.setPadding(12,7,12,7);status.setText("Preparando Plan-B no telefone…");root.addView(status);
         setContentView(root);
         voice=new NativeVoice(this,this::voiceEvent);model=new NativeLocalModel(this,this::modelEvent);

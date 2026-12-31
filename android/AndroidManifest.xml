@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.personal" android:versionCode="168" android:versionName="2.5-alpha.168">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.planb.personal" android:versionCode="169" android:versionName="2.5-alpha.169">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -13,6 +13,7 @@
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>
     </queries>
     <application android:label="Plan-B" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
+        <activity android:name=".PerformanceActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name=".ModelPreparationActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name=".ReleaseControlActivity" android:exported="false" android:taskAffinity="com.planb.personal.recovery" android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity-alias android:name=".RecoveryShortcut" android:targetActivity=".ReleaseControlActivity" android:exported="true" android:label="Plan-B Atualizações">

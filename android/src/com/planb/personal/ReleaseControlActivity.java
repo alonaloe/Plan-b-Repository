@@ -44,6 +44,7 @@ public final class ReleaseControlActivity extends Activity {
         label(root,"A biblioteca exige sua conta para baixar os APKs assinados. Se a conversa não carregar, abra a biblioteca em outro aplicativo. Os artefatos brutos do GitHub não são o APK assinado recomendado.",15,false);
         button(root,"Repositório GitHub (código)",()->browse("https://github.com/alonaloe/Plan-b-Repository"));
         button(root,"Compilações GitHub (diagnóstico)",()->browse("https://github.com/alonaloe/Plan-b-Repository/actions"));
+        button(root,"Desempenho do telefone",()->startActivity(new Intent(this,PerformanceActivity.class)));
         button(root,"Modo sistema / voltar ao Android",()->HomeMode.choose(this));
         label(root,"Antes de instalar uma versão, exporte os dados pessoais e favoritos. Nenhum registro, conversa ou credencial é enviado ao GitHub por esta tela.",15,false);
         if(autoCheck.isChecked())checkOnline();

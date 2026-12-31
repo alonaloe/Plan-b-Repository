@@ -28,6 +28,7 @@ public final class SystemHomeActivity extends Activity {
         status=label(root,"",16,0xffded6ca);
         button(root,"Abrir Plan-B",()->startActivity(new Intent(this,LocalWorkspaceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
         button(root,"Atualizações",()->HomeMode.openRecovery(this));
+        button(root,"Desempenho",()->startActivity(new Intent(this,PerformanceActivity.class)));
         button(root,"Voltar ao Android / trocar tela inicial",()->HomeMode.choose(this));
         button(root,"Configurações do Android",()->{try{startActivity(new Intent(Settings.ACTION_SETTINGS));}catch(RuntimeException e){Toast.makeText(this,"Configurações indisponíveis.",Toast.LENGTH_LONG).show();}});
         appsToggle=button(root,"Mostrar aplicativos",this::toggleApps);

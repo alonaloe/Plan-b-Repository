@@ -244,6 +244,19 @@ public final class StartupSmoke extends Instrumentation {
         click(b,"Painel ChatGPT");
         must(!pausedPane(b,main),"hidden primary ChatGPT conversation not explicitly paused");
         must("\"stream fixture\"".equals(paneJs(main,"document.getElementById('draft').value")),"primary conversation draft preserved");
+        click(b,"Liberar página");must(has(b,"Nenhuma página comum para liberar"),"protected primary chat cannot be released");
+        must(pane(b,"primary")==main,"protected primary WebView retained");
+        click(b,"Página");
+        ui(()->{main.stopLoading();main.loadDataWithBaseURL(mainUrl,"<html><body><input id='draft' value='work preserved'></body></html>","text/html","UTF-8",mainUrl);return null;});
+        waitFor(()->ui(()->mainUrl.equals(main.getUrl()))&&"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))")),"ordinary work page ready");
+        click(b,"Painel ChatGPT");click(b,"Liberar página");
+        ui(()->{AlertDialog d=dialog(b,"releasePageDialog");must(d!=null&&d.isShowing(),"release preview");must(d.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"cancel release");return null;});
+        must(pane(b,"primary")==main&&"\"work preserved\"".equals(paneJs(main,"document.getElementById('draft').value")),"cancel preserves work");
+        click(b,"Liberar página");
+        ui(()->{AlertDialog d=dialog(b,"releasePageDialog");must(d!=null&&d.isShowing(),"release confirmation");must(d.getButton(DialogInterface.BUTTON_POSITIVE).performClick(),"confirm release");return null;});
+        WebView blank=pane(b,"primary");must(blank!=main&&pane(b,"chatPanel")==chat&&pane(b,"browser")==chat,"only ordinary work replaced");
+        must(ui(()->blank.getUrl()==null||"about:blank".equals(blank.getUrl())),"no external page loaded by release");
+        must("\"chat in progress\"".equals(paneJs(chat,"document.getElementById('draft').value")),"release retains live chat draft");
         // Capture must use active pane, not the first WebView in the tree.
         click(b,"Guardar página");confirmDialog(b,"Guardar e voltar");
         waitFor(()->"true".equals(js(panel,"Boolean(typeof PlanBLocal!=='undefined'&&JSON.parse(PlanBLocal.request('GET','/api/cards','')).data.some(x=>x.body==='https://fixture.example/article'))")),"active pane confirmed page in central DB");
@@ -569,6 +582,15 @@ public final class StartupSmoke extends Instrumentation {
         close(a);
         android.util.Log.i("PlanBSmoke","PASS: native release control opens offline, installed version, APK disabled without signed manifest");
     }
+    private void checkPerformance(Activity panel)throws Exception{
+        Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".PerformanceActivity",null,false);
+        click(panel,"Desempenho");Activity d=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);
+        must(d!=null&&ui(()->findWeb(root(d))==null),"native diagnostics available without WebView");
+        waitFor(()->has(d,"RAM total informada pelo Android")&&has(d,"Processo Plan-B (PSS aproximado)")&&has(d,"WebView:"),"local snapshot");
+        click(d,"Medir agora");waitFor(()->has(d,"Tempo de coleta:"),"on-demand second snapshot");
+        must(ui(()->search(root(d),"Copiar diagnóstico",Button.class,false).isEnabled()),"copy explicit");
+        close(d);
+    }
     private void checkSystemHome(Activity panel)throws Exception{
         android.content.pm.PackageManager pm=getTargetContext().getPackageManager();
         Intent homeIntent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
@@ -684,7 +706,7 @@ public final class StartupSmoke extends Instrumentation {
             waitFor(()->"true".equals(js(a,"Boolean(location.hash.startsWith('#/mapas?')&&location.hash.includes('cartao=')&&document.querySelector('.drawer .title-input')?.value==='PB161 conversa fictícia')")),"original card opened");
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after recall source");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.querySelector('[data-testid=memory-source]'))")),"retained reply and Central");
-            checkModel(a);checkPreparedModels(a,false);checkReleaseControl(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
+            checkModel(a);checkPreparedModels(a,false);checkReleaseControl(a);checkPerformance(a);checkBrowser(a);checkFavoriteBackup(a);checkPairing(a,false);
             must("true".equals(js(a,"(()=>{document.querySelector('[data-testid=theme-toggle]').click();return true;})()")),"save classic preference before restart");
             waitFor(()->"true".equals(js(a,"localStorage.getItem('pb.visual-theme.v1')==='classic'")),"classic preference saved");
             checkSystemHome(a);
@@ -737,7 +759,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

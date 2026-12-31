@@ -175,7 +175,32 @@ public final class StartupSmoke extends Instrumentation {
         java.lang.reflect.Field f=a.getClass().getDeclaredField("pausedPanes");f.setAccessible(true);
         return ui(()->((java.util.Set<?>)f.get(a)).contains(w));
     }
+    private void checkChatReuse(Activity panel)throws Exception{
+        Activity b=openBrowser(panel);
+        try{
+            WebView initial=pane(b,"primary");
+            String thread="https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+            ui(()->{initial.stopLoading();initial.loadDataWithBaseURL(thread,"<html><body><input id='draft' value=''><output id='chunks'>0</output></body></html>","text/html","UTF-8",thread);return null;});
+            waitFor(()->"true".equals(paneJs(initial,"Boolean(document.getElementById('draft'))"))&&ui(()->thread.equals(initial.getUrl())),"same-origin chat fixture ready");
+            paneJs(initial,"document.getElementById('draft').value='resposta em andamento';window.pbChunks=0;window.pbTimer=setInterval(()=>{document.getElementById('chunks').textContent=++window.pbChunks},150);true");
+            click(b,"Painel ChatGPT");
+            must(pane(b,"chatPanel")==initial&&pane(b,"browser")==initial,"adoption reuses actual live WebView");
+            WebView free=pane(b,"primary");must(free!=null&&free!=initial,"independent empty workspace");
+            must(ui(()->free.getUrl()==null||"about:blank".equals(free.getUrl())),"no duplicate external navigation");
+            click(b,"Página");must(pane(b,"browser")==free&&!pausedPane(b,initial),"hidden reused chat remains resumed");
+            click(b,"Recuperar conexão");must(has(b,"Página livre · informe um endereço HTTPS"),"empty workspace recovery does not initiate second chat");
+            click(b,"Painel ChatGPT");click(b,"Dividir");
+            must(pane(b,"chatPanel")==initial&&ui(()->thread.equals(initial.getUrl())),"split preserves exact conversation");
+            click(b,"Uma página");click(b,"Recuperar conexão");
+            ui(()->{AlertDialog d=dialog(b,"recoveryDialog");must(d!=null&&d.isShowing(),"chat recovery confirmation");must(d.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(),"await response without reload");return null;});
+            waitFor(()->"true".equals(paneJs(initial,"window.pbChunks>=3")),"simulated streaming continues across switches");
+            must("\"resposta em andamento\"".equals(paneJs(initial,"document.getElementById('draft').value")),"same draft and DOM preserved on panel changes and recovery cancel");
+            paneJs(initial,"clearInterval(window.pbTimer);true");
+            android.util.Log.i("PlanBSmoke","PASS: live ChatGPT WebView reused, no duplicate load, synthetic streaming continues, draft and exact thread preserved");
+        }finally{close(b);}
+    }
     private void checkBrowser(Activity panel)throws Exception{
+        checkChatReuse(panel);
         Activity b=openBrowser(panel);checkFavorites(b,false);
         WebView main=pane(b,"primary");must(main!=null&&pane(b,"chatPanel")==null,"second WebView lazy by default");
         String mainUrl="https://fixture.example/work",url="https://fixture.example/article?secret=synthetic-token#fragment";
@@ -546,9 +571,8 @@ public final class StartupSmoke extends Instrumentation {
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
         if(!reopen){
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]')&&document.documentElement.dataset.pbTheme==='tarot')")),"tarot default");
-            must("true".equals(js(a,"(()=>{const cards=[...document.querySelectorAll('.arcana-card')];return cards.length>0&&cards.every(c=>{const art=c.querySelector('.arcana-art');return art&&/^[0-5]$/.test(art.dataset.art)&&getComputedStyle(art).backgroundImage.includes('tarot-engravings');});})()")),"local tarot engravings applied to all cards");
-            must("true".equals(js(a,"(()=>{const bg=getComputedStyle(document.querySelector('.arcana-art')).backgroundImage;const image=new Image();window.pbSmokeTarotImage=false;image.onload=()=>{window.pbSmokeTarotImage=image.naturalWidth===768&&image.naturalHeight===512;};image.src=bg.slice(4,-1).split(String.fromCharCode(34)).join('');return true;})()")),"load bundled engraving atlas");
-            waitFor(()->"true".equals(js(a,"window.pbSmokeTarotImage===true")),"bundled engraving image decoded");
+            waitFor(()->"true".equals(js(a,"(()=>{const cards=[...document.querySelectorAll('.arcana-card')],imgs=cards.map(c=>c.querySelector('img.arcana-art'));return cards.length===18&&imgs.every(i=>i&&i.complete&&i.naturalWidth===320&&i.naturalHeight===320)&&new Set(imgs.map(i=>i.src)).size===18&&cards.every(c=>c.dataset.module===c.querySelector('img').dataset.art&&!c.querySelector('.arcana-orbit'));})()")),"18 independent decoded offline engravings");
+            must("true".equals(js(a,"(()=>{const cards=[...document.querySelectorAll('.arcana-card')];return cards.every(c=>{const r=c.getBoundingClientRect(),parts=[...c.children].map(x=>x.getBoundingClientRect());return parts.length===4&&parts.every((p,i)=>p.left>=r.left-1&&p.right<=r.right+1&&p.top>=r.top-1&&p.bottom<=r.bottom+1&&(i===0||p.top>=parts[i-1].bottom-1));});})()")),"ordered card labels and art without overlap");
 
 
             must("true".equals(js(a,"(()=>{document.querySelector('[data-module=mapas]').click();return true;})()")),"tap Mapas card");

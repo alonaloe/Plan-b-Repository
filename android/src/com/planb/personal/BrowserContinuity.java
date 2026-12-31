@@ -13,6 +13,9 @@ final class BrowserContinuity {
                 u.getRawUserInfo()==null && u.getPort()==-1;
         }catch(Exception e){return false;}
     }
+    static boolean canReuseChat(String current,String pending){
+        return isChatUrl(current)||((current==null||"about:blank".equals(current))&&isChatUrl(pending));
+    }
     static boolean keepResumed(boolean chatPanel,String url,String lastThread,boolean foreground,boolean visible){
         return chatPanel||isChatUrl(url)||(url==null&&Policy.thread(lastThread)!=null)||(foreground&&visible);
     }

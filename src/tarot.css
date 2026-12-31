@@ -8,47 +8,66 @@
 }
 :root[data-pb-theme="tarot"] body::after { display:none; }
 :root[data-pb-theme="tarot"] body::before {
-  background:radial-gradient(ellipse at 90% 0%,#492c40 0,transparent 45%),radial-gradient(ellipse at 0% 86%,#145062 0,transparent 70%);
+  background:radial-gradient(ellipse at 90% 0%,#352534 0,transparent 43%),radial-gradient(ellipse at 0% 86%,#183d49 0,transparent 65%);
 }
 :root[data-pb-theme="tarot"] .hero-time h1 { font-family:Georgia,"Times New Roman",serif; font-weight:400; letter-spacing:-.035em; }
+/* One coherent card frame. The art is the symbol; no duplicate overlay or arrows. */
+:root[data-pb-theme="tarot"] .rail,
+:root[data-pb-theme="tarot"] .topbar-mobile,
+:root[data-pb-theme="tarot"] .bottom-nav { background:#13262f; }
+:root[data-pb-theme="tarot"] .panel,
+:root[data-pb-theme="tarot"] .stat { background:linear-gradient(150deg,#1a303b,#13262f); border-color:#af93634a; }
+:root[data-pb-theme="tarot"] .mod-central .page { max-width:1120px; }
+:root[data-pb-theme="tarot"] .hero-time { min-width:0; }
+:root[data-pb-theme="tarot"] .hero-time h1 { overflow-wrap:anywhere; line-height:1.12; }
+:root[data-pb-theme="tarot"] .mod-central .hero { margin-bottom:22px; }
+:root[data-pb-theme="tarot"] .central-voice-wrap { width:min(calc(100% - 2 * clamp(16px,3.2vw,44px)),1032px); max-width:1032px; margin-inline:auto; }
+:root[data-pb-theme="tarot"] .stat { min-width:0; }
+:root[data-pb-theme="tarot"] .stat strong { overflow-wrap:anywhere; }
 .tarot-section { margin-bottom:24px; }
-.tarot-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; flex-wrap:wrap; }
-[data-pb-theme="tarot"] .tarot-heading h2 { font-family:Georgia,"Times New Roman",serif; font-size:clamp(24px,3vw,34px); font-weight:400; }
-.arcana-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(148px,1fr)); gap:14px; }
+.tarot-heading { display:flex; align-items:center; justify-content:space-between; gap:10px 14px; margin-bottom:16px; flex-wrap:wrap; }
+[data-pb-theme="tarot"] .tarot-heading h2 { font-family:Georgia,"Times New Roman",serif; font-size:clamp(24px,3vw,30px); font-weight:400; line-height:1.2; }
+.tarot-heading .btn { min-height:40px; }
+.arcana-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); align-items:stretch; gap:14px; }
 .arcana-card {
-  --card-ink:#f3cd83; --card-bg:#183b48; display:flex; position:relative; flex-direction:column; align-items:center; justify-content:flex-start;
-  gap:6px; min-height:220px; padding:13px 9px 16px; text-align:center; text-decoration:none; color:#fff1d7;
-  border:2px solid var(--card-ink); border-radius:9px; background:var(--card-bg); isolation:isolate;
-  box-shadow:inset 0 0 0 2px #101b22,0 5px 10px #0a171d66;
+  --card-ink:#edc789; --card-bg:#172f39;
+  display:grid; position:relative; grid-template-rows:minmax(2.6em,auto) auto minmax(2.5em,auto) 1fr;
+  align-content:start; justify-items:center; gap:7px; min-width:0;
+  padding:12px 10px 14px; text-align:center; text-decoration:none; color:#fff1d7;
+  border:1px solid var(--card-ink); border-radius:7px; background:var(--card-bg); isolation:isolate;
+  box-shadow:inset 0 0 0 3px #111e26,0 4px 10px #08151c66;
 }
-.arcana-card::before { content:""; position:absolute; inset:5px; border:1px solid var(--card-ink); border-radius:5px; opacity:.7; pointer-events:none; z-index:-1; }
-.arcana-card:hover { border-color:#fff1ce; box-shadow:inset 0 0 0 2px #101b22,0 0 0 2px #e6b66b88; }
+.arcana-card::before { content:""; position:absolute; inset:4px; border:1px solid var(--card-ink); border-radius:4px; opacity:.47; pointer-events:none; }
+.arcana-card:hover { border-color:#fff1ce; box-shadow:inset 0 0 0 3px #111e26,0 0 0 2px #e6b66b77; }
 .arcana-card:focus-visible { outline:3px solid #fff1ce; outline-offset:3px; }
-.arcana-blue { --card-ink:#e7cf9b; --card-bg:#123744; }
-.arcana-wine { --card-ink:#ffd4b9; --card-bg:#502f41; }
-.arcana-jade { --card-ink:#d4dbad; --card-bg:#1d4647; }
-.arcana-name { font-family:Georgia,"Times New Roman",serif; font-size:14px; color:var(--card-ink); line-height:1.2; min-height:32px; display:flex; align-items:center; justify-content:center; padding-inline:10px; }
-.arcana-art {
-  display:grid; place-items:end center; width:min(100%,154px); aspect-ratio:1; color:#ffe0a3;
-  border:1px solid #e6bc78; box-shadow:0 0 0 2px #12232a,inset 0 0 0 1px #201c17;
-  border-radius:2px; overflow:hidden; position:relative;
-  background-color:#116079; background-image:url("./assets/tarot-engravings.webp"); background-repeat:no-repeat; background-size:300% 217.9%;
+.arcana-blue { --card-ink:#e4cda1; --card-bg:#14313e; }
+.arcana-wine { --card-ink:#eac2ab; --card-bg:#372938; }
+.arcana-jade { --card-ink:#d5d2a3; --card-bg:#1a393c; }
+.arcana-name {
+  font-family:Georgia,"Times New Roman",serif; font-size:clamp(13px,1.7vw,15px); color:var(--card-ink);
+  line-height:1.2; min-height:2.4em; display:flex; align-items:center; justify-content:center;
+  max-width:100%; overflow-wrap:anywhere;
 }
-.arcana-art[data-art="0"] { background-position:0 0; }
-.arcana-art[data-art="1"] { background-position:50% 0; }
-.arcana-art[data-art="2"] { background-position:100% 0; }
-.arcana-art[data-art="3"], .arcana-art[data-art="4"], .arcana-art[data-art="5"] { background-size:300% 184.8%; }
-.arcana-art[data-art="3"] { background-position:0 100%; }
-.arcana-art[data-art="4"] { background-position:50% 100%; }
-.arcana-art[data-art="5"] { background-position:100% 100%; }
-.arcana-orbit { display:grid; position:relative; place-items:center; width:37px; height:37px; margin-bottom:5px; border:1px solid #ffe0a3; border-radius:50%; background:#102b36; box-shadow:0 0 0 2px #13212a; }
-.arcana-orbit::before { content:""; position:absolute; inset:3px; border:1px dotted currentColor; border-radius:50%; opacity:.65; }
-.arcana-orbit svg { position:relative; width:21px; height:21px; stroke-width:1.7; }
-.arcana-card strong { font-size:15px; line-height:1.2; overflow-wrap:anywhere; margin-top:7px; }
-.arcana-detail { color:#f2dfcb; font-size:12px; line-height:1.3; }
-.arcana-arrow { color:var(--card-ink); position:absolute; right:9px; top:10px; opacity:.85; }
-@media(max-width:600px) { .arcana-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .arcana-card { min-height:200px; padding:12px 9px; } .arcana-name { font-size:13px; } .arcana-card strong { font-size:14px; } }
-@media(max-width:280px) { .arcana-grid { grid-template-columns:1fr; } }
+.arcana-art {
+  display:block; width:100%; max-width:220px; height:auto; aspect-ratio:1; object-fit:contain;
+  border:1px solid #dab47e; box-shadow:0 0 0 2px #11232b; border-radius:2px; background:#123647;
+}
+.arcana-card .arcana-label {
+  display:flex; align-items:center; justify-content:center; min-width:0; max-width:100%; min-height:2.4em;
+  font-size:clamp(14px,1.65vw,16px); font-weight:700; line-height:1.22; overflow-wrap:anywhere;
+}
+.arcana-detail { color:#e7d7bd; font-size:clamp(12px,1.35vw,13px); line-height:1.35; min-height:2.7em; overflow-wrap:anywhere; max-width:100%; }
+@media(max-width:600px) {
+  .arcana-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .arcana-card { padding:10px 9px 12px; gap:6px; }
+  .arcana-name { font-size:13px; }
+  .arcana-label { font-size:14px; }
+  .arcana-detail { font-size:12px; }
+  .tarot-heading { margin-bottom:12px; }
+  :root[data-pb-theme="tarot"] .central-voice-wrap { width:calc(100% - 28px); }
+  :root[data-pb-theme="tarot"] .central-grid { gap:12px; }
+}
+@media(max-width:339px) { .arcana-grid { grid-template-columns:1fr; } }
 [data-pb-theme="tarot"] .central-voice-wrap { border-color:#e5b56b; box-shadow:inset 0 0 0 4px #18262c, inset 0 0 0 5px #a67a48; }
 [data-pb-theme="tarot"] .nucleo-voice-orb { border:1px solid #e9ba70; box-shadow:0 0 0 3px #1c3541,0 0 0 4px #9f695b; background:#103849; }
 [data-pb-theme="tarot"] .central-voice-wrap .nucleo-hero h1 { font-family:Georgia,"Times New Roman",serif; }

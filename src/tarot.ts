@@ -8,7 +8,8 @@ export function readTheme(storage: Pick<Storage, "getItem">): VisualTheme {
 export function saveTheme(storage: Pick<Storage, "setItem">, theme: VisualTheme): boolean {
   try { storage.setItem(THEME_KEY, theme); return true; } catch { return false; }
 }
-export type ArcanaCard = { module: ModuleId; arcana: string; label: string; detail: string; tone: string; local?: boolean };
+export type ArcanaModule = Exclude<ModuleId, "central">;
+export type ArcanaCard = { module: ArcanaModule; arcana: string; label: string; detail: string; tone: string; local?: boolean };
 export const ARCANA: readonly ArcanaCard[] = [
   { module: "nucleo", arcana: "O Mago", label: "Núcleo", detail: "IA, ideias e comandos", tone: "gold" },
   { module: "mapas", arcana: "A Estrela", label: "Mapas", detail: "Conhecimentos e conexões", tone: "blue" },
@@ -32,14 +33,15 @@ export function visibleArcana(local: boolean, hidden: readonly string[]) {
   return ARCANA.filter(c => (!c.local || local) && (c.module === "nucleo" || c.module === "sistema" || !hidden.includes(c.module)));
 }
 
-/** Local illustration atlas: six original engravings; the module symbol remains unique. */
+/** Each module and the ChatGPT shortcut have their own offline illustration. */
 export const ARCANA_ART = {
-  nucleo: 0, mapas: 2, obrigacoes: 3, financas: 5, trabalho: 0,
-  captura: 4, contatos: 4, conversas: 3, espiritualidade: 4, musica: 1,
-  paineis: 4, geografia: 2, veiculos: 2, mamon: 5, autopilot: 0, apps: 1, sistema: 3,
-} as const;
+  nucleo: "nucleo", mapas: "mapas", obrigacoes: "obrigacoes", financas: "financas",
+  trabalho: "trabalho", captura: "captura", contatos: "contatos", conversas: "conversas",
+  espiritualidade: "espiritualidade", musica: "musica", paineis: "paineis", geografia: "geografia",
+  veiculos: "veiculos", mamon: "mamon", autopilot: "autopilot", apps: "apps", sistema: "sistema",
+  chatgpt: "chatgpt",
+} as const satisfies Record<ArcanaModule | "chatgpt", string>;
 
-export function arcanaArt(module: ModuleId | "chatgpt"): number {
-  if (module === "chatgpt") return 1;
-  return ARCANA_ART[module as keyof typeof ARCANA_ART] ?? 0;
+export function arcanaArt(module: ArcanaModule | "chatgpt") {
+  return ARCANA_ART[module];
 }

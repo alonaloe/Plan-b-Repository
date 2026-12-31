@@ -91,7 +91,7 @@ public final class InternalBrowserActivity extends Activity {
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();if(v==browser)notice.setText("Certificado HTTPS inválido. Conexão bloqueada.");}
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){rememberThread(v,url);updatePaneLifecycle();}
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){paneErrors.remove(v);rememberThread(v,url);updatePaneLifecycle();refreshNetworkNotice();}
-            @Override public void onPageFinished(WebView v,String url){rememberThread(v,url);if(v==browser&&valid(url))address.setText(url);refreshNetworkNotice();}
+            @Override public void onPageFinished(WebView v,String url){rememberThread(v,url);if(v==browser&&valid(url)&&!address.hasFocus())setAddress(url);refreshNetworkNotice();}
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){paneErrors.put(v,"Falha ao abrir a página. Recupere a conexão quando estiver pronto.");refreshNetworkNotice();}}
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame()&&e.getStatusCode()>=500){paneErrors.put(v,"Servidor indisponível. Aguarde ou recupere a conexão.");refreshNetworkNotice();}}
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){return replaceDeadPane(v);}
@@ -105,21 +105,37 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void ensureChat(){
         if(chatPanel!=null)return;
+        // A ChatGPT page already open in the main pane is the actual live conversation.
+        // Keep the very same attached WebView, rather than starting a competing request.
+        String current=primary.getUrl();
+        if(BrowserContinuity.canReuseChat(current,lastSafePage.get(primary))&&!recoveryTargets.containsKey(primary)){
+            chatPanel=primary;
+            primary=createPane();
+            paneHost.addView(primary,0,new LinearLayout.LayoutParams(-1,-1));
+            // The new page stays blank until explicitly navigated; no second ChatGPT load.
+            return;
+        }
         chatPanel=createPane();paneHost.addView(chatPanel,new LinearLayout.LayoutParams(-1,-1));
         chatPanel.loadUrl(linkedChat==null?Policy.CHATGPT:linkedChat);
     }
+    private void setAddress(String value){
+        if(!android.text.TextUtils.equals(address.getText(),value))address.setText(value);
+    }
     private void activate(WebView selected){
-        browser=selected;String url=selected.getUrl();address.setText(valid(url)?url:(selected==chatPanel?(linkedChat==null?Policy.CHATGPT:linkedChat):""));
+        browser=selected;String url=selected.getUrl();
+        String pending=lastSafePage.get(selected);
+        setAddress(valid(url)?url:(valid(pending)?pending:(selected==chatPanel?(linkedChat==null?Policy.CHATGPT:linkedChat):"")));
+        if(selected==primary&&!valid(url)&&!valid(pending)&&!recoveryTargets.containsKey(selected)&&focused){focused=false;applyFocus();}
         primaryTab.setSelected(selected==primary);chatTab.setSelected(selected==chatPanel);
         primaryTab.setTextColor(selected==primary?0xffe6ae62:0xfff0e4d0);chatTab.setTextColor(selected==chatPanel?0xffe6ae62:0xfff0e4d0);
         refreshNetworkNotice();
-        notice.setText(selected==chatPanel?"Painel ChatGPT ativo · sessão WebView compartilhada; sem acesso direto ao banco":"Página ativa · sessão WebView compartilhada; sem acesso direto ao banco");
+        notice.setText(selected==chatPanel?"Painel ChatGPT ativo · sessão WebView compartilhada; sem acesso direto ao banco":(!valid(url)&&!valid(pending)?"Página livre · digite um endereço HTTPS":"Página ativa · sessão WebView compartilhada; sem acesso direto ao banco"));
     }
     private void selectPane(boolean chat){
         hideFavorites();if(chat)ensureChat();activate(chat?chatPanel:primary);layoutPanes();
     }
     private void toggleSplit(){
-        hideFavorites();if(!split)ensureChat();split=!split;layoutPanes();
+        hideFavorites();if(!split){ensureChat();activate(browser);}split=!split;layoutPanes();
     }
     private void layoutPanes(){
         if(paneHost==null||primary==null)return;
@@ -172,7 +188,7 @@ public final class InternalBrowserActivity extends Activity {
     private void refreshNetworkNotice(){
         if(networkNotice==null||destroyed)return;
         String error=paneErrors.get(browser);
-        if(error!=null){networkNotice.setText(error);networkNotice.setVisibility(View.VISIBLE);return;}
+        if(error!=null){showNetworkState(error);return;}
         String state=null;
         try{
             if(connectivity!=null){
@@ -182,12 +198,20 @@ public final class InternalBrowserActivity extends Activity {
                 else if(c==null||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))state="Internet não confirmada pelo Android. Aguarde a conexão.";
             }
         }catch(RuntimeException ignored){}
-        networkNotice.setText(state==null?"":state);
-        networkNotice.setVisibility(state==null?View.GONE:View.VISIBLE);
+        showNetworkState(state);
+    }
+    private void showNetworkState(String state){
+        String text=state==null?"":state;
+        int visibility=state==null?View.GONE:View.VISIBLE;
+        if(!android.text.TextUtils.equals(networkNotice.getText(),text))networkNotice.setText(text);
+        if(networkNotice.getVisibility()!=visibility)networkNotice.setVisibility(visibility);
     }
     private void confirmRecovery(){
         final WebView selected=browser;
         if(selected==null)return;
+        if(selected==primary&&chatPanel!=null&&!valid(selected.getUrl())&&!lastSafePage.containsKey(selected)&&!recoveryTargets.containsKey(selected)){
+            notice.setText("Página livre · informe um endereço HTTPS para navegar.");return;
+        }
         final String deadTarget=recoveryTargets.get(selected);
         final String target=BrowserContinuity.recoveryThread(selected.getUrl(),lastThread.get(selected));
         recoveryDialog=new AlertDialog.Builder(this).setTitle("Recuperar conexão?")
@@ -223,7 +247,7 @@ public final class InternalBrowserActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);hideFavorites();layoutPanes();}
     private void button(LinearLayout row,String name,Runnable click){Button b=new Button(this);b.setText(name);b.setOnClickListener(v->click.run());row.addView(b);}
-    private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}recoveryTargets.remove(browser);paneErrors.remove(browser);rememberThread(browser,url);address.setText(url);browser.loadUrl(url);refreshNetworkNotice();}
+    private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}recoveryTargets.remove(browser);paneErrors.remove(browser);rememberThread(browser,url);setAddress(url);address.clearFocus();browser.loadUrl(url);refreshNetworkNotice();}
     private int dp(int value){return Math.round(getResources().getDisplayMetrics().density*value);}
     private String currentUrl(){String url=browser.getUrl();return valid(url)?url:Policy.CHATGPT;}
     private void hideFavorites(){sidebar.setVisibility(View.GONE);}

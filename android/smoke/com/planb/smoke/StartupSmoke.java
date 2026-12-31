@@ -723,6 +723,65 @@ public final class StartupSmoke extends Instrumentation {
         must(r!=null&&has(r,"Buscar atualização")&&ui(()->findWeb(root(r))==null),"native home launches independent signed update control");close(r);close(home);
         android.util.Log.i("PlanBSmoke","PASS: native optional home, default unchanged by preview, escape controls, app drawer, single launcher entry and internal update screen");
     }
+    private static java.lang.reflect.Method archiveMethod(Class<?> type,String name,Class<?>... args)throws Exception{
+        java.lang.reflect.Method m=type.getDeclaredMethod(name,args);m.setAccessible(true);return m;
+    }
+    private Object isolatedStore(File file)throws Exception{
+        android.content.Context context=new android.content.ContextWrapper(getTargetContext()){
+            @Override public File getDatabasePath(String name){return file;}
+            @Override public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(String name,int mode,android.database.sqlite.SQLiteDatabase.CursorFactory factory,android.database.DatabaseErrorHandler errorHandler){
+                return android.database.sqlite.SQLiteDatabase.openDatabase(file.getAbsolutePath(),factory,android.database.sqlite.SQLiteDatabase.CREATE_IF_NECESSARY,errorHandler);
+            }
+        };
+        java.lang.reflect.Constructor<?> c=Class.forName(PKG+".LocalStore").getDeclaredConstructor(android.content.Context.class);c.setAccessible(true);return c.newInstance(context);
+    }
+    private void checkArchive(Object store)throws Exception{
+        Class<?> type=store.getClass();
+        java.lang.reflect.Method put=archiveMethod(type,"archivePut",String.class,String.class,byte[].class),get=archiveMethod(type,"archiveGet",String.class),list=archiveMethod(type,"archiveList"),
+            protectedExport=archiveMethod(type,"exportProtectedData"),plainExport=archiveMethod(type,"exportData"),validate=archiveMethod(type,"validateProtected",JSONObject.class,boolean.class),
+            restore=archiveMethod(type,"importProtected",JSONObject.class),close=archiveMethod(type,"close");
+        byte[] data=new byte[700123];for(int i=0;i<data.length;i++)data[i]=(byte)(i*31);
+        JSONObject stored=(JSONObject)put.invoke(store,"documento-ficticio.pdf","application/pdf",data);
+        String digest=stored.getString("digest");must(!stored.getBoolean("duplicate"),"first archive insertion");
+        must(((JSONObject)put.invoke(store,"nome alternativo.pdf","application/pdf",data)).getBoolean("duplicate"),"byte-level deduplication");
+        must(((JSONArray)list.invoke(store)).length()==1&&Arrays.equals(data,(byte[])get.invoke(store,digest)),"chunked archive byte identity");
+        JSONObject old=(JSONObject)plainExport.invoke(store);must(!old.has("androidArchive"),"legacy JSON does not expose archive bytes");
+        JSONObject backup=(JSONObject)protectedExport.invoke(store);
+        must("plan-b-protected-v3".equals(backup.getString("formato"))&&backup.getJSONArray("androidArchive").length()==1,"protected archive snapshot format");
+        must(((Integer)validate.invoke(store,backup,false))>0,"protected archive validates");
+        Class<?> portable=Class.forName(PKG+".PortableBackup");
+        java.lang.reflect.Method seal=archiveMethod(portable,"seal",byte[].class,char[].class),open=archiveMethod(portable,"open",byte[].class,char[].class);
+        char[] pass="portable archive fixture".toCharArray();byte[] raw=backup.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] clear=(byte[])open.invoke(null,(byte[])seal.invoke(null,raw,pass),pass);
+        JSONObject recovered=new JSONObject(new String(clear,StandardCharsets.UTF_8));
+        Arrays.fill(pass,'\0');Arrays.fill(raw,(byte)0);Arrays.fill(clear,(byte)0);
+        File temp=Files.createTempDirectory(getTargetContext().getCacheDir().toPath(),"archive-restore").toFile();
+        File freshFile=new File(temp,"fresh.sqlite"),legacyFile=new File(temp,"legacy.sqlite"),invalidFile=new File(temp,"invalid.sqlite");
+        Object fresh=null,legacy=null,invalid=null;
+        try{
+            fresh=isolatedStore(freshFile);
+            must(((Integer)restore.invoke(fresh,recovered))>0,"protected restoration on fresh database");
+            must(Arrays.equals(data,(byte[])get.invoke(fresh,digest))&&((JSONArray)list.invoke(fresh)).length()==1,"restored exact bytes");
+            must(((JSONObject)plainExport.invoke(fresh)).getJSONArray("cards").length()==old.getJSONArray("cards").length(),"records restored with files");
+            try{restore.invoke(fresh,recovered);throw new AssertionError("modified database overwritten");}catch(java.lang.reflect.InvocationTargetException expected){}
+            close.invoke(fresh);fresh=null;
+            fresh=isolatedStore(freshFile);must(Arrays.equals(data,(byte[])get.invoke(fresh,digest)),"archive persisted on reopening isolated DB");
+            legacy=isolatedStore(legacyFile);must(((Integer)restore.invoke(legacy,old))>0&&((JSONArray)list.invoke(legacy)).length()==0,"legacy backup remains readable");
+            invalid=isolatedStore(invalidFile);
+            JSONObject tampered=new JSONObject(recovered.toString());tampered.getJSONArray("androidArchive").getJSONObject(0).put("digest","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            try{restore.invoke(invalid,tampered);throw new AssertionError("tampered archive accepted");}catch(java.lang.reflect.InvocationTargetException expected){}
+            must(((JSONArray)list.invoke(invalid)).length()==0&&((JSONObject)plainExport.invoke(invalid)).getJSONArray("spaces").length()==3,"bad hash leaves initial database intact");
+            JSONObject badRef=new JSONObject(recovered.toString());
+            badRef.getJSONArray("cards").getJSONObject(0).put("spaceId",900001);
+            try{restore.invoke(invalid,badRef);throw new AssertionError("invalid record reference accepted");}catch(java.lang.reflect.InvocationTargetException expected){}
+            must(((JSONObject)plainExport.invoke(invalid)).getJSONArray("spaces").length()==3&&((JSONArray)list.invoke(invalid)).length()==0,"transaction rolls back invalid links");
+            must(((Integer)restore.invoke(invalid,recovered))>0,"failed restore does not dirty pristine DB");
+        }finally{
+            if(fresh!=null)close.invoke(fresh);if(legacy!=null)close.invoke(legacy);if(invalid!=null)close.invoke(invalid);
+            for(File f:temp.listFiles())f.delete();temp.delete();
+        }
+        android.util.Log.i("PlanBSmoke","PASS: private archive deduplication, chunked integrity, encrypted backup, clean restore, legacy compatibility, tamper rejection, atomic rollback and persistence");
+    }
     private void checkPanel(boolean reopen)throws Exception{
         Activity a=openPanel();waitFor(()->"true".equals(js(a,"Boolean(document.body&&document.body.innerText.includes('Central')&&typeof PlanBLocal!=='undefined')")),"bundled React startup");
         if(!reopen){
@@ -774,6 +833,7 @@ public final class StartupSmoke extends Instrumentation {
             try{preview.invoke(store,new JSONObject(new String(restored,java.nio.charset.StandardCharsets.UTF_8)));throw new AssertionError("protected backup overwrites modified DB");}catch(java.lang.reflect.InvocationTargetException expected){}
             java.util.Arrays.fill(password,'\0');java.util.Arrays.fill(snapshot,(byte)0);java.util.Arrays.fill(restored,(byte)0);
             android.util.Log.i("PlanBSmoke","PASS: Android cryptography, real SQLite protected snapshot, counts, non-destructive guard");
+            checkArchive(store);
 
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after journal");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central ready again");

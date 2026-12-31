@@ -47,6 +47,8 @@ final class LocalStore implements AutoCloseable {
         db.execSQL("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)");
         db.execSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS undo (token TEXT PRIMARY KEY, kind TEXT NOT NULL, record_id INTEGER NOT NULL, snapshot TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS archive_files (digest TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, created TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS archive_blocks (digest TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(digest,part))");
         db.beginTransaction();
         try{
             if(meta("instance")==null){
@@ -262,11 +264,57 @@ final class LocalStore implements AutoCloseable {
         throw new Failure(405,"Operação ainda não disponível neste aparelho");
     }
     private static String exportName(String k){return k.equals("work")?"workLogs":k.equals("rows")?"panelRows":k;}
+    synchronized JSONArray archiveList()throws Exception{
+        JSONArray files=new JSONArray();
+        try(Cursor c=db.rawQuery("SELECT digest,name,mime,bytes,created FROM archive_files ORDER BY created DESC,digest",null)){
+            while(c.moveToNext())files.put(obj("digest",c.getString(0),"name",c.getString(1),"mime",c.getString(2),"bytes",c.getInt(3),"created",c.getString(4)));
+        }
+        return files;
+    }
+    synchronized JSONObject archivePut(String name,String mime,byte[] bytes)throws Exception{
+        check(bytes!=null&&bytes.length>0&&bytes.length<=ArchiveBlob.MAX_FILE,413,"Arquivo fora do limite");
+        String digest=ArchiveBlob.digest(bytes);
+        db.beginTransaction();
+        try{
+            try(Cursor c=db.rawQuery("SELECT bytes FROM archive_files WHERE digest=?",new String[]{digest})){
+                if(c.moveToFirst()){
+                    byte[] previous=archiveGet(digest);
+                    try{check(c.getInt(0)==bytes.length&&Arrays.equals(previous,bytes),409,"Cópia já existente está inconsistente");}
+                    finally{Arrays.fill(previous,(byte)0);}
+                    db.setTransactionSuccessful();return obj("digest",digest,"duplicate",true);
+                }
+            }
+            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM archive_files",null)){
+                check(c.moveToFirst()&&c.getInt(0)<ArchiveBlob.MAX_ITEMS&&c.getLong(1)+bytes.length<=ArchiveBlob.MAX_TOTAL,413,"Limite do acervo atingido");
+            }
+            ContentValues meta=new ContentValues();meta.put("digest",digest);meta.put("name",ArchiveBlob.name(name));meta.put("mime",ArchiveBlob.mime(mime));meta.put("bytes",bytes.length);meta.put("created",now());db.insertOrThrow("archive_files",null,meta);
+            for(int offset=0,part=0;offset<bytes.length;offset+=ArchiveBlob.BLOCK,part++){
+                ContentValues v=new ContentValues();v.put("digest",digest);v.put("part",part);v.put("bytes",Arrays.copyOfRange(bytes,offset,Math.min(bytes.length,offset+ArchiveBlob.BLOCK)));db.insertOrThrow("archive_blocks",null,v);
+            }
+            setMeta("dirty","true");db.setTransactionSuccessful();return obj("digest",digest,"duplicate",false);
+        }finally{db.endTransaction();}
+    }
+    synchronized byte[] archiveGet(String digest)throws Exception{
+        check(ArchiveBlob.validDigest(digest),400,"Identificador inválido");
+        int size;try(Cursor c=db.rawQuery("SELECT bytes FROM archive_files WHERE digest=?",new String[]{digest})){check(c.moveToFirst(),404,"Arquivo não encontrado");size=c.getInt(0);}
+        check(size>0&&size<=ArchiveBlob.MAX_FILE,409,"Tamanho inconsistente");
+        byte[] data=new byte[size];int offset=0,part=0;
+        try(Cursor c=db.rawQuery("SELECT part,bytes FROM archive_blocks WHERE digest=? ORDER BY part",new String[]{digest})){
+            while(c.moveToNext()){
+                byte[] block=c.getBlob(1);
+                check(c.getInt(0)==part++&&block!=null&&block.length==Math.min(ArchiveBlob.BLOCK,size-offset)&&block.length>0,409,"Bloco inconsistente");
+                System.arraycopy(block,0,data,offset,block.length);offset+=block.length;
+            }
+        }
+        check(offset==size&&digest.equals(ArchiveBlob.digest(data)),409,"Integridade do arquivo inconsistente");
+        return data;
+    }
     synchronized JSONObject storageSummary()throws Exception{
         JSONObject counts=new JSONObject();
         String[][] names={{"cards","Cartões"},{"spaces","Mapas"},{"messages","Mensagens"},{"work","Trabalhos"},{"rows","Linhas de painéis"},{"links","Vínculos"},{"transactions","Transações"},{"songs","Músicas"},{"calls","Chamadas"},{"memories","Memórias"},{"panels","Painéis"},{"chords","Acordes"},{"lessons","Lições"},{"improvements","Melhorias"},{"financeMovements","Movimentos financeiros"},{"financeAccounts","Contas financeiras"},{"rateObservations","Taxas observadas"},{"vehicleRecords","Veículos"},{"geoPlaces","Locais"},{"geoNetworks","Redes geográficas"},{"conversationArchives","Conversas arquivadas"},{"apps","Aplicativos"},{"logs","Registros de atividade"}};
         for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next(),label=k;for(String[] pair:names)if(pair[0].equals(k))label=pair[1];
             try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM records WHERE kind=?",new String[]{k})){if(c.moveToFirst())counts.put(label,c.getInt(0));}}
+        try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM archive_files",null)){if(c.moveToFirst())counts.put("Arquivos do acervo",c.getInt(0));}
         return counts;
     }
     synchronized JSONObject exportData()throws Exception{
@@ -274,12 +322,76 @@ final class LocalStore implements AutoCloseable {
         for(Iterator<String> i=schema.keys();i.hasNext();){String k=i.next();b.put(exportName(k),list(k));}
         JSONObject s=settings();JSONArray a=new JSONArray();for(Iterator<String> i=s.keys();i.hasNext();){String k=i.next();a.put(obj("key",k,"value",s.get(k)));}return b.put("settings",a);
     }
+    synchronized JSONObject exportProtectedData()throws Exception{
+        db.beginTransactionNonExclusive();
+        try{
+        JSONObject snapshot=exportData();JSONArray files=archiveList();
+        for(int i=0;i<files.length();i++){
+            JSONObject file=files.getJSONObject(i);
+            byte[] data=archiveGet(file.getString("digest"));
+            try{file.put("content",android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP));}
+            finally{Arrays.fill(data,(byte)0);}
+        }
+        snapshot.put("formato","plan-b-protected-v3").put("androidArchive",files);
+        db.setTransactionSuccessful();return snapshot;
+        }finally{db.endTransaction();}
+    }
+    private JSONObject protectedRecords(JSONObject backup)throws Exception{
+        String format=backup.optString("formato");
+        if("plan-b-backup-v2".equals(format)){check(!backup.has("androidArchive"),400,"Formato de acervo inválido");return backup;}
+        check("plan-b-protected-v3".equals(format),400,"Formato de backup protegido desconhecido");
+        JSONObject records=new JSONObject();
+        for(Iterator<String> it=backup.keys();it.hasNext();){String key=it.next();if(!"androidArchive".equals(key))records.put(key,backup.get(key));}
+        records.put("formato","plan-b-backup-v2");return records;
+    }
+    private byte[] checkedArchiveEntry(JSONObject item)throws Exception{
+        String digest=item.getString("digest"),name=item.getString("name"),mime=item.getString("mime"),encoded=item.getString("content");
+        int size=item.getInt("bytes");String created=item.getString("created");
+        check(ArchiveBlob.validDigest(digest)&&name.equals(ArchiveBlob.name(name))&&mime.equals(ArchiveBlob.mime(mime)),400,"Metadados do acervo inválidos");
+        check(size>0&&size<=ArchiveBlob.MAX_FILE&&encoded.length()==4*((size+2)/3),413,"Tamanho de arquivo inválido");
+        Instant.parse(created);
+        byte[] data=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);
+        if(data.length!=size||!digest.equals(ArchiveBlob.digest(data))){Arrays.fill(data,(byte)0);throw new Failure(400,"Integridade de arquivo inválida");}
+        return data;
+    }
+    synchronized int validateProtected(JSONObject backup,boolean restoring)throws Exception{
+        JSONObject records=protectedRecords(backup);
+        int count=restoring?preview(records):validateBackup(records);
+        if("plan-b-protected-v3".equals(backup.optString("formato"))){
+            JSONArray archive=backup.getJSONArray("androidArchive");check(archive.length()<=ArchiveBlob.MAX_ITEMS,413,"Acervo excede limite");
+            long total=0;Set<String> seen=new HashSet<>();
+            for(int i=0;i<archive.length();i++){
+                JSONObject item=archive.getJSONObject(i);check(seen.add(item.getString("digest")),400,"Arquivo duplicado no backup");byte[] data=checkedArchiveEntry(item);
+                try{total+=data.length;check(total<=ArchiveBlob.MAX_TOTAL,413,"Acervo excede limite");}finally{Arrays.fill(data,(byte)0);}
+            }
+        }
+        return count;
+    }
+    synchronized int importProtected(JSONObject backup)throws Exception{
+        db.beginTransaction();
+        try{
+            int count=validateProtected(backup,true);
+            check(archiveList().length()==0,409,"O acervo existente não será sobrescrito");
+            restoreRecords(protectedRecords(backup));
+            if("plan-b-protected-v3".equals(backup.optString("formato"))){
+                JSONArray archive=backup.getJSONArray("androidArchive");
+                for(int i=0;i<archive.length();i++){
+                    JSONObject item=archive.getJSONObject(i);byte[] data=checkedArchiveEntry(item);
+                    try{
+                        archivePut(item.getString("name"),item.getString("mime"),data);
+                        ContentValues v=new ContentValues();v.put("created",item.getString("created"));db.update("archive_files",v,"digest=?",new String[]{item.getString("digest")});
+                    }finally{Arrays.fill(data,(byte)0);}
+                }
+            }
+            db.setTransactionSuccessful();return count;
+        }finally{db.endTransaction();}
+    }
     synchronized int preview(JSONObject b)throws Exception{
         check("false".equals(meta("dirty")),409,"Banco Android já possui alterações. Não será sobrescrito.");
         return validateBackup(b);
     }
     synchronized int validateBackup(JSONObject b)throws Exception{
-        check("plan-b-backup-v2".equals(b.optString("formato")),400,"Use um backup de registros Plan-B 2");
+        check("plan-b-backup-v2".equals(b.optString("formato"))&&!b.has("androidArchive"),400,"Use um backup de registros Plan-B 2");
         check(b.optJSONArray("spaces")!=null&&b.getJSONArray("spaces").length()>0,400,"Backup sem mapas");
         int total=0;Set<Long> ids=new HashSet<>();
         for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next();JSONArray a=b.optJSONArray(exportName(k));if(a==null){check(!b.has(exportName(k)),400,"Lista de registros inválida");continue;}
@@ -289,16 +401,17 @@ final class LocalStore implements AutoCloseable {
         return total;
     }
     synchronized int importData(JSONObject b)throws Exception{
-        int count=preview(b);db.beginTransaction();
-        try{
+        db.beginTransaction();
+        try{int count=preview(b);restoreRecords(b);db.setTransactionSuccessful();return count;}finally{db.endTransaction();}
+    }
+    private void restoreRecords(JSONObject b)throws Exception{
             db.delete("records",null,null);
             for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next();JSONArray a=b.optJSONArray(exportName(k));if(a==null)continue;for(int j=0;j<a.length();j++){
                 JSONObject r=a.getJSONObject(j),row=fields(k,r,null);row.put("createdAt",r.optString("createdAt",now())).put("updatedAt",r.optString("updatedAt",now()));insert(k,row,id(r.get("id")));
             }}
             for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next();JSONArray a=list(k);for(int i=0;i<a.length();i++)validate(k,a.getJSONObject(i));}
             JSONArray settings=b.optJSONArray("settings");if(settings!=null){JSONObject s=copy(defaults);for(int i=0;i<settings.length();i++){JSONObject item=settings.getJSONObject(i);String k=item.optString("key");Object v=item.opt("value"),d=defaults.opt(k);if(d!=null&&v!=null&&(d instanceof Number?v instanceof Number:d.getClass().isInstance(v)))s.put(k,v);}setMeta("settings",s.put("webSearch",false).put("autoEvolve",false).toString());}
-            setMeta("dirty","true");db.setTransactionSuccessful();return count;
-        }finally{db.endTransaction();}
+            setMeta("dirty","true");
     }
     synchronized JSONObject capturePage(String raw,String title)throws Exception{
         String url=InternalBrowserActivity.captureUrl(raw);

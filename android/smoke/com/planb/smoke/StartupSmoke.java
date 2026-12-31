@@ -586,7 +586,7 @@ public final class StartupSmoke extends Instrumentation {
         click(home,"Mostrar aplicativos");must(has(home,"Ocultar aplicativos"),"app list accessible");
         click(home,"Ocultar aplicativos");
         click(home,"Voltar ao Android / trocar tela inicial");
-        sendKeyDownUp(android.view.KeyEvent.KEYCODE_BACK);waitForIdleSync();
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);waitForIdleSync();
         android.content.pm.ResolveInfo after=pm.resolveActivity(homeIntent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
         String current=after==null||after.activityInfo==null?"":after.activityInfo.packageName+"/"+after.activityInfo.name;
         must(original.equals(current),"preview and canceled selection never change Android default home");

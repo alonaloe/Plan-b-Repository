@@ -747,6 +747,18 @@ public final class StartupSmoke extends Instrumentation {
             JSONArray journalCards=journalBackup.getJSONArray("cards");boolean diaryInBackup=false;
             for(int i=0;i<journalCards.length();i++){JSONObject c=journalCards.getJSONObject(i);if("PB160 diário fictício".equals(c.optString("title"))&&"pb-spirituality-v1".equals(c.optJSONObject("data").optString("spirituality")))diaryInBackup=true;}
             must(diaryInBackup,"spiritual note included in ordinary backup");
+            Class<?> portable=Class.forName(PKG+".PortableBackup");
+            java.lang.reflect.Method seal=portable.getDeclaredMethod("seal",byte[].class,char[].class),unseal=portable.getDeclaredMethod("open",byte[].class,char[].class),summary=store.getClass().getDeclaredMethod("storageSummary"),validate=store.getClass().getDeclaredMethod("validateBackup",JSONObject.class);
+            seal.setAccessible(true);unseal.setAccessible(true);summary.setAccessible(true);validate.setAccessible(true);
+            char[] password="emulator fixture only".toCharArray();byte[] snapshot=journalBackup.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] packed=(byte[])seal.invoke(null,snapshot,password),restored=(byte[])unseal.invoke(null,packed,password);
+            must(java.util.Arrays.equals(snapshot,restored),"portable backup real SQLite snapshot round trip");
+            must(((Integer)validate.invoke(store,new JSONObject(new String(restored,java.nio.charset.StandardCharsets.UTF_8))))>0,"portable backup valid schema");
+            must(((JSONObject)summary.invoke(store)).getInt("Cartões")==journalCards.length(),"storage map counts actual SQLite records");
+            try{preview.invoke(store,new JSONObject(new String(restored,java.nio.charset.StandardCharsets.UTF_8)));throw new AssertionError("protected backup overwrites modified DB");}catch(java.lang.reflect.InvocationTargetException expected){}
+            java.util.Arrays.fill(password,'\0');java.util.Arrays.fill(snapshot,(byte)0);java.util.Arrays.fill(restored,(byte)0);
+            android.util.Log.i("PlanBSmoke","PASS: Android cryptography, real SQLite protected snapshot, counts, non-destructive guard");
+
             must("true".equals(js(a,"(()=>{document.querySelector('.brand').click();return true;})()")),"Central after journal");
             waitFor(()->"true".equals(js(a,"Boolean(document.querySelector('[data-testid=tarot-deck]'))")),"Central ready again");
             // Verify the same persistent conversation in Central, native bridge error and real SQLite reply offline.

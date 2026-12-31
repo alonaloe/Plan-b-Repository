@@ -262,14 +262,24 @@ final class LocalStore implements AutoCloseable {
         throw new Failure(405,"Operação ainda não disponível neste aparelho");
     }
     private static String exportName(String k){return k.equals("work")?"workLogs":k.equals("rows")?"panelRows":k;}
+    synchronized JSONObject storageSummary()throws Exception{
+        JSONObject counts=new JSONObject();
+        String[][] names={{"cards","Cartões"},{"spaces","Mapas"},{"messages","Mensagens"},{"work","Trabalhos"},{"rows","Linhas de painéis"},{"links","Vínculos"},{"transactions","Transações"},{"songs","Músicas"},{"calls","Chamadas"},{"memories","Memórias"},{"panels","Painéis"},{"chords","Acordes"},{"lessons","Lições"},{"improvements","Melhorias"},{"financeMovements","Movimentos financeiros"},{"financeAccounts","Contas financeiras"},{"rateObservations","Taxas observadas"},{"vehicleRecords","Veículos"},{"geoPlaces","Locais"},{"geoNetworks","Redes geográficas"},{"conversationArchives","Conversas arquivadas"},{"apps","Aplicativos"},{"logs","Registros de atividade"}};
+        for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next(),label=k;for(String[] pair:names)if(pair[0].equals(k))label=pair[1];
+            try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM records WHERE kind=?",new String[]{k})){if(c.moveToFirst())counts.put(label,c.getInt(0));}}
+        return counts;
+    }
     synchronized JSONObject exportData()throws Exception{
         JSONObject b=obj("formato","plan-b-backup-v2","versao",VERSION,"exportadoEm",now(),"attachments",new JSONArray());
         for(Iterator<String> i=schema.keys();i.hasNext();){String k=i.next();b.put(exportName(k),list(k));}
         JSONObject s=settings();JSONArray a=new JSONArray();for(Iterator<String> i=s.keys();i.hasNext();){String k=i.next();a.put(obj("key",k,"value",s.get(k)));}return b.put("settings",a);
     }
     synchronized int preview(JSONObject b)throws Exception{
-        check("plan-b-backup-v2".equals(b.optString("formato")),400,"Use um backup de registros Plan-B 2");
         check("false".equals(meta("dirty")),409,"Banco Android já possui alterações. Não será sobrescrito.");
+        return validateBackup(b);
+    }
+    synchronized int validateBackup(JSONObject b)throws Exception{
+        check("plan-b-backup-v2".equals(b.optString("formato")),400,"Use um backup de registros Plan-B 2");
         check(b.optJSONArray("spaces")!=null&&b.getJSONArray("spaces").length()>0,400,"Backup sem mapas");
         int total=0;Set<Long> ids=new HashSet<>();
         for(Iterator<String> it=schema.keys();it.hasNext();){String k=it.next();JSONArray a=b.optJSONArray(exportName(k));if(a==null){check(!b.has(exportName(k)),400,"Lista de registros inválida");continue;}

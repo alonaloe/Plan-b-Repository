@@ -18,13 +18,14 @@ import org.json.*;
 
 public final class LocalWorkspaceActivity extends Activity {
     static final String ORIGIN="https://planb.local";
-    private static final int IMPORT=120,EXPORT=121,BROWSER=122,FAVORITES_IMPORT=123,FAVORITES_EXPORT=124;
+    private static final int IMPORT=120,EXPORT=121,BROWSER=122,FAVORITES_IMPORT=123,FAVORITES_EXPORT=124,PROTECTED_EXPORT=180,PROTECTED_IMPORT=181;
     private volatile LocalStore store;
     private WebView web;
     private NativeVoice voice;
     private NativeLocalModel model;
     private TextView status;
-    private AlertDialog favoriteBackupDialog;
+    private AlertDialog favoriteBackupDialog,protectedDialog;
+    private boolean protectedBusy;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private boolean dead=false,resumed=false;
     @Override public void onCreate(Bundle state){
@@ -120,7 +121,7 @@ public final class LocalWorkspaceActivity extends Activity {
     private void openCapture(){if(!dead)startActivity(new Intent(this,MainActivity.class).setAction("com.planb.OPEN_CAPTURE"));}
     private void openBrowser(){if(dead)return;String url=Policy.CHATGPT;try{String s=new Vault(this).load().optString("thread");if(Policy.thread(s)!=null)url=Policy.thread(s);}catch(Exception ignored){}startActivityForResult(new Intent(this,InternalBrowserActivity.class).putExtra("url",url),BROWSER);}
     private void dataMenu(){
-        new AlertDialog.Builder(this).setTitle("Dados do telefone").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel","Exportar favoritos e navegador","Importar / restaurar favoritos"},(d,w)->{
+        new AlertDialog.Builder(this).setTitle("Armazenamento Plan-B").setItems(new String[]{"Importar backup de registros do PC","Exportar registros do Android","Copiar notas antigas para o painel","Exportar favoritos e navegador","Importar / restaurar favoritos","Criar backup protegido de registros","Restaurar backup protegido","Mapa do armazenamento"},(d,w)->{
             if(w==3){
                 new AlertDialog.Builder(this).setTitle("Exportar favoritos?").setMessage("O JSON contém nomes, URLs e o navegador preferido de cada atalho. Não inclui cookies, senhas, sessões ou a conversa vinculada da captura. Proteja o arquivo: caminhos de URLs podem conter informações privadas.").setNegativeButton("Cancelar",null).setPositiveButton("Exportar",(a,b)->{
                     Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"plan-b-android-favoritos.json");startActivityForResult(i,FAVORITES_EXPORT);
@@ -128,6 +129,8 @@ public final class LocalWorkspaceActivity extends Activity {
             }
             if(w==4){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,FAVORITES_IMPORT);return;}
             if(store==null){status.setText("Banco local indisponível");return;}
+            if(w==5||w==6){pickProtected(w==5);return;}
+            if(w==7){storageMap();return;}
             if(w==0){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
             if(w==1)new AlertDialog.Builder(this).setTitle("Exportar dados privados?").setMessage("O JSON contém registros pessoais em texto. Escolha um destino privado. Anexos e credenciais não estão incluídos.").setNegativeButton("Cancelar",null).setPositiveButton("Exportar",(a,b)->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"plan-b-android-registros.json");startActivityForResult(i,EXPORT);}).show();
             if(w==2)new AlertDialog.Builder(this).setTitle("Copiar notas antigas?").setMessage("As notas protegidas anteriores serão copiadas para cartões no banco do telefone, sem apagar a origem. IDs já copiados serão ignorados. Importe o backup do PC primeiro, se necessário.").setNegativeButton("Cancelar",null).setPositiveButton("Copiar",(a,b)->worker.execute(()->{try{JSONObject old=new Vault(getApplicationContext()).load();int n=store.copyNotes(old.getJSONArray("notes"));message(n+" notas copiadas. A origem foi preservada.",true);}catch(Exception e){message("Não foi possível copiar as notas.",false);}})).show();
@@ -145,12 +148,82 @@ public final class LocalWorkspaceActivity extends Activity {
             return;
         }
         if(data.getData()==null)return;Uri uri=data.getData();
+        if(request==PROTECTED_EXPORT||request==PROTECTED_IMPORT){protectedPassword(uri,request==PROTECTED_EXPORT);return;}
         if(request==IMPORT)worker.execute(()->{
             try{JSONObject b=new JSONObject(LocalStore.read(getContentResolver().openInputStream(uri),LocalStore.MAX_BACKUP));int count=store.preview(b);
                 runOnUiThread(()->{if(dead)return;new AlertDialog.Builder(this).setTitle("Migrar "+count+" registros?").setMessage("A importação substitui apenas os mapas iniciais (banco ainda sem alterações). Anexos, vínculos de memória especializados e credenciais não são importados nesta versão. O arquivo original não será alterado.").setNegativeButton("Cancelar",null).setPositiveButton("Importar",(d,w)->worker.execute(()->{try{message(store.importData(b)+" registros importados no SQLite do telefone.",true);}catch(Exception e){message("Importação cancelada; nenhum registro foi sobrescrito.",false);}})).show();});
             }catch(Exception e){message(e instanceof LocalStore.Failure?e.getMessage():"Backup inválido ou grande demais; dados preservados.",false);}
         });
         else if(request==EXPORT)worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();out.write(store.exportData().toString(2).getBytes(StandardCharsets.UTF_8));message("Registros exportados.",false);}catch(Exception e){message("Não foi possível exportar.",false);}});
+    }
+    private static final String BACKUP_SCOPE="Inclui registros e configurações do painel SQLite. Não inclui arquivos anexados, notas antigas ainda não copiadas, favoritos, cookies, sessões ou credenciais.";
+    private void storageMap(){
+        final LocalStore target=store;
+        worker.execute(()->{try{
+            JSONObject summary=target.storageSummary();StringBuilder info=new StringBuilder("Registros gerenciados pelo Plan-B:\n");
+            for(Iterator<String> keys=summary.keys();keys.hasNext();){String k=keys.next();info.append(k).append(": ").append(summary.getInt(k)).append("\n");}
+            long date=getPreferences(MODE_PRIVATE).getLong("verified_backup_at",0);
+            info.append("\nÚltima cópia protegida conferida neste aparelho: ").append(date==0?"nenhuma registrada":java.text.DateFormat.getDateTimeInstance().format(new Date(date)));
+            info.append("\nA cópia pode estar desatualizada. ").append(BACKUP_SCOPE).append("\nSincronização automática ainda não disponível.");
+            runOnUiThread(()->{if(!dead)new AlertDialog.Builder(this).setTitle("Mapa do armazenamento").setMessage(info.toString()).setPositiveButton("Fechar",null).show();});
+        }catch(Exception e){message("Não foi possível consultar o armazenamento.",false);}});
+    }
+    private void pickProtected(boolean export){
+        if(protectedBusy){status.setText("Aguarde a operação de backup.");return;}
+        if(export)new AlertDialog.Builder(this).setTitle("Backup portátil protegido").setMessage(BACKUP_SCOPE+"\n\nEscolha uma pasta privada ou um provedor de armazenamento de sua escolha. Use uma senha exclusiva de pelo menos 12 caracteres; sem ela não é possível recuperar a cópia. Não substitua sua única cópia anterior.").setNegativeButton("Cancelar",null).setPositiveButton("Escolher destino",(d,w)->{
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Plan-B-registros-"+java.time.LocalDate.now()+".pbbak");
+            try{startActivityForResult(i,PROTECTED_EXPORT);}catch(Exception e){message("Nenhum seletor de arquivos disponível.",false);}
+        }).show();
+        else{try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),PROTECTED_IMPORT);}catch(Exception e){message("Nenhum seletor de arquivos disponível.",false);}}
+    }
+    private EditText passwordInput(String hint){
+        EditText field=new EditText(this);field.setHint(hint);field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
+        if(android.os.Build.VERSION.SDK_INT>=26)field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return field;
+    }
+    private static char[] passwordChars(EditText e){char[] chars=new char[e.length()];e.getText().getChars(0,e.length(),chars,0);return chars;}
+    private void protectedPassword(Uri uri,boolean export){
+        if(protectedBusy||!"content".equals(uri.getScheme())||store==null)return;
+        if(protectedDialog!=null)protectedDialog.dismiss();
+        LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(20,0,20,0);
+        EditText password=passwordInput("Senha do backup"),confirm=export?passwordInput("Repita a senha"):null;
+        fields.addView(password);if(confirm!=null)fields.addView(confirm);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(export?"Proteger registros":"Desbloquear backup").setMessage(export?"Use uma senha exclusiva de 12 a 256 caracteres. Guarde-a separadamente.":"A senha não será armazenada. Nenhum dado será alterado sem sua confirmação.").setView(fields).setNegativeButton("Cancelar",null).setPositiveButton(export?"Salvar":"Verificar",null).create();
+        protectedDialog=dialog;
+        dialog.setOnDismissListener(d->{password.setText("");if(confirm!=null)confirm.setText("");if(protectedDialog==dialog)protectedDialog=null;});
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            char[] secret=passwordChars(password),repeat=confirm==null?null:passwordChars(confirm);
+            boolean match=repeat==null||Arrays.equals(secret,repeat);if(repeat!=null)Arrays.fill(repeat,'\0');
+            if(!PortableBackup.validPassword(secret)||!match){Arrays.fill(secret,'\0');password.setError(match?"Use de 12 a 256 caracteres":"As senhas não coincidem");return;}
+            protectedBusy=true;final LocalStore target=store;dialog.dismiss();status.setText("Verificando backup protegido…");
+            worker.execute(()->protectedBackup(target,uri,export,secret));
+        }));dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void protectedBackup(LocalStore target,Uri uri,boolean export,char[] secret){
+        byte[] plain=null;
+        try{
+            if(export){
+                JSONObject snapshot=target.exportData();target.validateBackup(snapshot);
+                plain=snapshot.toString().getBytes(StandardCharsets.UTF_8);
+                byte[] packed=PortableBackup.seal(plain,secret);
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();out.write(packed);}
+                PortableBackup.verifyCopy(packed,getContentResolver().openInputStream(uri));
+                getPreferences(MODE_PRIVATE).edit().putLong("verified_backup_at",System.currentTimeMillis()).apply();
+                message("Backup protegido salvo e conferido. Guarde a senha separadamente.",false);
+            }else{
+                plain=PortableBackup.open(PortableBackup.read(getContentResolver().openInputStream(uri)),secret);
+                JSONObject backup=new JSONObject(new String(plain,StandardCharsets.UTF_8));int count=target.preview(backup);
+                runOnUiThread(()->{if(dead)return;
+                    if(protectedDialog!=null)protectedDialog.dismiss();
+                    protectedDialog=new AlertDialog.Builder(this).setTitle("Restaurar "+count+" registros?").setMessage(BACKUP_SCOPE+"\n\nA restauração só é permitida em banco novo e sem alterações. Nenhum registro existente será sobrescrito.").setNegativeButton("Cancelar",null).setPositiveButton("Restaurar",(d,w)->worker.execute(()->{
+                        try{message(target.importData(backup)+" registros restaurados.",true);}catch(Exception e){message("Restauração cancelada; registros preservados.",false);}
+                    })).show();
+                });
+            }
+        }catch(Exception e){message(export?"Backup não conferido. Não use o arquivo parcial; tente outro destino.":e instanceof LocalStore.Failure?e.getMessage():"Senha incorreta, backup inválido ou indisponível. Registros preservados.",false);}
+        finally{Arrays.fill(secret,'\0');if(plain!=null)Arrays.fill(plain,(byte)0);runOnUiThread(()->protectedBusy=false);}
     }
     private void favoriteBackup(int request,Uri uri){
         FavoriteApps favorites=new FavoriteApps(getApplicationContext());
@@ -188,5 +261,5 @@ public final class LocalWorkspaceActivity extends Activity {
     @Override protected void onStop(){if(voice!=null)voice.stopListening();super.onStop();}
     @Override protected void onPause(){resumed=false;if(model!=null)model.pause();if(voice!=null){voice.pause();voice.stopSpeech();}if(web!=null)web.onPause();super.onPause();}
     @Override protected void onResume(){super.onResume();resumed=true;if(web!=null)web.onResume();}
-    @Override protected void onDestroy(){dead=true;if(model!=null){model.close();model=null;}if(voice!=null){voice.close();voice=null;}if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){dead=true;if(protectedDialog!=null){protectedDialog.dismiss();protectedDialog=null;}if(model!=null){model.close();model=null;}if(voice!=null){voice.close();voice=null;}if(favoriteBackupDialog!=null){favoriteBackupDialog.dismiss();favoriteBackupDialog=null;}if(web!=null){web.removeJavascriptInterface("PlanBLocal");web.stopLoading();web.destroy();web=null;}LocalStore s=store;store=null;if(s!=null)worker.execute(s::close);worker.shutdown();super.onDestroy();}
 }

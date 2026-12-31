@@ -209,14 +209,30 @@ public final class StartupSmoke extends Instrumentation {
             must(selected.get()==null,"cancel or unsafe file URI returns null");
         }finally{removeMonitor(monitor);}
     }
+    /** The offline emulator may still be finishing the initial HTTPS navigation.
+     * Settle it before injecting locally generated HTML; retain the production clients.
+     */
+    private void settleInitialNavigation(WebView pane,String label)throws Exception{
+        waitFor(()->ui(()->pane.getUrl()!=null&&pane.getProgress()==100),label+" initial navigation settled");
+        ui(()->{pane.stopLoading();pane.getSettings().setBlockNetworkLoads(true);return null;});
+        waitForIdleSync();
+    }
+    private void fixture(WebView pane,String url,String html,String predicate,String label)throws Exception{
+        ui(()->{pane.stopLoading();pane.loadDataWithBaseURL(url,html,"text/html","UTF-8",url);return null;});
+        try{waitFor(()->ui(()->url.equals(pane.getUrl())&&pane.getProgress()==100)&&"true".equals(paneJs(pane,predicate)),label);}
+        catch(AssertionError failed){
+            String actual=ui(()->String.valueOf(pane.getUrl())+" progress="+pane.getProgress());
+            String dom=paneJs(pane,"JSON.stringify({href:location.href,ready:document.readyState,title:document.title,fixture:!!document.getElementById('draft')})");
+            throw new AssertionError(label+" expected synthetic URL "+url+" actual "+actual+" DOM "+dom,failed);
+        }
+    }
     private void checkChatReuse(Activity panel)throws Exception{
         Activity b=openBrowser(panel);
         try{
             WebView initial=pane(b,"primary");
-            waitFor(()->ui(()->initial.getUrl()!=null&&initial.getProgress()==100),"initial offline navigation settled");
+            settleInitialNavigation(initial,"chat reuse");
             String thread="https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
-            ui(()->{initial.stopLoading();initial.loadDataWithBaseURL(thread,"<html><body><input id='draft' value=''><output id='chunks'>0</output></body></html>","text/html","UTF-8",thread);return null;});
-            waitFor(()->"true".equals(paneJs(initial,"Boolean(document.getElementById('draft'))"))&&ui(()->thread.equals(initial.getUrl())),"same-origin chat fixture ready");
+            fixture(initial,thread,"<html><body><input id='draft' value=''><output id='chunks'>0</output></body></html>","Boolean(document.getElementById('draft'))","same-origin chat fixture ready");
             paneJs(initial,"document.getElementById('draft').value='resposta em andamento';window.pbChunks=0;window.pbTimer=setInterval(()=>{document.getElementById('chunks').textContent=++window.pbChunks},150);true");
             click(b,"Painel ChatGPT");
             must(pane(b,"chatPanel")==initial&&pane(b,"browser")==initial,"adoption reuses actual live WebView");
@@ -239,8 +255,8 @@ public final class StartupSmoke extends Instrumentation {
         Activity b=openBrowser(panel);checkFavorites(b,false);
         WebView main=pane(b,"primary");must(main!=null&&pane(b,"chatPanel")==null,"second WebView lazy by default");
         String mainUrl="https://fixture.example/work",url="https://fixture.example/article?secret=synthetic-token#fragment";
-        ui(()->{main.stopLoading();main.loadDataWithBaseURL(mainUrl,"<html><title>Trabalho</title><body><input id='draft' value='work fixture'></body></html>","text/html","UTF-8",mainUrl);return null;});
-        waitFor(()->"true".equals(paneJs(main,"Boolean(document.getElementById('draft'))"))&&ui(()->mainUrl.equals(main.getUrl())),"primary browser fixture and committed URL");
+        settleInitialNavigation(main,"work pane");
+        fixture(main,mainUrl,"<html><title>Trabalho</title><body><input id='draft' value='work fixture'></body></html>","Boolean(document.getElementById('draft'))","primary browser fixture and committed URL");
         paneJs(main,"document.getElementById('draft').value='in progress';true");
         checkAttachmentPicker(b,main,true,false);
         click(b,"Modo foco");must(has(b,"Mostrar controles")&&has(b,"Recuperar conexão"),"focus exit and recovery visible");
@@ -249,8 +265,8 @@ public final class StartupSmoke extends Instrumentation {
         click(b,"Mostrar controles");must(ui(()->search(root(b),"Ir",Button.class,false).isShown()),"focus restores controls");
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"focus preserves draft");
         click(b,"Painel ChatGPT");WebView chat=pane(b,"chatPanel");must(chat!=null&&chat!=main&&pane(b,"browser")==chat,"second pane distinct and active");must(pausedPane(b,main)&&!pausedPane(b,chat),"hidden pane paused and active resumed");
-        ui(()->{chat.stopLoading();chat.loadDataWithBaseURL(url,"<html><title>Página fictícia</title><body>Fixture browser<input id='draft' value='chat fixture'></body></html>","text/html","UTF-8",url);return null;});
-        waitFor(()->"true".equals(paneJs(chat,"Boolean(document.body&&document.body.innerText.includes('Fixture browser'))"))&&ui(()->url.equals(chat.getUrl())),"second pane fixture and committed URL");
+        settleInitialNavigation(chat,"second pane");
+        fixture(chat,url,"<html><title>Página fictícia</title><body>Fixture browser<input id='draft' value='chat fixture'></body></html>","Boolean(document.body&&document.body.innerText.includes('Fixture browser'))","second pane fixture and committed URL");
         paneJs(chat,"document.getElementById('draft').value='chat in progress';true");
         checkAttachmentPicker(b,chat,false,true);
         android.util.Log.i("PlanBSmoke","PASS: both panes invoke photo/document selector, MIME filters, single/multiple, cancellation and unsafe URI rejection");

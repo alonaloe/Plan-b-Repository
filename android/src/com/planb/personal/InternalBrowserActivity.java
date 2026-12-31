@@ -187,20 +187,33 @@ public final class InternalBrowserActivity extends Activity {
     private Button paneButton(LinearLayout row,String label,Runnable action){
         Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setOnClickListener(v->action.run());row.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;
     }
-    private void ensureChat(){
-        if(chatPanel!=null)return;
-        // A ChatGPT page already open in the main pane is the actual live conversation.
-        // Keep the very same attached WebView, rather than starting a competing request.
-        String current=primary.getUrl();
-        if(BrowserContinuity.canReuseChat(current,lastSafePage.get(primary))&&!recoveryTargets.containsKey(primary)){
-            chatPanel=primary;
-            primary=createPane();
-            paneHost.addView(primary,0,new LinearLayout.LayoutParams(-1,-1));
-            // The new page stays blank until explicitly navigated; no second ChatGPT load.
-            return;
+    private boolean ensureChat(){
+        if(chatPanel!=null)return true;
+        if(primary==null||destroyed)return false;
+        // Allocate before changing any pane identity. Low-memory WebView creation
+        // failure must not lose or duplicate the live conversation.
+        final boolean reuse=BrowserContinuity.canReuseChat(primary.getUrl(),lastSafePage.get(primary))&&!recoveryTargets.containsKey(primary);
+        WebView fresh=null;
+        try{
+            fresh=createPane();
+            if(reuse){
+                paneHost.addView(fresh,0,new LinearLayout.LayoutParams(-1,-1));
+                chatPanel=primary;primary=fresh;
+                // New work pane stays blank; the original ChatGPT WebView continues.
+            }else{
+                paneHost.addView(fresh,new LinearLayout.LayoutParams(-1,-1));
+                fresh.loadUrl(linkedChat==null?Policy.CHATGPT:linkedChat);
+                chatPanel=fresh;
+            }
+            return true;
+        }catch(RuntimeException unavailable){
+            if(fresh!=null){
+                paneHost.removeView(fresh);pausedPanes.remove(fresh);lastThread.remove(fresh);lastSafePage.remove(fresh);paneErrors.remove(fresh);recoveryTargets.remove(fresh);
+                try{fresh.destroy();}catch(RuntimeException ignored){}
+            }
+            notice.setText("Não foi possível abrir outra página. A página e a sessão atuais foram preservadas. Tente novamente.");
+            return false;
         }
-        chatPanel=createPane();paneHost.addView(chatPanel,new LinearLayout.LayoutParams(-1,-1));
-        chatPanel.loadUrl(linkedChat==null?Policy.CHATGPT:linkedChat);
     }
     private void confirmReleasePage(){
         final WebView work=primary;
@@ -235,10 +248,10 @@ public final class InternalBrowserActivity extends Activity {
         notice.setText(selected==chatPanel?"Painel ChatGPT ativo · sessão WebView compartilhada; sem acesso direto ao banco":(!valid(url)&&!valid(pending)?"Página livre · digite um endereço HTTPS":"Página ativa · sessão WebView compartilhada; sem acesso direto ao banco"));
     }
     private void selectPane(boolean chat){
-        hideFavorites();if(chat)ensureChat();activate(chat?chatPanel:primary);layoutPanes();
+        hideFavorites();if(chat&&!ensureChat())return;activate(chat?chatPanel:primary);layoutPanes();
     }
     private void toggleSplit(){
-        hideFavorites();if(!split){ensureChat();activate(browser);}split=!split;layoutPanes();
+        hideFavorites();if(!split){if(!ensureChat())return;activate(browser);}split=!split;layoutPanes();
     }
     private void layoutPanes(){
         if(paneHost==null||primary==null)return;

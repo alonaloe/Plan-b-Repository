@@ -31,21 +31,36 @@ public final class LocalWorkspaceActivity extends Activity {
         super.onCreate(state);getWindow().setStatusBarColor(0xff151310);getWindow().setNavigationBarColor(0xff151310);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff151310);
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
+        LinearLayout primaryActions=new LinearLayout(this);primaryActions.setOrientation(LinearLayout.HORIZONTAL);
+        addPrimaryButton(primaryActions,"Modo sistema",()->HomeMode.choose(this));
+        addPrimaryButton(primaryActions,"Atualizações",()->HomeMode.openRecovery(this));
+        root.addView(primaryActions,new LinearLayout.LayoutParams(-1,-2));
         HorizontalScrollView sc=new HorizontalScrollView(this);sc.setHorizontalScrollBarEnabled(false);
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);sc.addView(bar);
-        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Preparar IA",()->startActivity(new Intent(this,ModelPreparationActivity.class)));addButton(bar,"Desenvolvimento",()->startActivity(new Intent(this,ReleaseControlActivity.class)));root.addView(sc);
+        addButton(bar,"Navegador",this::openBrowser);addButton(bar,"Captura",()->{if(web!=null&&store!=null)web.evaluateJavascript("location.hash='#/captura'",null);else openCapture();});addButton(bar,"Dados",this::dataMenu);addButton(bar,"Dispositivos",()->startActivity(new Intent(this,DevicePairingActivity.class)));addButton(bar,"Preparar IA",()->startActivity(new Intent(this,ModelPreparationActivity.class)));root.addView(sc);
         status=new TextView(this);status.setTextColor(0xffe6ae62);status.setPadding(12,7,12,7);status.setText("Preparando Plan-B no telefone…");root.addView(status);
+        setContentView(root);
         voice=new NativeVoice(this,this::voiceEvent);model=new NativeLocalModel(this,this::modelEvent);
-        web=new WebView(this);web.setBackgroundColor(0xff151310);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        try{web=new WebView(this);web.setBackgroundColor(0xff151310);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));}
+        catch(RuntimeException e){dropPanel("WebView indisponível. Use Atualizações, Dados ou Captura; os dados foram preservados.");}
         worker.execute(()->{
             LocalStore created=null;try{created=new LocalStore(getApplicationContext());}catch(Exception ignored){}
             LocalStore ready=created;runOnUiThread(()->{if(dead){if(ready!=null)ready.close();return;}store=ready;
                 if(store==null){status.setText("Banco local indisponível. Nenhum dado foi apagado. Feche e tente novamente; a captura continua disponível.");return;}
-                installPanel();
+                if(web!=null)try{installPanel();}catch(RuntimeException e){dropPanel("Painel indisponível. Use Atualizações, Dados ou Captura; os dados foram preservados.");}
             });
         });
     }
+    private void addPrimaryButton(LinearLayout row,String title,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setOnClickListener(v->action.run());row.addView(b,new LinearLayout.LayoutParams(0,-2,1));}
     private void addButton(LinearLayout bar,String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->action.run());bar.addView(b);}
+    private void dropPanel(String message){
+        WebView failed=web;web=null;
+        if(failed!=null){
+            if(failed.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)failed.getParent()).removeView(failed);
+            try{failed.destroy();}catch(RuntimeException ignored){}
+        }
+        status.setText(message);
+    }
     private void installPanel(){
         WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
@@ -68,6 +83,10 @@ public final class LocalWorkspaceActivity extends Activity {
                 try{return new WebResourceResponse(mime,mime.startsWith("image/")||mime.startsWith("font/")?null:"UTF-8",200,"OK",headers,getAssets().open("panel"+path));}catch(IOException e){return denied();}
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())status.setText("Painel local indisponível. Abra Captura e preserve seus dados.");}
+            @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
+                if(v!=web)return false;
+                dropPanel("Painel interrompido pelo Android. Abra Atualizações ou Dados; feche e reabra para tentar recuperar o painel.");return true;
+            }
             @Override public void onPageFinished(WebView v,String url){if(trusted(Uri.parse(url))&&status.getText().toString().startsWith("Preparando"))status.setText("Plan-B Alpha "+BuildVersion.ALPHA+" · SQLite do telefone");}
         });
         web.loadUrl(ORIGIN+"/index.html");

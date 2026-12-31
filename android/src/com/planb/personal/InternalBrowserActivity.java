@@ -55,7 +55,7 @@ public final class InternalBrowserActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff151310);
         root.setOnApplyWindowInsetsListener((v,i)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(s.left,s.top,s.right,s.bottom);}else v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
         HorizontalScrollView sc=new HorizontalScrollView(this);LinearLayout actions=new LinearLayout(this);sc.addView(actions);root.addView(sc);topActions=sc;
-        button(actions,"Plan-B",this::finish);button(actions,"Voltar",()->{if(browser.canGoBack())browser.goBack();});button(actions,"Recarregar",this::confirmRecovery);
+        button(actions,"Plan-B",this::finish);button(actions,"Atualizações",()->HomeMode.openRecovery(this));button(actions,"Voltar",()->{if(browser.canGoBack())browser.goBack();});button(actions,"Recarregar",this::confirmRecovery);
         button(actions,"Opera integrado",()->openOpera(currentUrl(),true));button(actions,"Opera completo",()->openOpera(currentUrl(),false));button(actions,"Chrome",()->external(true));
         LinearLayout panes=new LinearLayout(this);panes.setOrientation(LinearLayout.HORIZONTAL);
         primaryTab=paneButton(panes,"Página",()->selectPane(false));
@@ -76,7 +76,16 @@ public final class InternalBrowserActivity extends Activity {
         favoriteList=new LinearLayout(this);favoriteList.setOrientation(LinearLayout.VERTICAL);favoriteList.setPadding(dp(8),dp(8),dp(8),dp(8));sidebar.addView(favoriteList);
         content.addView(sidebar,new LinearLayout.LayoutParams(dp(216),-1));sidebar.setVisibility(View.GONE);
         paneHost=new LinearLayout(this);content.addView(paneHost,new LinearLayout.LayoutParams(0,-1,1));
-        primary=createPane();browser=primary;paneHost.addView(primary,new LinearLayout.LayoutParams(-1,-1));
+        try{primary=createPane();browser=primary;paneHost.addView(primary,new LinearLayout.LayoutParams(-1,-1));}
+        catch(RuntimeException unavailable){
+            // Do not keep controls which require a WebView when the system component is unavailable.
+            root.removeAllViews();
+            notice.setText("Navegador indisponível. Abra as atualizações nativas ou volte ao Plan-B. Não foi feita nenhuma alteração nos dados.");
+            root.addView(notice);
+            Button updates=new Button(this);updates.setText("Atualizações");updates.setOnClickListener(v->HomeMode.openRecovery(this));root.addView(updates);
+            Button back=new Button(this);back.setText("Voltar ao Plan-B");back.setOnClickListener(v->finish());root.addView(back);
+            setContentView(root);return;
+        }
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         String requested=getIntent().getStringExtra("url");getIntent().removeExtra("url");linkedChat=Policy.thread(requested);navigate(valid(requested)?requested:Policy.CHATGPT);layoutPanes();applyFocus();startNetworkMonitor();
     }

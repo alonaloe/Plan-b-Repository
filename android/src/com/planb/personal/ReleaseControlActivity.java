@@ -28,8 +28,6 @@ public final class ReleaseControlActivity extends Activity {
         label(root,"Central de desenvolvimento",24,true);
         label(root,"Versão instalada: "+(installed>0?"Alpha "+installed:"não identificada"),18,true);
         label(root,"Acompanhe o projeto e confira arquivos de atualização assinados. Consulte o canal público assinado ou selecione arquivos locais. Nenhum APK é instalado automaticamente.",15,false);
-        button(root,"Repositório GitHub",()->browse("https://github.com/alonaloe/Plan-b-Repository"));
-        button(root,"Compilações GitHub",()->browse("https://github.com/alonaloe/Plan-b-Repository/actions"));
         label(root,"Verificação de atualização",20,true);
         checkChannel=button(root,"Buscar atualização",this::checkOnline);
         autoCheck=new CheckBox(this);autoCheck.setText("Consultar ao abrir esta central");autoCheck.setTextColor(0xffded6ca);
@@ -40,6 +38,13 @@ public final class ReleaseControlActivity extends Activity {
         openBuild=button(root,"Abrir compilação do manifesto",()->{if(selected!=null)browse(selected.ciUrl());});openBuild.setEnabled(false);
         verifyApk=button(root,"Conferir arquivo APK",()->pick(APK));verifyApk.setEnabled(false);
         status=label(root,"Nenhuma atualização instalada por esta central.",15,true);
+        label(root,"Obter o APK assinado",20,true);
+        button(root,"Abrir biblioteca fora do Plan-B",()->HomeMode.openLibrary(this));
+        button(root,"Copiar endereço da biblioteca",()->HomeMode.copyLibrary(this));
+        label(root,"A biblioteca exige sua conta para baixar os APKs assinados. Se a conversa não carregar, abra a biblioteca em outro aplicativo. Os artefatos brutos do GitHub não são o APK assinado recomendado.",15,false);
+        button(root,"Repositório GitHub (código)",()->browse("https://github.com/alonaloe/Plan-b-Repository"));
+        button(root,"Compilações GitHub (diagnóstico)",()->browse("https://github.com/alonaloe/Plan-b-Repository/actions"));
+        button(root,"Modo sistema / voltar ao Android",()->HomeMode.choose(this));
         label(root,"Antes de instalar uma versão, exporte os dados pessoais e favoritos. Nenhum registro, conversa ou credencial é enviado ao GitHub por esta tela.",15,false);
         if(autoCheck.isChecked())checkOnline();
     }

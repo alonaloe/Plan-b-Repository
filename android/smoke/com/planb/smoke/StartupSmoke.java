@@ -229,6 +229,19 @@ public final class StartupSmoke extends Instrumentation {
             return null;
         });
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"cancel recovery preserves page draft");
+        // A pending navigation changed after the dialog opened: refuse stale recovery.
+        click(b,"Recuperar conexão");
+        ui(()->{
+            AlertDialog d=dialog(b,"recoveryDialog");
+            must(d!=null&&d.isShowing(),"stale recovery confirmation");
+            java.lang.reflect.Field f=b.getClass().getDeclaredField("lastSafePage");f.setAccessible(true);
+            @SuppressWarnings("unchecked") java.util.Map<WebView,String> pages=(java.util.Map<WebView,String>)f.get(b);
+            String saved=pages.put(main,"https://fixture.example/changed");
+            try{must(d.getButton(DialogInterface.BUTTON_POSITIVE).performClick(),"confirm stale recovery");}
+            finally{if(saved==null)pages.remove(main);else pages.put(main,saved);}
+            return null;
+        });
+        must(has(b,"A página mudou enquanto você aguardava"),"stale recovery refused");
         must("\"in progress\"".equals(paneJs(main,"document.getElementById('draft').value")),"work draft persists in memory");
         click(b,"Dividir");must(ui(()->main.getVisibility()==View.VISIBLE&&chat.getVisibility()==View.VISIBLE),"split displays both webviews");must(!pausedPane(b,main)&&!pausedPane(b,chat),"split resumes both");
         click(b,"Painel ChatGPT");must(pane(b,"browser")==chat,"chat pane selected in split");
@@ -760,7 +773,7 @@ public final class StartupSmoke extends Instrumentation {
                 must(!prefs().getString("data","").equals("")&&prefs().getString("data","").equals(raw),"share did not auto-save");
                 click(b,"Guardar no aparelho");waitFor(()->has(b,SECOND),"second note");
                 close(b);
-                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
+                result.putString("stream","PASS: prepared model fixture and hardware diagnostics, local model protocol fixture, confirmation, source and no card mutation, local memory query, source opened, no card mutation, Central assistant real text reply and native voice invalid-request guard, conversation preview, SQLite, draft only and backup, spiritual journal UI and SQLite, tarot navigation and reversible classic theme, performance snapshot, explicit work-page release preserves chat, native optional home and independent update alias, default launcher unchanged, native release control offline, network check opt-in, actual installed version, APK disabled without manifest, browser focus, stale recovery rejection and hidden-pane pause, Android Keystore signed invitation and client response, fingerprint, tamper and self rejection, expiry, cancellation, replay rejection, explicit approval, unchanged SQLite, favorite backup export, preview cancellation, conflict-safe merge, duplicate retry, stale preview rejection, unsafe URL rejection, duplicate and overflow rejection, pristine restore, unchanged SQLite, Opera preparation dialog, no automatic download or installer permission, favorite app creation and URL sanitization, explicit Opera-unavailable fallback, bundled React, actual SQLite import and local card creation, assistant undo, two independent browser panes, in-memory drafts, split and collapse, both panes isolated and confirmed sanitized active-pane capture, denied destructive overwrite, cold start offline, explicit save, encrypted storage, relaunch, reviewed share\n");
             }
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){java.io.StringWriter trace=new java.io.StringWriter();e.printStackTrace(new java.io.PrintWriter(trace));result.putString("stream","FAIL: "+trace.toString()+"\n");finish(Activity.RESULT_CANCELED,result);}

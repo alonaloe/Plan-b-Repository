@@ -31,6 +31,13 @@ public final class InternalBrowserActivity extends Activity {
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean destroyed;
+    private final BrowserContinuity.NetworkStatus networkStatus=new BrowserContinuity.NetworkStatus();
+    private final android.os.Handler networkHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.concurrent.atomic.AtomicBoolean networkRefreshQueued=new java.util.concurrent.atomic.AtomicBoolean();
+    private final Runnable networkRefresh=()->{networkRefreshQueued.set(false);if(!destroyed)refreshNetworkNotice();};
+    private void queueNetworkRefresh(){
+        if(networkRefreshQueued.compareAndSet(false,true))networkHandler.post(networkRefresh);
+    }
     private final java.util.Map<WebView,String> lastThread=new java.util.IdentityHashMap<>();
     private final java.util.Map<WebView,String> lastSafePage=new java.util.IdentityHashMap<>();
     private final java.util.Map<WebView,String> paneErrors=new java.util.IdentityHashMap<>();
@@ -189,7 +196,7 @@ public final class InternalBrowserActivity extends Activity {
         for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){
             // A streaming ChatGPT conversation must not be explicitly suspended
             // merely because a second pane or a transient Android overlay takes focus.
-            boolean visible=BrowserContinuity.keepResumed(w==chatPanel,w.getUrl(),lastThread.get(w),foreground,w.getVisibility()==View.VISIBLE);
+            boolean visible=BrowserContinuity.keepResumed(w==chatPanel,w.getUrl()==null?lastSafePage.get(w):w.getUrl(),lastThread.get(w),foreground,w.getVisibility()==View.VISIBLE);
             if(visible&&pausedPanes.remove(w))w.onResume();
             else if(!visible&&pausedPanes.add(w))w.onPause();
         }
@@ -204,7 +211,7 @@ public final class InternalBrowserActivity extends Activity {
         connectivity=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
         if(connectivity!=null){
             networkCallback=new ConnectivityManager.NetworkCallback(){
-                private void changed(){runOnUiThread(()->{if(!destroyed)refreshNetworkNotice();});}
+                private void changed(){queueNetworkRefresh();}
                 @Override public void onAvailable(Network network){changed();}
                 @Override public void onLost(Network network){changed();}
                 @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities caps){changed();}
@@ -216,17 +223,18 @@ public final class InternalBrowserActivity extends Activity {
     private void refreshNetworkNotice(){
         if(networkNotice==null||destroyed)return;
         String error=paneErrors.get(browser);
-        if(error!=null){showNetworkState(error);return;}
-        String state=null;
+        BrowserContinuity.NetworkState state=BrowserContinuity.NetworkState.UNKNOWN;
         try{
             if(connectivity!=null){
                 Network n=connectivity.getActiveNetwork();
                 NetworkCapabilities c=n==null?null:connectivity.getNetworkCapabilities(n);
-                if(n==null)state="Sem rede detectada. A página e a sessão serão preservadas.";
-                else if(c==null||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))state="Internet não confirmada pelo Android. Aguarde a conexão.";
+                if(n==null)state=BrowserContinuity.NetworkState.OFFLINE;
+                else if(c==null||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))state=BrowserContinuity.NetworkState.UNVALIDATED;
+                else state=BrowserContinuity.NetworkState.VALIDATED;
             }
         }catch(RuntimeException ignored){}
-        showNetworkState(state);
+        networkStatus.observe(state);
+        showNetworkState(networkStatus.message(error));
     }
     private void showNetworkState(String state){
         String text=state==null?"":state;
@@ -240,17 +248,18 @@ public final class InternalBrowserActivity extends Activity {
         if(selected==primary&&chatPanel!=null&&!valid(selected.getUrl())&&!lastSafePage.containsKey(selected)&&!recoveryTargets.containsKey(selected)){
             notice.setText("Página livre · informe um endereço HTTPS para navegar.");return;
         }
-        final String deadTarget=recoveryTargets.get(selected);
-        final String target=BrowserContinuity.recoveryThread(selected.getUrl(),lastThread.get(selected));
+        final String current=selected.getUrl(),pending=lastSafePage.get(selected),deadTarget=recoveryTargets.get(selected);
+        final String target=BrowserContinuity.recoveryAddress(current,lastThread.get(selected),pending,deadTarget,selected==chatPanel,linkedChat);
+        if(target==null){notice.setText("Página livre · informe um endereço HTTPS para navegar.");return;}
         recoveryDialog=new AlertDialog.Builder(this).setTitle("Recuperar conexão?")
-            .setMessage("Primeiro aguarde a resposta se o ChatGPT ainda estiver processando. Reabrir poderá interromper a resposta atual ou apagar um rascunho não enviado. O Plan-B não reenviará mensagens, não limpará a sessão e não fará isso automaticamente.")
+            .setMessage("Primeiro aguarde a resposta se o ChatGPT ainda estiver processando. Reabrir poderá interromper a resposta atual ou apagar um rascunho não enviado. O endereço será reaberto sem parâmetros de sessão. O Plan-B não reenviará mensagens, não limpará a sessão e não fará isso automaticamente.")
             .setNegativeButton("Aguardar",null).setPositiveButton("Reabrir página",(d,w)->{
                 if(destroyed||selected!=browser)return;
+                if(!java.util.Objects.equals(current,selected.getUrl())||!java.util.Objects.equals(pending,lastSafePage.get(selected))||!java.util.Objects.equals(deadTarget,recoveryTargets.get(selected))){
+                    notice.setText("A página mudou enquanto você aguardava. Confira a conversa antes de recuperar.");return;
+                }
                 paneErrors.remove(selected);recoveryTargets.remove(selected);
-                if(deadTarget!=null)selected.loadUrl(deadTarget);
-                else if(target!=null)selected.loadUrl(target);
-                else if(valid(selected.getUrl()))selected.loadUrl(selected.getUrl());
-                else selected.loadUrl(Policy.CHATGPT);
+                networkStatus.acknowledge();selected.loadUrl(target);
                 refreshNetworkNotice();
             }).show();
     }
@@ -262,20 +271,29 @@ public final class InternalBrowserActivity extends Activity {
         if(target==null)target=lastPage;
         paneErrors.remove(dead);recoveryTargets.remove(dead);pausedPanes.remove(dead);
         int index=paneHost.indexOfChild(dead);paneHost.removeView(dead);dead.destroy();
-        WebView replacement=createPane();
+        WebView replacement;
+        try{replacement=createPane();}catch(RuntimeException failure){
+            if(wasChat)chatPanel=null;else primary=null;
+            if(wasActive)browser=null;
+            Toast.makeText(this,"Navegador indisponível. Volte ao Plan-B e abra novamente.",Toast.LENGTH_LONG).show();
+            finish();return true;
+        }
         if(wasChat)chatPanel=replacement;else primary=replacement;
         if(wasActive)browser=replacement;
         paneHost.addView(replacement,Math.max(0,index),new LinearLayout.LayoutParams(-1,-1));
-        recoveryTargets.put(replacement,target==null?Policy.CHATGPT:target);
-        if(Policy.thread(target)!=null)lastThread.put(replacement,target);
-        paneErrors.put(replacement,"Página interrompida pelo Android. Toque em Recuperar conexão para reabrir.");
+        String recover=BrowserContinuity.recoveryAddress(null,null,target,null,wasChat,linkedChat);
+        if(recover!=null){
+            recoveryTargets.put(replacement,recover);
+            if(Policy.thread(recover)!=null)lastThread.put(replacement,recover);
+            paneErrors.put(replacement,"Página interrompida pelo Android. Toque em Recuperar conexão para reabrir.");
+        }else paneErrors.put(replacement,"Página interrompida pelo Android. Informe um endereço HTTPS para navegar.");
         // Other panes may share the failed renderer. Wait until its callbacks finish.
         paneHost.post(()->{if(!destroyed){layoutPanes();if(browser!=null)activate(browser);refreshNetworkNotice();}});
         return true;
     }
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);hideFavorites();layoutPanes();}
     private void button(LinearLayout row,String name,Runnable click){Button b=new Button(this);b.setText(name);b.setOnClickListener(v->click.run());row.addView(b);}
-    private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}recoveryTargets.remove(browser);paneErrors.remove(browser);rememberThread(browser,url);setAddress(url);address.clearFocus();browser.loadUrl(url);refreshNetworkNotice();}
+    private void navigate(String url){if(!valid(url)){notice.setText("Informe um endereço HTTPS válido.");return;}recoveryTargets.remove(browser);paneErrors.remove(browser);networkStatus.acknowledge();rememberThread(browser,url);setAddress(url);address.clearFocus();browser.loadUrl(url);refreshNetworkNotice();}
     private int dp(int value){return Math.round(getResources().getDisplayMetrics().density*value);}
     private String currentUrl(){String url=browser.getUrl();return valid(url)?url:Policy.CHATGPT;}
     private void hideFavorites(){sidebar.setVisibility(View.GONE);}
@@ -405,5 +423,5 @@ public final class InternalBrowserActivity extends Activity {
     }
     private void external(boolean chrome){String url=browser.getUrl();if(!valid(url))url=Policy.CHATGPT;final String target=url;new AlertDialog.Builder(this).setTitle(chrome?"Abrir no Chrome?":"Abrir no Opera?").setMessage("A sessão do navegador externo é separada. O site pode solicitar login novamente.").setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,w)->Browser.openExternal(this,target,chrome)).show();}
     @Override public void onBackPressed(){if(sidebar!=null&&sidebar.getVisibility()==View.VISIBLE){hideFavorites();return;}if(browser!=null&&browser.canGoBack())browser.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){destroyed=true;if(connectivity!=null&&networkCallback!=null){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}if(releasePageDialog!=null){releasePageDialog.dismiss();releasePageDialog=null;}if(recoveryDialog!=null){recoveryDialog.dismiss();recoveryDialog=null;}if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();lastThread.clear();lastSafePage.clear();paneErrors.clear();recoveryTargets.clear();browser=primary=chatPanel=null;super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;networkHandler.removeCallbacks(networkRefresh);if(connectivity!=null&&networkCallback!=null){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}if(releasePageDialog!=null){releasePageDialog.dismiss();releasePageDialog=null;}if(recoveryDialog!=null){recoveryDialog.dismiss();recoveryDialog=null;}if(captureDialog!=null){captureDialog.dismiss();captureDialog=null;}if(favoriteDialog!=null){favoriteDialog.dismiss();favoriteDialog=null;}if(providerDialog!=null){providerDialog.dismiss();providerDialog=null;}if(setupDialog!=null){setupDialog.dismiss();setupDialog=null;}for(WebView w:new WebView[]{primary,chatPanel})if(w!=null){w.stopLoading();paneHost.removeView(w);w.destroy();}pausedPanes.clear();lastThread.clear();lastSafePage.clear();paneErrors.clear();recoveryTargets.clear();browser=primary=chatPanel=null;super.onDestroy();}
 }

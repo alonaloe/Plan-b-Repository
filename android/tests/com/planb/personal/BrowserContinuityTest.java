@@ -22,6 +22,27 @@ public final class BrowserContinuityTest {
         check(BrowserContinuity.recoveryThread("https://chatgpt.com/",thread)==null);
         check(BrowserContinuity.recoveryThread("https://evil.example/",thread)==null);
         check(BrowserContinuity.recoveryThread(null,"https://evil.example/")==null);
+        check(thread.equals(BrowserContinuity.recoveryAddress(thread+"?secret=synthetic#hash",null,null,null,true,null)));
+        check("https://example.org/work".equals(BrowserContinuity.recoveryAddress("https://example.org/work?session=secret#x",thread,null,null,false,null)));
+        check("https://example.org/work".equals(BrowserContinuity.recoveryAddress("about:blank",null,"https://example.org/work",null,false,null)));
+        check("https://example.org/work".equals(BrowserContinuity.recoveryAddress(null,thread,null,"https://example.org/work",true,thread)));
+        check(BrowserContinuity.recoveryAddress(null,null,null,null,false,thread)==null);
+        check(BrowserContinuity.recoveryAddress(null,null,null,"https://planb.local/api",false,null)==null);
+        check(BrowserContinuity.recoveryAddress(null,null,"https://localhost./",null,false,null)==null);
+        check(thread.equals(BrowserContinuity.recoveryAddress(null,null,null,null,true,thread)));
+        BrowserContinuity.NetworkStatus status=new BrowserContinuity.NetworkStatus();
+        status.observe(BrowserContinuity.NetworkState.VALIDATED);
+        check(status.message(null)==null);
+        status.observe(BrowserContinuity.NetworkState.OFFLINE);
+        check(status.message("Falha").contains("Sem rede")&&status.message("Falha").contains("Falha"));
+        status.observe(BrowserContinuity.NetworkState.UNVALIDATED);
+        check(status.message(null).contains("não confirmada"));
+        status.observe(BrowserContinuity.NetworkState.VALIDATED);
+        check(status.message("Falha").contains("restabelecida")&&status.message("Falha").contains("Falha"));
+        status.observe(BrowserContinuity.NetworkState.VALIDATED);
+        check(status.message(null).contains("restabelecida"));
+        status.acknowledge();check(status.message(null)==null);
+        status.observe(BrowserContinuity.NetworkState.UNKNOWN);check(status.message("Falha").equals("Falha"));
         System.out.println("PASS: streaming lifecycle and sanitized explicit recovery");
     }
 }

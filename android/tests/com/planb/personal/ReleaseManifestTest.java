@@ -42,6 +42,24 @@ public final class ReleaseManifestTest {
         must(!sample.matchesApk(new ByteArrayInputStream(bytes("abcd"))),"extra bytes");
         reject(()->ReleaseManifest.verify(sign(payload.replace("size=3","size=536870913"),kp.getPrivate()),kp.getPublic()));
         reject(()->ReleaseManifest.verify(sign(payload.replace("run=123","run=https://evil.example"),kp.getPrivate()),kp.getPublic()));
+        Path staging=Files.createTempDirectory("planb-release-test");
+        try{
+            long[] progress={0};
+            File apk=ReleaseStage.prepare(staging.toFile(),sample,new ByteArrayInputStream(bytes("abc")),n->progress[0]=n);
+            must(progress[0]==3&&java.util.Arrays.equals(Files.readAllBytes(apk.toPath()),bytes("abc")),"exact staged copy and progress");
+            reject(()->ReleaseStage.prepare(staging.toFile(),sample,new ByteArrayInputStream(bytes("abd")),null));
+            reject(()->ReleaseStage.prepare(staging.toFile(),sample,new ByteArrayInputStream(bytes("ab")),null));
+            reject(()->ReleaseStage.prepare(staging.toFile(),sample,new ByteArrayInputStream(bytes("abcd")),null));
+            try(java.util.stream.Stream<Path> paths=Files.list(staging)){must(paths.count()==1,"failed staging files removed");}
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try(InputStream in=new FileInputStream(apk)){ReleaseStage.copyVerified(sample,in,out,null);}
+            must(java.util.Arrays.equals(out.toByteArray(),bytes("abc")),"export verified copy");
+            Thread.currentThread().interrupt();
+            try{reject(()->ReleaseStage.prepare(staging.toFile(),sample,new ByteArrayInputStream(bytes("abc")),null));}
+            finally{Thread.interrupted();}
+            try(java.util.stream.Stream<Path> paths=Files.list(staging)){must(paths.count()==1,"cancelled staging removed");}
+            Files.delete(apk.toPath());
+        }finally{try(java.util.stream.Stream<Path> paths=Files.list(staging)){for(Path p:(Iterable<Path>)paths::iterator)Files.deleteIfExists(p);}Files.deleteIfExists(staging);}
         System.out.println("PASS: signed release, pinned key, historical rollback rejection, format and size restrictions, APK digest and size match, public channel response guards.");
     }
 }

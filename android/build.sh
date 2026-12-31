@@ -19,7 +19,7 @@ javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/Policy.java 
 java -cp "$out/test" com.planb.personal.PolicyTest
 javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/Policy.java android/src/com/planb/personal/BrowserContinuity.java android/tests/com/planb/personal/BrowserContinuityTest.java
 java -cp "$out/test" com.planb.personal.BrowserContinuityTest
-javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/ReleaseManifest.java android/src/com/planb/personal/ReleaseChannel.java android/tests/com/planb/personal/ReleaseManifestTest.java
+javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/ReleaseManifest.java android/src/com/planb/personal/ReleaseChannel.java android/src/com/planb/personal/ReleaseStage.java android/tests/com/planb/personal/ReleaseManifestTest.java
 java -cp "$out/test" com.planb.personal.ReleaseManifestTest
 javac -encoding UTF-8 -d "$out/test" android/src/com/planb/personal/MemorySearch.java android/tests/com/planb/personal/MemorySearchTest.java
 java -cp "$out/test" com.planb.personal.MemorySearchTest

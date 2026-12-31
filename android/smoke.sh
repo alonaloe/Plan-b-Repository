@@ -24,9 +24,11 @@ adb="$sdk/platform-tools/adb"
 # No connected PC or user data. The test verifies the actual app offline.
 "$adb" shell svc wifi disable
 "$adb" shell svc data disable
+version="$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' android/AndroidManifest.xml)"
+test -n "$version"
 for phase in normal reopen; do
   "$adb" shell am force-stop com.planb.personal
-  "$adb" shell am instrument -w -r -e phase "$phase" com.planb.smoke/.StartupSmoke | tee "$out/$phase.log"
+  "$adb" shell am instrument -w -r -e phase "$phase" -e expectedVersion "$version" com.planb.smoke/.StartupSmoke | tee "$out/$phase.log"
   grep -q '^PASS:' "$out/$phase.log" || grep -q 'INSTRUMENTATION_RESULT: stream=PASS:' "$out/$phase.log"
   grep -q 'INSTRUMENTATION_CODE: -1' "$out/$phase.log"
   if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|Process crashed' "$out/$phase.log"; then exit 1; fi

@@ -8,6 +8,10 @@ platform="$sdk/platforms/android-35/android.jar"
 out="$(pwd)/android-build"
 rm -rf "$out"
 mkdir -p "$out"/{classes,dex,generated,test,artifact}
+version="$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' android/AndroidManifest.xml)"
+test -n "$version"
+mkdir -p "$out/generated/com/planb/personal"
+printf 'package com.planb.personal; final class BuildVersion { static final String ALPHA = "%s"; }\n' "$version" > "$out/generated/com/planb/personal/BuildVersion.java"
 npm run build
 node scripts/prepare-android-assets.mjs "$out/assets"
 # JVM-only policy tests first; require no emulator or device data.
@@ -34,8 +38,6 @@ cp "$out/resources.apk" "$out/unaligned.apk"
 "$tools/zipalign" -f -p 4 "$out/unaligned.apk" "$out/artifact/Plan-B-Android-unsigned.apk"
 "$tools/zipalign" -c 4 "$out/artifact/Plan-B-Android-unsigned.apk"
 "$tools/aapt2" dump badging "$out/artifact/Plan-B-Android-unsigned.apk" | tee "$out/artifact/badging.txt"
-version="$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' android/AndroidManifest.xml)"
-test -n "$version"
 grep -q "package: name='com.planb.personal' versionCode='$version' versionName='2.5-alpha.$version'" "$out/artifact/badging.txt"
 grep -Eq "^(minSdkVersion|sdkVersion):'26'$" "$out/artifact/badging.txt"
 # Transfer only the official SDK Build Tools signer, not any key. Creator signs

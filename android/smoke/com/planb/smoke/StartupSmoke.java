@@ -32,8 +32,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Runs inside the real Android app process, against the production APK signed with a disposable CI certificate. */
 public final class StartupSmoke extends Instrumentation {
     private static final String PKG="com.planb.personal", NOTE="PB150-SMOKE-LOCAL", SECOND="PB150-SMOKE-SHARE";
-    private String phase;
-    @Override public void onCreate(Bundle args){super.onCreate(args);phase=args==null?"normal":args.getString("phase","normal");start();}
+    private String phase,expectedVersion;
+    @Override public void onCreate(Bundle args){super.onCreate(args);phase=args==null?"normal":args.getString("phase","normal");expectedVersion=args==null?null:args.getString("expectedVersion");start();}
     private static void must(boolean ok,String text){if(!ok)throw new AssertionError(text);}
     private <T> T ui(Callable<T> call)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
@@ -532,7 +532,9 @@ public final class StartupSmoke extends Instrumentation {
         Instrumentation.ActivityMonitor monitor=addMonitor(PKG+".ReleaseControlActivity",null,false);
         click(panel,"Desenvolvimento");
         Activity a=waitForMonitorWithTimeout(monitor,15000);removeMonitor(monitor);must(a!=null,"release control internal activity");
-        must(has(a,"Versão instalada: Alpha 165"),"installed version from package manager");
+        must(expectedVersion!=null&&expectedVersion.matches("[0-9]+"),"expected build version");
+        must(Integer.toString(getTargetContext().getPackageManager().getPackageInfo(PKG,0).versionCode).equals(expectedVersion),"installed package version matches manifest");
+        must(has(a,"Versão instalada: Alpha "+expectedVersion),"installed version from package manager");
         must(has(a,"Nenhum manifesto selecionado"),"empty safe state");
         must(ui(()->{View v=search(root(a),"Consultar ao abrir esta central",android.widget.CheckBox.class,false);return v instanceof android.widget.CheckBox&&!((android.widget.CheckBox)v).isChecked();}),"network check opt-in disabled by default");
         must(ui(()->{View v=search(root(a),"Buscar atualização",Button.class,false);return v!=null&&v.isEnabled();}),"explicit network check available");
